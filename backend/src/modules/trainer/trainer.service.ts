@@ -311,18 +311,33 @@ export class TrainerService {
     if (!course) throw new NotFoundException(`Course ${courseId} not found`);
 
     const existingModulesCount = await this.prisma.courseModule.count({ where: { courseId } });
+    const moduleSequence = existingModulesCount + 1;
+
+    // Automatically ensure the first lesson is created if lessons are empty or not provided
+    const lessonsToCreate =
+      moduleData.lessons && moduleData.lessons.length > 0
+        ? moduleData.lessons
+        : [
+            {
+              title: `${moduleData.title || `Module ${moduleSequence}`} - Overview & Core Concepts`,
+              type: 'text',
+              duration: '30 mins',
+              contentBody: 'Enter comprehensive operational lesson notes here.',
+            },
+          ];
 
     const createdModule = await this.prisma.courseModule.create({
       data: {
         courseId,
-        title: moduleData.title,
+        title: moduleData.title || `Module M${moduleSequence}`,
         description: moduleData.description || '',
-        sequenceNumber: existingModulesCount + 1,
+        sequenceNumber: moduleSequence,
         durationMinutes: 120,
         lessons: {
-          create: (moduleData.lessons || []).map((l: any, idx: number) => ({
-            title: l.title,
-            contentType: (l.type || 'video').toUpperCase(),
+          create: lessonsToCreate.map((l: any, idx: number) => ({
+            title: l.title || `Lesson ${moduleSequence}.${idx + 1}`,
+            description: l.description || l.contentBody || '',
+            contentType: (l.type || 'text').toUpperCase(),
             durationMinutes: parseInt(l.duration) || 30,
             sequenceNumber: idx + 1,
           })),
@@ -337,12 +352,14 @@ export class TrainerService {
       description: createdModule.description || '',
       duration: moduleData.duration || '2 hrs',
       status: 'Published',
-      lessons: createdModule.lessons.map((l) => ({
+      lessons: createdModule.lessons.map((l, idx) => ({
         id: l.id,
+        num: `${moduleSequence}.${idx + 1}`,
         title: l.title,
         type: l.contentType.toLowerCase(),
         duration: `${l.durationMinutes} mins`,
         completedCount: 0,
+        contentBody: l.description || '',
       })),
     };
   }

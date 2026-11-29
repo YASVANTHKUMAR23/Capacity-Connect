@@ -40,6 +40,13 @@ import {
   Share2,
 } from 'lucide-react';
 import { TrainerCourse } from '../../types';
+import { BlockRichEditor, EditorBlock } from './editor/BlockRichEditor';
+import { VideoLessonEditor } from './editor/VideoLessonEditor';
+import { PresentationLessonEditor } from './editor/PresentationLessonEditor';
+import { QuizLessonEditor, QuizLessonConfig } from './editor/QuizLessonEditor';
+import { DocumentLessonEditor } from './editor/DocumentLessonEditor';
+import { KeyTakeawaysEditor, TakeawayItem } from './editor/KeyTakeawaysEditor';
+import { LessonResourcesPanel, LessonResourceFile } from './editor/LessonResourcesPanel';
 
 interface TrainerCreateCourseWizardProps {
   onCancel: () => void;
@@ -60,13 +67,21 @@ interface LessonItem {
   id: string;
   num: string;
   title: string;
-  type: 'text' | 'video' | 'quiz' | 'presentation';
+  type: 'text' | 'video' | 'quiz' | 'presentation' | 'document';
   duration: string;
   completed?: boolean;
   locked?: boolean;
   contentHeading?: string;
   contentBody?: string;
   keyTakeaways?: string[];
+  takeawaysItems?: TakeawayItem[];
+  blocks?: EditorBlock[];
+  videoUrl?: string;
+  presentationUrl?: string;
+  presentationFileName?: string;
+  documentUrl?: string;
+  documentFileName?: string;
+  quizConfig?: QuizLessonConfig;
   resources: ResourceItem[];
 }
 
@@ -370,61 +385,72 @@ export const TrainerCreateCourseWizard: React.FC<TrainerCreateCourseWizardProps>
   };
 
   // Toggle Module expansion
-  const handleToggleModule = (modId: string) => {
+  const handleToggleModule = (modId: string, e?: React.MouseEvent) => {
+    if (e) e.stopPropagation();
     setModules((prev) =>
       prev.map((m) => (m.id === modId ? { ...m, isExpanded: !m.isExpanded } : m))
     );
   };
 
-  // Add objective
-  const handleAddObjective = () => {
-    if (newObjective.trim()) {
-      setLearningObjectives((prev) => [...prev, newObjective.trim()]);
-      setNewObjective('');
-      setIsAddingObjective(false);
-    }
-  };
-
-  // Add tag
-  const handleAddTag = () => {
-    if (newTagInput.trim()) {
-      setTags((prev) => [...prev, newTagInput.trim()]);
-      setNewTagInput('');
-      setIsAddingTag(false);
-    }
-  };
-
-  // Remove tag
-  const handleRemoveTag = (tagToRemove: string) => {
-    setTags((prev) => prev.filter((t) => t !== tagToRemove));
-  };
-
-  // Add Module
+  // Add Module - Automatically creates first lesson and expands/selects it
   const handleCreateModule = () => {
     if (!newModuleTitle.trim()) return;
+    const modIdx = modules.length + 1;
+    const newLessonId = `l-${Date.now()}-1`;
+    const newModId = `mod-${Date.now()}`;
+    const newLessonTitle = `${newModuleTitle.trim()} - Fundamentals`;
+
+    const initialLesson: LessonItem = {
+      id: newLessonId,
+      num: `${modIdx}.1`,
+      title: newLessonTitle,
+      type: 'text',
+      duration: '30 mins',
+      contentHeading: newLessonTitle,
+      contentBody:
+        'Comprehensive operational lesson notes, meteorological guidance, and synoptic references.',
+      keyTakeaways: ['Core operational takeaway for this module.'],
+      takeawaysItems: [
+        {
+          id: `tk-${Date.now()}`,
+          heading: 'Core Objective',
+          content: 'Understand synoptic foundation and operational validation.',
+        },
+      ],
+      blocks: [
+        {
+          id: `blk-${Date.now()}-1`,
+          type: 'h1',
+          content: newLessonTitle,
+        },
+        {
+          id: `blk-${Date.now()}-2`,
+          type: 'paragraph',
+          content:
+            'Comprehensive operational lesson notes, meteorological guidance, and synoptic references.',
+        },
+      ],
+      resources: [],
+    };
+
     const newMod: ModuleItem = {
-      id: `mod-${Date.now()}`,
-      code: `M${modules.length + 1}`,
+      id: newModId,
+      code: `M${modIdx}`,
       title: newModuleTitle.trim(),
       lessonsCount: 1,
       isExpanded: true,
-      lessons: [
-        {
-          id: `l-${Date.now()}-1`,
-          num: `${modules.length + 1}.1`,
-          title: `${newModuleTitle.trim()} - Fundamentals`,
-          type: 'text',
-          duration: '30 mins',
-          resources: [],
-        },
-      ],
+      lessons: [initialLesson],
     };
+
     setModules((prev) => [...prev, newMod]);
     setModulesCount((prev) => prev + 1);
     setEstimatedLessons((prev) => prev + 1);
     setNewModuleTitle('');
     setIsAddingModule(false);
-    showToast(`Module "${newMod.title}" added to course.`);
+
+    // Automatically expand and select the newly created lesson
+    handleSelectLesson(newModId, initialLesson);
+    showToast(`Created Module M${modIdx} with Lesson ${modIdx}.1`);
   };
 
   // Add Resource
@@ -1209,6 +1235,546 @@ export const TrainerCreateCourseWizard: React.FC<TrainerCreateCourseWizardProps>
       {/* STEP 2: COURSE STRUCTURE (SCREEN 2 in image_19f552a6.png) */}
       {currentStep === 2 && (
         <div className="space-y-6">
+          {/* 2-Column Enhanced Layout (Course Structure on Left, Lesson Details + Resources on Main) */}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+            {/* Left 4 Cols: Course Structure List */}
+            <div className="lg:col-span-4 bg-white p-5 rounded-2xl border border-slate-200/90 shadow-2xs space-y-4">
+              <div className="flex items-center justify-between pb-2 border-b border-slate-100">
+                <div>
+                  <h2 className="text-sm font-bold text-slate-900 tracking-tight">
+                    Course Structure
+                  </h2>
+                  <p className="text-xs text-slate-400 mt-0.5">
+                    {modules.length} Modules · {modules.reduce((acc, m) => acc + m.lessonsCount, 0)}{' '}
+                    Lessons
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setIsAddingModule(true)}
+                  className="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-semibold flex items-center gap-1 shadow-2xs cursor-pointer transition-colors"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Add Module</span>
+                </button>
+              </div>
+
+              {/* Add Module Prompt */}
+              {isAddingModule && (
+                <div className="p-3 bg-blue-50/50 border border-blue-200/80 rounded-xl space-y-2">
+                  <span className="text-xs font-semibold text-blue-900 block">
+                    Create New Curriculum Module
+                  </span>
+                  <input
+                    type="text"
+                    autoFocus
+                    value={newModuleTitle}
+                    onChange={(e) => setNewModuleTitle(e.target.value)}
+                    placeholder="e.g. Radar Analysis & Interpretation"
+                    onKeyDown={(e) => e.key === 'Enter' && handleCreateModule()}
+                    className="w-full px-3 py-1.5 bg-white border border-blue-300 rounded-lg text-xs text-slate-900 focus:outline-hidden"
+                  />
+                  <div className="flex items-center justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setIsAddingModule(false)}
+                      className="px-2.5 py-1 text-xs text-slate-600 hover:text-slate-800 cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleCreateModule}
+                      className="px-3 py-1 bg-blue-600 text-white rounded-lg text-xs font-semibold hover:bg-blue-700 cursor-pointer"
+                    >
+                      Create
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* Module List matching screenshot */}
+              <div className="space-y-2">
+                {modules.map((mod) => {
+                  const isModActive = mod.id === activeModuleId;
+                  const isExpanded = mod.isExpanded;
+
+                  return (
+                    <div
+                      key={mod.id}
+                      className="rounded-xl border border-slate-200/90 overflow-hidden shadow-2xs"
+                    >
+                      {/* Module Header Bar */}
+                      <div
+                        onClick={() => {
+                          setActiveModuleId(mod.id);
+                          handleToggleModule(mod.id);
+                        }}
+                        className={`p-3 flex items-center justify-between gap-2.5 cursor-pointer transition-colors select-none ${
+                          isModActive
+                            ? 'bg-blue-600 text-white'
+                            : 'bg-white hover:bg-slate-50 text-slate-800'
+                        }`}
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span
+                            className={`p-1 rounded-md transition-colors ${
+                              isModActive ? 'text-white/80 hover:text-white' : 'text-slate-500 hover:text-slate-800'
+                            }`}
+                            title="Drag to reorder"
+                          >
+                            <GripVertical className="w-3.5 h-3.5" />
+                          </span>
+                          <span
+                            className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                              isModActive ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-700'
+                            }`}
+                          >
+                            {mod.code}
+                          </span>
+                          <span className="font-semibold text-xs truncate">{mod.title}</span>
+                        </div>
+
+                        <div className="flex items-center gap-2 shrink-0">
+                          <span
+                            className={`text-[11px] font-medium ${
+                              isModActive ? 'text-blue-100' : 'text-slate-400'
+                            }`}
+                          >
+                            {mod.lessonsCount} Lessons
+                          </span>
+
+                          {/* High Visibility Action Buttons */}
+                          <button
+                            type="button"
+                            onClick={(e) => handleAddLessonToModule(mod.id, e)}
+                            className={`px-2 py-1 rounded-md text-xs font-semibold flex items-center gap-1 transition-all shadow-2xs border cursor-pointer ${
+                              isModActive
+                                ? 'bg-white/20 hover:bg-white text-white hover:text-blue-700 border-white/30'
+                                : 'bg-blue-50 hover:bg-blue-600 text-blue-700 hover:text-white border-blue-200'
+                            }`}
+                            title="Add Lesson to Module"
+                          >
+                            <Plus className="w-3.5 h-3.5 stroke-[2.5]" />
+                            <span className="hidden sm:inline text-[11px]">Add Lesson</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={(e) => handleDeleteModule(mod.id, e)}
+                            className={`p-1.5 rounded-md text-xs font-semibold transition-all shadow-2xs border cursor-pointer ${
+                              isModActive
+                                ? 'bg-white/10 hover:bg-rose-600 text-white border-white/20'
+                                : 'bg-slate-50 hover:bg-rose-50 text-slate-500 hover:text-rose-600 border-slate-200'
+                            }`}
+                            title="Delete Module"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+
+                          {/* Dedicated Expand/Collapse Button with smooth rotation */}
+                          <button
+                            type="button"
+                            onClick={(e) => handleToggleModule(mod.id, e)}
+                            className={`p-1.5 rounded-md text-xs font-semibold transition-all shadow-2xs border cursor-pointer ${
+                              isModActive
+                                ? 'bg-white/10 hover:bg-white/30 text-white border-white/20'
+                                : 'bg-slate-50 hover:bg-slate-100 text-slate-600 border-slate-200'
+                            }`}
+                            title={isExpanded ? 'Collapse Module' : 'Expand Module'}
+                          >
+                            <ChevronDown
+                              className={`w-3.5 h-3.5 transition-transform duration-200 ${
+                                isExpanded ? 'rotate-180' : ''
+                              }`}
+                            />
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* Nested Lessons (Expanded) */}
+                      {isExpanded && (
+                        <div className="bg-slate-50/80 p-2 space-y-1.5 border-t border-slate-100">
+                          {mod.lessons.map((les) => {
+                            const isLesActive = les.id === activeLessonId;
+                            return (
+                              <div
+                                key={les.id}
+                                onClick={() => handleSelectLesson(mod.id, les)}
+                                className={`p-2.5 rounded-lg flex items-center justify-between text-xs cursor-pointer transition-all ${
+                                  isLesActive
+                                    ? 'bg-blue-50 border border-blue-200 text-blue-700 font-semibold shadow-2xs'
+                                    : 'bg-white border border-slate-200/80 hover:bg-slate-50 text-slate-700'
+                                }`}
+                              >
+                                <div className="flex items-center gap-2 min-w-0">
+                                  {les.locked ? (
+                                    <Lock className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                                  ) : isLesActive ? (
+                                    <Play className="w-3.5 h-3.5 text-blue-600 fill-blue-600 shrink-0" />
+                                  ) : (
+                                    <FileText className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                                  )}
+                                  <span className="truncate font-medium">
+                                    {les.num} {les.title}
+                                  </span>
+                                </div>
+                                <div className="flex items-center gap-1.5 shrink-0">
+                                  <button
+                                    type="button"
+                                    onClick={(e) => handleDeleteLesson(mod.id, les.id, e)}
+                                    className="p-1 rounded text-slate-400 hover:text-rose-600 transition-colors"
+                                    title="Delete Lesson"
+                                  >
+                                    <Trash2 className="w-3 h-3" />
+                                  </button>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Main 8 Cols: Lesson Details + Dynamic Type Editor + Key Takeaways + Lesson Resources */}
+            <div className="lg:col-span-8 space-y-6">
+              {/* Lesson Details Card */}
+              <div className="bg-white p-5 sm:p-6 rounded-2xl border border-slate-200/90 shadow-2xs space-y-5">
+                <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+                  <div>
+                    <h2 className="text-sm font-bold text-slate-900 tracking-tight">
+                      Lesson Details
+                    </h2>
+                    <p className="text-xs text-slate-400 mt-0.5">
+                      Configure lesson title, type-specific content, takeaways and materials.
+                    </p>
+                  </div>
+                  <span className="px-2.5 py-1 rounded-full text-xs font-bold bg-blue-50 text-blue-700 border border-blue-200">
+                    {lessonType.toUpperCase()} LESSON
+                  </span>
+                </div>
+
+                {/* Lesson Title & Type Selectors */}
+                <div className="grid grid-cols-1 sm:grid-cols-12 gap-3.5">
+                  <div className="sm:col-span-8">
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Lesson Title <span className="text-rose-500">*</span>
+                    </label>
+                    <input
+                      type="text"
+                      value={lessonTitle}
+                      onChange={(e) => updateActiveLessonData('title', e.target.value)}
+                      className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs sm:text-sm text-slate-900 font-medium focus:outline-hidden focus:border-blue-600 shadow-2xs"
+                    />
+                  </div>
+                  <div className="sm:col-span-4">
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Lesson Type <span className="text-rose-500">*</span>
+                    </label>
+                    <div className="relative">
+                      <select
+                        value={lessonType}
+                        onChange={(e) => updateActiveLessonData('type', e.target.value)}
+                        className="w-full pl-8 pr-7 py-2 bg-white border border-slate-300 rounded-lg text-xs text-slate-900 font-medium focus:outline-hidden focus:border-blue-600 shadow-2xs appearance-none cursor-pointer"
+                      >
+                        <option value="text">Text Lesson</option>
+                        <option value="video">Video Lesson</option>
+                        <option value="presentation">Presentation</option>
+                        <option value="document">Document Lesson</option>
+                        <option value="quiz">Interactive Quiz</option>
+                      </select>
+                      <FileText className="w-3.5 h-3.5 text-blue-600 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <ChevronDown className="w-3.5 h-3.5 text-slate-400 absolute right-2 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    </div>
+                  </div>
+                </div>
+
+                {/* DYNAMIC CONTENT EDITOR BY LESSON TYPE */}
+                <div className="space-y-4 pt-1">
+                  {lessonType === 'text' && (
+                    <div className="space-y-2">
+                      <label className="block text-xs font-semibold text-slate-700">
+                        Content Editor (Word-Style & Notion Blocks)
+                      </label>
+                      <BlockRichEditor
+                        blocks={
+                          activeLesson?.blocks || [
+                            {
+                              id: `blk-${Date.now()}-h`,
+                              type: 'h2',
+                              content: lessonHeading || 'Curriculum Overview & Theory',
+                            },
+                            {
+                              id: `blk-${Date.now()}-p`,
+                              type: 'paragraph',
+                              content:
+                                lessonBody ||
+                                'Numerical Weather Prediction (NWP) models estimate future cyclone tracks by solving governing equations of atmospheric motion.',
+                            },
+                          ]
+                        }
+                        onChange={(newBlocks) => {
+                          setModules((prev) =>
+                            prev.map((m) =>
+                              m.id === activeModuleId
+                                ? {
+                                    ...m,
+                                    lessons: m.lessons.map((l) =>
+                                      l.id === activeLessonId ? { ...l, blocks: newBlocks } : l
+                                    ),
+                                  }
+                                : m
+                            )
+                          );
+                        }}
+                        showToast={showToast}
+                      />
+                    </div>
+                  )}
+
+                  {lessonType === 'video' && (
+                    <VideoLessonEditor
+                      videoUrl={activeLesson?.videoUrl || 'https://www.w3schools.com/html/mov_bbb.mp4'}
+                      videoDuration={activeLesson?.duration || '40 mins'}
+                      onVideoChange={(url, duration) => {
+                        setModules((prev) =>
+                          prev.map((m) =>
+                            m.id === activeModuleId
+                              ? {
+                                  ...m,
+                                  lessons: m.lessons.map((l) =>
+                                    l.id === activeLessonId
+                                      ? { ...l, videoUrl: url, duration: duration || l.duration }
+                                      : l
+                                  ),
+                                }
+                              : m
+                          )
+                        );
+                      }}
+                      showToast={showToast}
+                    />
+                  )}
+
+                  {lessonType === 'presentation' && (
+                    <PresentationLessonEditor
+                      presentationFileName={activeLesson?.presentationFileName || 'Synoptic_Flow_Lectures.pptx'}
+                      presentationUrl={activeLesson?.presentationUrl}
+                      slidesCount={12}
+                      onPresentationChange={(fileName, url, count) => {
+                        setModules((prev) =>
+                          prev.map((m) =>
+                            m.id === activeModuleId
+                              ? {
+                                  ...m,
+                                  lessons: m.lessons.map((l) =>
+                                    l.id === activeLessonId
+                                      ? { ...l, presentationFileName: fileName, presentationUrl: url }
+                                      : l
+                                  ),
+                                }
+                              : m
+                          )
+                        );
+                      }}
+                      showToast={showToast}
+                    />
+                  )}
+
+                  {lessonType === 'document' && (
+                    <DocumentLessonEditor
+                      documentName={activeLesson?.documentFileName || 'Standard_Operating_Procedure.pdf'}
+                      documentUrl={activeLesson?.documentUrl}
+                      fileSize="3.2 MB"
+                      onDocumentChange={(fileName, url, size) => {
+                        setModules((prev) =>
+                          prev.map((m) =>
+                            m.id === activeModuleId
+                              ? {
+                                  ...m,
+                                  lessons: m.lessons.map((l) =>
+                                    l.id === activeLessonId
+                                      ? { ...l, documentFileName: fileName, documentUrl: url }
+                                      : l
+                                  ),
+                                }
+                              : m
+                          )
+                        );
+                      }}
+                      showToast={showToast}
+                    />
+                  )}
+
+                  {lessonType === 'quiz' && (
+                    <QuizLessonEditor
+                      config={
+                        activeLesson?.quizConfig || {
+                          title: `${lessonTitle} Evaluation Quiz`,
+                          instructions: 'Select the correct operational meteorological answers.',
+                          passingMarks: 70,
+                          timeLimitMins: 45,
+                          randomize: true,
+                          questions: [
+                            {
+                              id: `q-demo-1`,
+                              type: 'mcq',
+                              prompt: 'Which geopotential height level predominantly governs tropical storm steering flows?',
+                              options: ['850 hPa', '700 hPa', '500 hPa', '200 hPa'],
+                              correctAnswers: [2],
+                              explanation: '500 hPa represents the deep-layer steering tropospheric centroid.',
+                              marks: 5,
+                            },
+                            {
+                              id: `q-demo-2`,
+                              type: 'true_false',
+                              prompt: 'Sea Surface Temperatures (SST) must be greater than 26.5°C for sustained cyclogenesis.',
+                              options: ['True', 'False'],
+                              correctAnswers: [0],
+                              explanation: 'Empirical threshold established by Palmén and Gray.',
+                              marks: 5,
+                            },
+                          ],
+                        }
+                      }
+                      onChange={(newConfig) => {
+                        setModules((prev) =>
+                          prev.map((m) =>
+                            m.id === activeModuleId
+                              ? {
+                                  ...m,
+                                  lessons: m.lessons.map((l) =>
+                                    l.id === activeLessonId ? { ...l, quizConfig: newConfig } : l
+                                  ),
+                                }
+                              : m
+                          )
+                        );
+                      }}
+                      showToast={showToast}
+                    />
+                  )}
+                </div>
+
+                {/* Key Takeaways Editor */}
+                <div className="pt-2">
+                  <KeyTakeawaysEditor
+                    cardHeading="Key Takeaways"
+                    onCardHeadingChange={(newHdr) => showToast(`Updated header to "${newHdr}"`)}
+                    takeaways={
+                      activeLesson?.takeawaysItems || [
+                        {
+                          id: 'tk-1',
+                          heading: 'Synoptic Integration',
+                          content: 'NWP multi-model consensus prediction beats any single deterministic run.',
+                        },
+                        {
+                          id: 'tk-2',
+                          heading: 'Radar Velocity Fields',
+                          content: 'DWR Doppler radial velocity provides high-fidelity eyewall kinematics pre-landfall.',
+                        },
+                      ]
+                    }
+                    onChange={(newTakeaways) => {
+                      setModules((prev) =>
+                        prev.map((m) =>
+                          m.id === activeModuleId
+                            ? {
+                                ...m,
+                                lessons: m.lessons.map((l) =>
+                                  l.id === activeLessonId
+                                    ? {
+                                        ...l,
+                                        takeawaysItems: newTakeaways,
+                                        keyTakeaways: newTakeaways.map((t) => t.content),
+                                      }
+                                    : l
+                                ),
+                              }
+                            : m
+                        )
+                      );
+                    }}
+                    showToast={showToast}
+                  />
+                </div>
+              </div>
+
+              {/* Lesson Resources Panel (Positioned DIRECTLY below Lesson Details as requested) */}
+              <LessonResourcesPanel
+                resources={
+                  (activeLesson?.resources || []).map((r) => ({
+                    id: r.id,
+                    name: r.name,
+                    type: r.type as any,
+                    size: r.size,
+                  }))
+                }
+                lessonType={lessonType}
+                onChange={(newRes) => {
+                  setModules((prev) =>
+                    prev.map((m) =>
+                      m.id === activeModuleId
+                        ? {
+                            ...m,
+                            lessons: m.lessons.map((l) =>
+                              l.id === activeLessonId
+                                ? {
+                                    ...l,
+                                    resources: newRes.map((nr) => ({
+                                      id: nr.id,
+                                      name: nr.name,
+                                      type: nr.type === 'ppt' ? 'ppt' : nr.type === 'xls' ? 'xls' : 'pdf',
+                                      size: nr.size,
+                                    })),
+                                  }
+                                : l
+                            ),
+                          }
+                        : m
+                    )
+                  );
+                }}
+                showToast={showToast}
+              />
+            </div>
+          </div>
+
+          {/* Bottom Action Bar */}
+          <div className="flex items-center justify-end gap-3 pt-4 border-t border-slate-200/80">
+            <button
+              type="button"
+              onClick={() => handlePublishCourse('Draft')}
+              className="px-5 py-2.5 bg-white border border-slate-200/90 hover:bg-slate-50 text-slate-700 rounded-xl text-xs sm:text-sm font-semibold transition-all shadow-xs cursor-pointer"
+            >
+              Save as Draft
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                if (!courseTitle.trim()) {
+                  showToast('Please provide a course title.');
+                  return;
+                }
+                setCurrentStep(2);
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }}
+              className="px-6 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs sm:text-sm font-semibold transition-all shadow-sm flex items-center gap-2 cursor-pointer"
+            >
+              <span>Next: Course Structure</span>
+              <ArrowRight className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* STEP 2: COURSE STRUCTURE (SCREEN 2 in image_19f552a6.png) */}
+      {currentStep === 2 && (
+        <div className="space-y-6">
           {/* 3-Column Wide Desktop Layout */}
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
             {/* Left 4 Cols: Course Structure List */}
@@ -1291,11 +1857,14 @@ export const TrainerCreateCourseWizard: React.FC<TrainerCreateCourseWizardProps>
                         }`}
                       >
                         <div className="flex items-center gap-2 min-w-0">
-                          <GripVertical
-                            className={`w-3.5 h-3.5 ${
-                              isModActive ? 'text-blue-200' : 'text-slate-400'
+                          <span
+                            className={`p-1 rounded-md transition-colors ${
+                              isModActive ? 'text-white/80 hover:text-white' : 'text-slate-500 hover:text-slate-800'
                             }`}
-                          />
+                            title="Drag to reorder"
+                          >
+                            <GripVertical className="w-3.5 h-3.5" />
+                          </span>
                           <span
                             className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
                               isModActive ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-700'
@@ -1314,41 +1883,52 @@ export const TrainerCreateCourseWizard: React.FC<TrainerCreateCourseWizardProps>
                           >
                             {mod.lessonsCount} Lessons
                           </span>
+
+                          {/* High Visibility Action Buttons */}
                           <button
                             type="button"
                             onClick={(e) => handleAddLessonToModule(mod.id, e)}
-                            className={`p-1 rounded hover:bg-black/10 transition-colors ${
-                              isModActive ? 'text-white' : 'text-slate-400 hover:text-blue-600'
+                            className={`px-2 py-1 rounded-md text-xs font-semibold flex items-center gap-1 transition-all shadow-2xs border cursor-pointer ${
+                              isModActive
+                                ? 'bg-white/20 hover:bg-white text-white hover:text-blue-700 border-white/30'
+                                : 'bg-blue-50 hover:bg-blue-600 text-blue-700 hover:text-white border-blue-200'
                             }`}
-                            title="Add Lesson"
+                            title="Add Lesson to Module"
                           >
-                            <Plus className="w-3.5 h-3.5" />
+                            <Plus className="w-3.5 h-3.5 stroke-[2.5]" />
+                            <span className="hidden sm:inline text-[11px]">Add Lesson</span>
                           </button>
+
                           <button
                             type="button"
                             onClick={(e) => handleDeleteModule(mod.id, e)}
-                            className={`p-1 rounded hover:bg-black/10 transition-colors ${
-                              isModActive ? 'text-white' : 'text-slate-400 hover:text-rose-600'
+                            className={`p-1.5 rounded-md text-xs font-semibold transition-all shadow-2xs border cursor-pointer ${
+                              isModActive
+                                ? 'bg-white/10 hover:bg-rose-600 text-white border-white/20'
+                                : 'bg-slate-50 hover:bg-rose-50 text-slate-500 hover:text-rose-600 border-slate-200'
                             }`}
                             title="Delete Module"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
                           </button>
-                          {mod.completed ? (
-                            <span
-                              className={`w-4 h-4 rounded-full flex items-center justify-center text-[10px] ${
-                                isModActive ? 'bg-white text-blue-600' : 'bg-emerald-100 text-emerald-600'
-                              }`}
-                            >
-                              ✓
-                            </span>
-                          ) : (
+
+                          {/* Dedicated Expand/Collapse Button with smooth rotation */}
+                          <button
+                            type="button"
+                            onClick={(e) => handleToggleModule(mod.id, e)}
+                            className={`p-1.5 rounded-md text-xs font-semibold transition-all shadow-2xs border cursor-pointer ${
+                              isModActive
+                                ? 'bg-white/10 hover:bg-white/30 text-white border-white/20'
+                                : 'bg-slate-50 hover:bg-slate-100 text-slate-600 border-slate-200'
+                            }`}
+                            title={isExpanded ? 'Collapse Module' : 'Expand Module'}
+                          >
                             <ChevronDown
                               className={`w-3.5 h-3.5 transition-transform duration-200 ${
                                 isExpanded ? 'rotate-180' : ''
-                              } ${isModActive ? 'text-white' : 'text-slate-400'}`}
+                              }`}
                             />
-                          )}
+                          </button>
                         </div>
                       </div>
 
@@ -1380,9 +1960,7 @@ export const TrainerCreateCourseWizard: React.FC<TrainerCreateCourseWizardProps>
                                   </span>
                                 </div>
                                 <div className="flex items-center gap-1.5 shrink-0">
-                                  {les.completed && (
-                                    <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0 stroke-[2.5]" />
-                                  )}
+
                                   <button
                                     type="button"
                                     onClick={(e) => handleDeleteLesson(mod.id, les.id, e)}
