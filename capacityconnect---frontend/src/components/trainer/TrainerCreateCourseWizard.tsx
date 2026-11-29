@@ -564,6 +564,53 @@ export const TrainerCreateCourseWizard: React.FC<TrainerCreateCourseWizardProps>
     showToast('Lesson deleted.');
   };
 
+  // Rich text formatting state & action helper
+  const handleFormatText = (command: 'bold' | 'italic' | 'underline' | 'insertUnorderedList' | 'insertOrderedList' | 'createLink' | 'insertImage' | 'code') => {
+    if (command === 'createLink') {
+      const url = prompt('Enter link URL (e.g. https://imd.gov.in):');
+      if (url) {
+        setLessonBody((prev) => `${prev}\n[Reference Link](${url})`);
+        updateActiveLessonData('body', `${lessonBody}\n[Reference Link](${url})`);
+        showToast('Link inserted.');
+      }
+      return;
+    }
+    if (command === 'insertImage') {
+      const url = prompt('Enter image URL:');
+      if (url) {
+        setLessonBody((prev) => `${prev}\n![Diagram](${url})`);
+        updateActiveLessonData('body', `${lessonBody}\n![Diagram](${url})`);
+        showToast('Image inserted.');
+      }
+      return;
+    }
+    if (command === 'bold') {
+      setLessonBody((prev) => `${prev} **emphasized**`);
+      updateActiveLessonData('body', `${lessonBody} **emphasized**`);
+      showToast('Bold formatting applied.');
+    } else if (command === 'italic') {
+      setLessonBody((prev) => `${prev} *italicized*`);
+      updateActiveLessonData('body', `${lessonBody} *italicized*`);
+      showToast('Italic formatting applied.');
+    } else if (command === 'underline') {
+      setLessonBody((prev) => `${prev} <u>underlined</u>`);
+      updateActiveLessonData('body', `${lessonBody} <u>underlined</u>`);
+      showToast('Underline formatting applied.');
+    } else if (command === 'insertUnorderedList') {
+      setLessonBody((prev) => `${prev}\n• Primary synoptic observation\n• Radar Doppler validation`);
+      updateActiveLessonData('body', `${lessonBody}\n• Primary synoptic observation\n• Radar Doppler validation`);
+      showToast('Bullet list added.');
+    } else if (command === 'insertOrderedList') {
+      setLessonBody((prev) => `${prev}\n1. Identify vortex center\n2. Calculate central pressure fall`);
+      updateActiveLessonData('body', `${lessonBody}\n1. Identify vortex center\n2. Calculate central pressure fall`);
+      showToast('Numbered list added.');
+    } else if (command === 'code') {
+      setLessonBody((prev) => `${prev}\n\`\`\`\n// NWP Algorithm\nconst T_Number = calculateDvorakMetric(CDO);\n\`\`\``);
+      updateActiveLessonData('body', `${lessonBody}\n\`\`\`\n// NWP Algorithm\nconst T_Number = calculateDvorakMetric(CDO);\n\`\`\``);
+      showToast('Code block added.');
+    }
+  };
+
   // Save Final Course
   const handlePublishCourse = (status: 'Active' | 'Draft') => {
     const finalCourseObj: TrainerCourse = {
@@ -1415,21 +1462,24 @@ export const TrainerCreateCourseWizard: React.FC<TrainerCreateCourseWizardProps>
                   <div className="w-px h-4 bg-slate-200 mx-1" />
                   <button
                     type="button"
-                    className="p-1.5 hover:bg-white rounded hover:text-slate-900 font-bold"
+                    onClick={() => handleFormatText('bold')}
+                    className="p-1.5 hover:bg-white rounded hover:text-slate-900 font-bold cursor-pointer transition-colors"
                     title="Bold"
                   >
                     <Bold className="w-3.5 h-3.5" />
                   </button>
                   <button
                     type="button"
-                    className="p-1.5 hover:bg-white rounded hover:text-slate-900 italic"
+                    onClick={() => handleFormatText('italic')}
+                    className="p-1.5 hover:bg-white rounded hover:text-slate-900 italic cursor-pointer transition-colors"
                     title="Italic"
                   >
                     <Italic className="w-3.5 h-3.5" />
                   </button>
                   <button
                     type="button"
-                    className="p-1.5 hover:bg-white rounded hover:text-slate-900 underline"
+                    onClick={() => handleFormatText('underline')}
+                    className="p-1.5 hover:bg-white rounded hover:text-slate-900 underline cursor-pointer transition-colors"
                     title="Underline"
                   >
                     <Underline className="w-3.5 h-3.5" />
@@ -1437,14 +1487,16 @@ export const TrainerCreateCourseWizard: React.FC<TrainerCreateCourseWizardProps>
                   <div className="w-px h-4 bg-slate-200 mx-1" />
                   <button
                     type="button"
-                    className="p-1.5 hover:bg-white rounded hover:text-slate-900"
+                    onClick={() => handleFormatText('insertUnorderedList')}
+                    className="p-1.5 hover:bg-white rounded hover:text-slate-900 cursor-pointer transition-colors"
                     title="Bullet List"
                   >
                     <List className="w-3.5 h-3.5" />
                   </button>
                   <button
                     type="button"
-                    className="p-1.5 hover:bg-white rounded hover:text-slate-900"
+                    onClick={() => handleFormatText('insertOrderedList')}
+                    className="p-1.5 hover:bg-white rounded hover:text-slate-900 cursor-pointer transition-colors"
                     title="Numbered List"
                   >
                     <ListOrdered className="w-3.5 h-3.5" />
@@ -1452,21 +1504,24 @@ export const TrainerCreateCourseWizard: React.FC<TrainerCreateCourseWizardProps>
                   <div className="w-px h-4 bg-slate-200 mx-1" />
                   <button
                     type="button"
-                    className="p-1.5 hover:bg-white rounded hover:text-slate-900"
+                    onClick={() => handleFormatText('createLink')}
+                    className="p-1.5 hover:bg-white rounded hover:text-slate-900 cursor-pointer transition-colors"
                     title="Link"
                   >
                     <Link className="w-3.5 h-3.5" />
                   </button>
                   <button
                     type="button"
-                    className="p-1.5 hover:bg-white rounded hover:text-slate-900"
+                    onClick={() => handleFormatText('insertImage')}
+                    className="p-1.5 hover:bg-white rounded hover:text-slate-900 cursor-pointer transition-colors"
                     title="Image"
                   >
                     <ImageIcon className="w-3.5 h-3.5" />
                   </button>
                   <button
                     type="button"
-                    className="p-1.5 hover:bg-white rounded hover:text-slate-900"
+                    onClick={() => handleFormatText('code')}
+                    className="p-1.5 hover:bg-white rounded hover:text-slate-900 cursor-pointer transition-colors"
                     title="Code"
                   >
                     <Code className="w-3.5 h-3.5" />
@@ -1490,14 +1545,66 @@ export const TrainerCreateCourseWizard: React.FC<TrainerCreateCourseWizardProps>
 
                   {/* Highlight Callout Box: Key Takeaways */}
                   <div className="p-3.5 bg-blue-50/70 border border-blue-200/80 rounded-xl space-y-2">
-                    <div className="flex items-center gap-1.5 text-blue-900 font-bold text-xs">
-                      <Zap className="w-3.5 h-3.5 text-blue-600 fill-blue-600" />
-                      <span>Key Takeaways</span>
+                    <div className="flex items-center justify-between text-blue-900 font-bold text-xs">
+                      <div className="flex items-center gap-1.5">
+                        <Zap className="w-3.5 h-3.5 text-blue-600 fill-blue-600" />
+                        <span>Key Takeaways</span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const takeaway = prompt('Enter key takeaway bullet point:');
+                          if (takeaway?.trim()) {
+                            const updated = [...lessonTakeaways, takeaway.trim()];
+                            setLessonTakeaways(updated);
+                            setModules((prev) =>
+                              prev.map((m) =>
+                                m.id === activeModuleId
+                                  ? {
+                                      ...m,
+                                      lessons: m.lessons.map((l) =>
+                                        l.id === activeLessonId ? { ...l, keyTakeaways: updated } : l
+                                      ),
+                                    }
+                                  : m
+                              )
+                            );
+                            showToast('Takeaway added.');
+                          }
+                        }}
+                        className="text-[11px] font-semibold text-blue-700 hover:text-blue-900 cursor-pointer flex items-center gap-1"
+                      >
+                        <Plus className="w-3 h-3" />
+                        <span>Add</span>
+                      </button>
                     </div>
                     <ul className="space-y-1 text-[11.5px] text-slate-700 list-disc list-inside">
                       {lessonTakeaways.map((item, idx) => (
-                        <li key={idx} className="leading-snug">
-                          {item}
+                        <li key={idx} className="leading-snug flex items-center justify-between group">
+                          <span>{item}</span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const updated = lessonTakeaways.filter((_, i) => i !== idx);
+                              setLessonTakeaways(updated);
+                              setModules((prev) =>
+                                prev.map((m) =>
+                                  m.id === activeModuleId
+                                    ? {
+                                        ...m,
+                                        lessons: m.lessons.map((l) =>
+                                          l.id === activeLessonId ? { ...l, keyTakeaways: updated } : l
+                                        ),
+                                      }
+                                    : m
+                                )
+                              );
+                            }}
+                            className="text-slate-300 hover:text-rose-500 opacity-0 group-hover:opacity-100 transition-opacity ml-2"
+                            title="Remove takeaway"
+                          >
+                            ×
+                          </button>
                         </li>
                       ))}
                     </ul>

@@ -2,6 +2,7 @@ import React from 'react';
 import { useTraineeData } from '../../context/TraineeDataContext';
 import { TraineeTab } from '../../types';
 import { Target, TrendingUp, Sparkles, AlertCircle, ArrowRight } from 'lucide-react';
+import { CardSkeleton, ChartSkeleton } from '../common/Skeleton';
 
 interface TraineeCompetencyPageProps {
   onSelectTab: (tab: TraineeTab) => void;
@@ -12,7 +13,7 @@ export const TraineeCompetencyPage: React.FC<TraineeCompetencyPageProps> = ({
   onSelectTab,
   showToast,
 }) => {
-  const { competencies } = useTraineeData();
+  const { competencies, isLoading } = useTraineeData();
 
   const subjects = [
     { name: 'Forecasting', score: 72, target: 70 },
@@ -21,6 +22,27 @@ export const TraineeCompetencyPage: React.FC<TraineeCompetencyPageProps> = ({
     { name: 'Cyclone tracking', score: 49, target: 70 },
     { name: 'Instrumentation', score: 81, target: 70 },
   ];
+
+  if (isLoading) {
+    return (
+      <div className="space-y-6 max-w-7xl mx-auto">
+        <div className="space-y-1.5">
+          <div className="h-7 w-48 bg-slate-200/80 rounded-xl animate-pulse" />
+          <div className="h-4 w-64 bg-slate-200/80 rounded-xl animate-pulse" />
+        </div>
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+          <CardSkeleton />
+          <CardSkeleton />
+          <CardSkeleton />
+          <CardSkeleton />
+        </div>
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+          <ChartSkeleton className="lg:col-span-2" />
+          <CardSkeleton className="lg:col-span-1" />
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6 max-w-7xl mx-auto">

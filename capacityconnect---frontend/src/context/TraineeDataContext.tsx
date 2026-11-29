@@ -67,6 +67,15 @@ export const TraineeDataProvider: React.FC<{ children: React.ReactNode }> = ({ c
   const unified = useUnifiedData();
   const [activeLanguage, setActiveLanguage] = useState<'English' | 'Hindi'>('English');
   const [isChatbotOpen, setIsChatbotOpen] = useState(false);
+  const [isLoading, setIsLoading] = useState(true);
+
+  React.useEffect(() => {
+    // Initial sync / load simulation to allow skeleton components to render smoothly on mount
+    const timer = setTimeout(() => {
+      setIsLoading(false);
+    }, 150);
+    return () => clearTimeout(timer);
+  }, []);
 
   const [profile, setProfile] = useState<TraineeProfileData>({
     name: 'Asha Verma',
@@ -814,7 +823,7 @@ export const TraineeDataProvider: React.FC<{ children: React.ReactNode }> = ({ c
         monthlyProgress: unified.traineeMonthlyProgress,
         weeklyEngagement: unified.traineeWeeklyEngagement,
         recordStudyHour: unified.recordTraineeStudyActivity,
-        isLoading: false,
+        isLoading,
       }}
     >
       {children}

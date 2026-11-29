@@ -17,13 +17,14 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import { useTrainerData } from '../../context/TrainerDataContext';
+import { ProfileSkeleton } from '../common/Skeleton';
 
 interface TrainerProfilePageProps {
   showToast: (msg: string) => void;
 }
 
 export const TrainerProfilePage: React.FC<TrainerProfilePageProps> = ({ showToast }) => {
-  const { profile, updateProfile, addCompetency, addCertificate } = useTrainerData();
+  const { profile, updateProfile, addCompetency, addCertificate, isLoading } = useTrainerData();
 
   // Modals state
   const [isEditProfileOpen, setIsEditProfileOpen] = useState(false);
@@ -83,6 +84,10 @@ export const TrainerProfilePage: React.FC<TrainerProfilePageProps> = ({ showToas
     setCertTitle('');
     setCertIssuer('');
   };
+
+  if (isLoading) {
+    return <ProfileSkeleton />;
+  }
 
   return (
     <div className="space-y-6">

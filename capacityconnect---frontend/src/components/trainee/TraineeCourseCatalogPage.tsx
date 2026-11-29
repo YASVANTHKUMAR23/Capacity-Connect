@@ -20,6 +20,7 @@ import {
   Loader2,
 } from 'lucide-react';
 import { useRowActionLoading } from '../../hooks/useRowActionLoading';
+import { CourseCatalogSkeleton } from '../common/Skeleton';
 
 interface TraineeCourseCatalogPageProps {
   onSelectTab: (tab: TraineeTab) => void;
@@ -30,7 +31,7 @@ export const TraineeCourseCatalogPage: React.FC<TraineeCourseCatalogPageProps> =
   onSelectTab,
   showToast,
 }) => {
-  const { courses, enrollCourse, setSelectedCourseId } = useTraineeData();
+  const { courses, enrollCourse, setSelectedCourseId, isLoading } = useTraineeData();
   const { isRowProcessing, executeRowAction } = useRowActionLoading();
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedSubject, setSelectedSubject] = useState('All');
@@ -69,6 +70,10 @@ export const TraineeCourseCatalogPage: React.FC<TraineeCourseCatalogPageProps> =
       showToast(`Failed to enroll in "${c.title}".`);
     }
   };
+
+  if (isLoading) {
+    return <CourseCatalogSkeleton count={6} />;
+  }
 
   return (
     <div className="space-y-6 max-w-7xl mx-auto">

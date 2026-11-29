@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { useTrainerData } from '../../context/TrainerDataContext';
 import { TrainerTab } from '../../types';
+import { TableSkeleton } from '../common/Skeleton';
 
 interface TrainerNotificationsPageProps {
   onSelectTab: (tab: TrainerTab) => void;
@@ -23,7 +24,7 @@ export const TrainerNotificationsPage: React.FC<TrainerNotificationsPageProps> =
   onSelectTab,
   showToast,
 }) => {
-  const { notifications, markNotificationAsRead, markAllNotificationsAsRead } = useTrainerData();
+  const { notifications, markNotificationAsRead, markAllNotificationsAsRead, isLoading } = useTrainerData();
   const [filterTab, setFilterTab] = useState<'All' | 'Announcements' | 'Trainee Activity' | 'System Alerts'>('All');
 
   // Preferences toggles
@@ -53,6 +54,21 @@ export const TrainerNotificationsPage: React.FC<TrainerNotificationsPageProps> =
       onSelectTab('feedback');
     }
   };
+
+  if (isLoading) {
+    return (
+      <div className="space-y-6">
+        <div className="flex justify-between items-center">
+          <div className="space-y-1.5">
+            <div className="h-7 w-44 bg-slate-200/80 rounded-xl animate-pulse" />
+            <div className="h-4 w-72 bg-slate-200/80 rounded-xl animate-pulse" />
+          </div>
+          <div className="h-9 w-32 bg-slate-200/80 rounded-xl animate-pulse" />
+        </div>
+        <TableSkeleton rows={6} cols={4} />
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6">

@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import { useTrainerData } from '../../context/TrainerDataContext';
 import { TrainerTrainee } from '../../types';
+import { TableSkeleton } from '../common/Skeleton';
 
 interface TrainerTraineesPageProps {
   showToast: (msg: string) => void;
@@ -32,6 +33,7 @@ export const TrainerTraineesPage: React.FC<TrainerTraineesPageProps> = ({ showTo
     setSelectedTraineeId,
     sendReminder,
     courses,
+    isLoading,
   } = useTrainerData();
 
   // View state: 'list' | 'detail'
@@ -129,6 +131,21 @@ export const TrainerTraineesPage: React.FC<TrainerTraineesPageProps> = ({ showTo
     showToast('Intervention note recorded in trainee dossier.');
     setTrainerNoteText('');
   };
+
+  if (isLoading && viewState === 'list') {
+    return (
+      <div className="space-y-6">
+        <div className="flex justify-between items-center">
+          <div className="space-y-1.5">
+            <div className="h-7 w-40 bg-slate-200/80 rounded-xl animate-pulse" />
+            <div className="h-4 w-60 bg-slate-200/80 rounded-xl animate-pulse" />
+          </div>
+          <div className="h-9 w-32 bg-slate-200/80 rounded-xl animate-pulse" />
+        </div>
+        <TableSkeleton rows={6} cols={5} />
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6">

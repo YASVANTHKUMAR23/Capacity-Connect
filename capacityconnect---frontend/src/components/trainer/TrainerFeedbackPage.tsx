@@ -15,13 +15,14 @@ import {
 } from 'lucide-react';
 import { useTrainerData } from '../../context/TrainerDataContext';
 import { TrainerFeedbackItem } from '../../types';
+import { CardSkeleton } from '../common/Skeleton';
 
 interface TrainerFeedbackPageProps {
   showToast: (msg: string) => void;
 }
 
 export const TrainerFeedbackPage: React.FC<TrainerFeedbackPageProps> = ({ showToast }) => {
-  const { feedbackItems, replyToFeedback, courses, profile } = useTrainerData();
+  const { feedbackItems, replyToFeedback, courses, profile, isLoading } = useTrainerData();
   const [filterSentiment, setFilterSentiment] = useState<'All' | 'Positive' | 'Neutral' | 'Constructive'>('All');
   const [selectedCourse, setSelectedCourse] = useState('All');
   const [searchQuery, setSearchQuery] = useState('');
@@ -82,6 +83,26 @@ export const TrainerFeedbackPage: React.FC<TrainerFeedbackPageProps> = ({ showTo
     setReplyModalItem(null);
     setReplyText('');
   };
+
+  if (isLoading) {
+    return (
+      <div className="space-y-6">
+        <div>
+          <div className="h-7 w-48 bg-slate-200/80 rounded-xl animate-pulse mb-2" />
+          <div className="h-4 w-72 bg-slate-200/80 rounded-xl animate-pulse" />
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <CardSkeleton className="h-44" />
+          <CardSkeleton className="h-44" />
+          <CardSkeleton className="h-44" />
+        </div>
+        <div className="space-y-4">
+          <CardSkeleton className="h-28" />
+          <CardSkeleton className="h-28" />
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6">

@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { useTraineeData } from '../../context/TraineeDataContext';
 import { TraineeTab, TraineeMentorItem } from '../../types';
+import { CardSkeleton } from '../common/Skeleton';
 import {
   Users,
   Calendar,
@@ -31,7 +32,7 @@ export const TraineeMentorsPage: React.FC<TraineeMentorsPageProps> = ({
   onSelectTab,
   showToast,
 }) => {
-  const { mentors, sessionRequests, requestMentorSession } = useTraineeData();
+  const { mentors, sessionRequests, requestMentorSession, isLoading } = useTraineeData();
   const [selectedDomain, setSelectedDomain] = useState('All');
   const [searchQuery, setSearchQuery] = useState('');
 
@@ -80,6 +81,22 @@ export const TraineeMentorsPage: React.FC<TraineeMentorsPageProps> = ({
     setRequestModalOpen(false);
     showToast(`1-on-1 mentorship session requested with ${selectedMentor.name} for ${sessionTimeSlot}!`);
   };
+
+  if (isLoading) {
+    return (
+      <div className="space-y-6 max-w-7xl mx-auto">
+        <div className="h-40 bg-slate-200/80 rounded-2xl animate-pulse" />
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+          <CardSkeleton className="h-64" />
+          <CardSkeleton className="h-64" />
+          <CardSkeleton className="h-64" />
+          <CardSkeleton className="h-64" />
+          <CardSkeleton className="h-64" />
+          <CardSkeleton className="h-64" />
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6 max-w-7xl mx-auto">

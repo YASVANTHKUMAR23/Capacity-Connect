@@ -22,6 +22,7 @@ import { useTraineeData } from '../../context/TraineeDataContext';
 import { useTrainerData } from '../../context/TrainerDataContext';
 import { TraineeTab } from '../../types';
 import { LibraryAnnouncementBanner } from '../common/LibraryAnnouncementBanner';
+import { TableSkeleton } from '../common/Skeleton';
 
 interface TraineeLibraryPageProps {
   onSelectTab: (tab: TraineeTab) => void;
@@ -32,7 +33,7 @@ export const TraineeLibraryPage: React.FC<TraineeLibraryPageProps> = ({
   onSelectTab,
   showToast,
 }) => {
-  const { courses, setSelectedCourseId, enrollCourse, updateCourseProgress } = useTraineeData();
+  const { courses, setSelectedCourseId, enrollCourse, updateCourseProgress, isLoading } = useTraineeData();
   const { materials } = useTrainerData();
 
   const [filterFormat, setFilterFormat] = useState<'All' | 'PDF' | 'MP4' | 'PPTX'>('All');
@@ -115,6 +116,22 @@ export const TraineeLibraryPage: React.FC<TraineeLibraryPageProps> = ({
   const accessibleMaterialsCount = materials.filter((m) =>
     courses.some((c) => getCourseAccessStatus(c).accessible && isMaterialInCourse(m.courseAttached, c.title))
   ).length;
+
+  if (isLoading) {
+    return (
+      <div className="space-y-6 max-w-7xl mx-auto">
+        <div className="h-44 bg-slate-200/80 rounded-2xl animate-pulse" />
+        <div className="flex justify-between items-center">
+          <div className="space-y-1.5">
+            <div className="h-7 w-48 bg-slate-200/80 rounded-xl animate-pulse" />
+            <div className="h-4 w-72 bg-slate-200/80 rounded-xl animate-pulse" />
+          </div>
+          <div className="h-9 w-32 bg-slate-200/80 rounded-xl animate-pulse" />
+        </div>
+        <TableSkeleton rows={5} cols={5} />
+      </div>
+    );
+  }
 
   return (
     <div

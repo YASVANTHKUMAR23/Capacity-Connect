@@ -176,3 +176,88 @@ export const DashboardSkeleton: React.FC = () => {
     </div>
   );
 };
+
+export const CourseCatalogSkeleton: React.FC<{ count?: number; className?: string }> = ({
+  count = 6,
+  className = '',
+}) => {
+  return (
+    <div className={`space-y-6 animate-in fade-in duration-300 ${className}`}>
+      {/* Search & Filter Header Skeleton */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="flex items-center gap-2">
+          <Skeleton className="h-8 w-24 rounded-full" />
+          <Skeleton className="h-8 w-24 rounded-full" />
+          <Skeleton className="h-8 w-24 rounded-full" />
+        </div>
+        <Skeleton className="h-10 w-full sm:w-72 rounded-xl" />
+      </div>
+
+      {/* Course Cards Grid Skeleton */}
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+        {Array.from({ length: count }).map((_, idx) => (
+          <div
+            key={idx}
+            className="bg-white rounded-2xl p-5 border border-slate-200/90 shadow-2xs space-y-4 flex flex-col justify-between"
+          >
+            <div className="space-y-3">
+              <div className="flex items-center justify-between">
+                <Skeleton className="h-5 w-20 rounded-full" />
+                <Skeleton className="h-4 w-12" />
+              </div>
+              <Skeleton className="h-6 w-5/6 rounded-lg" />
+              <SkeletonText lines={2} lastLineWidth="w-3/4" />
+            </div>
+
+            <div className="pt-4 border-t border-slate-100 flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Skeleton variant="circular" className="w-7 h-7" />
+                <Skeleton className="h-3 w-20" />
+              </div>
+              <Skeleton className="h-8 w-24 rounded-xl" />
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+};
+
+export const ProfileSkeleton: React.FC<{ className?: string }> = ({ className = '' }) => {
+  return (
+    <div className={`space-y-6 animate-in fade-in duration-300 ${className}`}>
+      {/* Profile Header Banner */}
+      <div className="bg-white rounded-2xl p-6 border border-slate-200/90 shadow-2xs flex flex-col sm:flex-row items-center sm:items-start gap-6">
+        <Skeleton variant="circular" className="w-24 h-24 shrink-0" />
+        <div className="space-y-3 flex-1 text-center sm:text-left">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <Skeleton className="h-7 w-48 mb-2" />
+              <Skeleton className="h-4 w-32" />
+            </div>
+            <Skeleton className="h-9 w-28 rounded-xl" />
+          </div>
+          <SkeletonText lines={2} lastLineWidth="w-4/5" />
+          <div className="flex flex-wrap gap-2 pt-1">
+            <Skeleton className="h-6 w-24 rounded-md" />
+            <Skeleton className="h-6 w-28 rounded-md" />
+            <Skeleton className="h-6 w-20 rounded-md" />
+          </div>
+        </div>
+      </div>
+
+      {/* Profile Details & Qualifications Grid */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+        <div className="lg:col-span-4 space-y-4">
+          <CardSkeleton className="p-5" />
+          <CardSkeleton className="p-5" />
+        </div>
+        <div className="lg:col-span-8 space-y-4">
+          <TableSkeleton rows={4} cols={4} />
+          <CardSkeleton className="p-5" />
+        </div>
+      </div>
+    </div>
+  );
+};
+

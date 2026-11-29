@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { useTraineeData } from '../../context/TraineeDataContext';
 import { TraineeTab } from '../../types';
+import { CourseCatalogSkeleton } from '../common/Skeleton';
 import {
   Search,
   SlidersHorizontal,
@@ -31,6 +32,7 @@ export const TraineeMyCoursesPage: React.FC<TraineeMyCoursesPageProps> = ({
     setSelectedCourseId,
     savedCourseIds,
     toggleSaveCourse,
+    isLoading,
   } = useTraineeData();
 
   const [filter, setFilter] = useState<'progress' | 'completed' | 'saved'>('progress');
@@ -63,6 +65,10 @@ export const TraineeMyCoursesPage: React.FC<TraineeMyCoursesPageProps> = ({
     setSelectedCourseId(courseId);
     onSelectTab('course-player');
   };
+
+  if (isLoading) {
+    return <CourseCatalogSkeleton count={6} />;
+  }
 
   return (
     <div className="space-y-6 max-w-7xl mx-auto">

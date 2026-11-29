@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { useTraineeData } from '../../context/TraineeDataContext';
 import { TraineeTab } from '../../types';
 import { Award, Plus, Download, Eye, FileText, CheckCircle2, Clock, X, Upload } from 'lucide-react';
+import { TableSkeleton } from '../common/Skeleton';
 
 interface TraineeCertificatesPageProps {
   onSelectTab: (tab: TraineeTab) => void;
@@ -12,7 +13,7 @@ export const TraineeCertificatesPage: React.FC<TraineeCertificatesPageProps> = (
   onSelectTab,
   showToast,
 }) => {
-  const { earnedCertificates, uploadedEvidence, addEvidence } = useTraineeData();
+  const { earnedCertificates, uploadedEvidence, addEvidence, isLoading } = useTraineeData();
   const [uploadModalOpen, setUploadModalOpen] = useState(false);
   const [viewCertificateModal, setViewCertificateModal] = useState<string | null>(null);
 
@@ -33,6 +34,22 @@ export const TraineeCertificatesPage: React.FC<TraineeCertificatesPageProps> = (
   const handleDownloadCertificate = (title: string) => {
     showToast(`Downloading certified PDF for "${title}" (Digital Signature Verified)`);
   };
+
+  if (isLoading) {
+    return (
+      <div className="space-y-6 max-w-7xl mx-auto">
+        <div className="flex justify-between items-center">
+          <div className="space-y-1.5">
+            <div className="h-7 w-40 bg-slate-200/80 rounded-xl animate-pulse" />
+            <div className="h-4 w-60 bg-slate-200/80 rounded-xl animate-pulse" />
+          </div>
+          <div className="h-9 w-32 bg-slate-200/80 rounded-xl animate-pulse" />
+        </div>
+        <TableSkeleton rows={4} cols={5} />
+        <TableSkeleton rows={3} cols={4} />
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6 max-w-7xl mx-auto">

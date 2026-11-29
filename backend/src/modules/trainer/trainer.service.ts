@@ -232,6 +232,7 @@ export class TrainerService {
   async updateCourse(trainerId: string, id: string, updates: any) {
     const course = await this.prisma.course.findUnique({
       where: { id },
+      include: { category: true },
     });
     if (!course) {
       throw new NotFoundException(`Course ${id} not found`);
@@ -242,8 +243,30 @@ export class TrainerService {
     if (updates.description !== undefined) dataToUpdate.description = updates.description;
     if (updates.code) dataToUpdate.code = updates.code;
     if (updates.duration) dataToUpdate.duration = updates.duration;
+    if (updates.level) {
+      dataToUpdate.level =
+        updates.level.toUpperCase() === 'BEGINNER'
+          ? CourseLevel.BEGINNER
+          : updates.level.toUpperCase() === 'ADVANCED'
+          ? CourseLevel.ADVANCED
+          : CourseLevel.INTERMEDIATE;
+    }
+    if (updates.imageUrl !== undefined) dataToUpdate.imageUrl = updates.imageUrl;
     if (updates.status) {
       dataToUpdate.status = updates.status === 'Active' ? CourseStatus.ACTIVE : updates.status === 'Archived' ? CourseStatus.ARCHIVED : CourseStatus.DRAFT;
+    }
+
+    if (updates.category && updates.category !== course.category?.name) {
+      let cat = await this.prisma.courseCategory.findFirst({ where: { name: updates.category } });
+      if (!cat) {
+        cat = await this.prisma.courseCategory.create({
+          data: {
+            name: updates.category,
+            code: updates.category.substring(0, 4).toUpperCase() + Math.floor(Math.random() * 900),
+          },
+        });
+      }
+      dataToUpdate.categoryId = cat.id;
     }
 
     const updated = await this.prisma.course.update({
@@ -263,7 +286,23 @@ export class TrainerService {
       status: updated.status === CourseStatus.ACTIVE ? 'Active' : updated.status === CourseStatus.ARCHIVED ? 'Archived' : 'Draft',
       description: updated.description,
       level: updated.level,
+      duration: updated.duration,
+      imageUrl: updated.imageUrl,
       lastUpdated: updated.updatedAt.toISOString().split('T')[0],
+      modulesCount: updated.modules.length,
+      modules: updated.modules.map((m) => ({
+        id: m.id,
+        title: m.title,
+        description: m.description || '',
+        duration: `${m.durationMinutes} mins`,
+        status: 'Published',
+        lessons: m.lessons.map((l) => ({
+          id: l.id,
+          title: l.title,
+          type: l.contentType.toLowerCase(),
+          duration: `${l.durationMinutes} mins`,
+        })),
+      })),
     };
   }
 

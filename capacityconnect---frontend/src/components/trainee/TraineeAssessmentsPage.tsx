@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { useTraineeData } from '../../context/TraineeDataContext';
 import { TraineeTab } from '../../types';
 import { FileCheck, Clock, CheckCircle } from 'lucide-react';
+import { TableSkeleton } from '../common/Skeleton';
 
 interface TraineeAssessmentsPageProps {
   onSelectTab: (tab: TraineeTab) => void;
@@ -14,13 +15,28 @@ export const TraineeAssessmentsPage: React.FC<TraineeAssessmentsPageProps> = ({
   onStartAssessment,
   showToast,
 }) => {
-  const { assessments } = useTraineeData();
+  const { assessments, isLoading } = useTraineeData();
   const [activeFilter, setActiveFilter] = useState<'All' | 'Upcoming' | 'Live' | 'Completed'>('All');
 
   const filteredAssessments = assessments.filter((a) => {
     if (activeFilter === 'All') return true;
     return a.status === activeFilter;
   });
+
+  if (isLoading) {
+    return (
+      <div className="space-y-6 max-w-7xl mx-auto">
+        <div className="flex justify-between items-center">
+          <div className="space-y-1.5">
+            <div className="h-7 w-40 bg-slate-200/80 rounded-xl animate-pulse" />
+            <div className="h-4 w-60 bg-slate-200/80 rounded-xl animate-pulse" />
+          </div>
+          <div className="h-9 w-32 bg-slate-200/80 rounded-xl animate-pulse" />
+        </div>
+        <TableSkeleton rows={6} cols={6} />
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6 max-w-7xl mx-auto">

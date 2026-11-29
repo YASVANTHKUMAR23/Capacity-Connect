@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { useTraineeData } from '../../context/TraineeDataContext';
 import { TraineeTab } from '../../types';
 import { User, Mail, MapPin, Award, Briefcase, Sparkles, X, Plus } from 'lucide-react';
+import { ProfileSkeleton } from '../common/Skeleton';
 
 interface TraineeProfilePageProps {
   onSelectTab: (tab: TraineeTab) => void;
@@ -12,7 +13,7 @@ export const TraineeProfilePage: React.FC<TraineeProfilePageProps> = ({
   onSelectTab,
   showToast,
 }) => {
-  const { profile, updateProfile } = useTraineeData();
+  const { profile, updateProfile, isLoading } = useTraineeData();
   const [editModalOpen, setEditModalOpen] = useState(false);
   const [editField, setEditField] = useState<'qualifications' | 'experience' | 'general'>('general');
 
@@ -20,6 +21,10 @@ export const TraineeProfilePage: React.FC<TraineeProfilePageProps> = ({
   const [degree, setDegree] = useState('M.Sc Meteorology');
   const [institution, setInstitution] = useState('Pune University');
   const [year, setYear] = useState('2016');
+
+  if (isLoading) {
+    return <ProfileSkeleton />;
+  }
 
   return (
     <div className="space-y-6 max-w-7xl mx-auto">

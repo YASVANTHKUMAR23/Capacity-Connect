@@ -23,13 +23,14 @@ import {
 } from 'lucide-react';
 import { useTrainerData } from '../../context/TrainerDataContext';
 import { useRowActionLoading } from '../../hooks/useRowActionLoading';
+import { TableSkeleton } from '../common/Skeleton';
 
 interface TrainerLibraryPageProps {
   showToast: (msg: string) => void;
 }
 
 export const TrainerLibraryPage: React.FC<TrainerLibraryPageProps> = ({ showToast }) => {
-  const { materials, addMaterial, deleteMaterial, courses } = useTrainerData();
+  const { materials, addMaterial, deleteMaterial, courses, isLoading } = useTrainerData();
   const { isRowProcessing, executeRowAction } = useRowActionLoading();
   const [filterTab, setFilterTab] = useState<'All' | 'Videos' | 'Presentations' | 'Documents'>('All');
   const [searchQuery, setSearchQuery] = useState('');
@@ -131,6 +132,26 @@ export const TrainerLibraryPage: React.FC<TrainerLibraryPageProps> = ({ showToas
     }
     return true;
   });
+
+  if (isLoading) {
+    return (
+      <div className="space-y-6">
+        <div className="flex justify-between items-center">
+          <div className="space-y-1.5">
+            <div className="h-7 w-48 bg-slate-200/80 rounded-xl animate-pulse" />
+            <div className="h-4 w-64 bg-slate-200/80 rounded-xl animate-pulse" />
+          </div>
+          <div className="h-9 w-32 bg-slate-200/80 rounded-xl animate-pulse" />
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <div className="h-28 bg-slate-200/80 rounded-2xl animate-pulse" />
+          <div className="h-28 bg-slate-200/80 rounded-2xl animate-pulse" />
+          <div className="h-28 bg-slate-200/80 rounded-2xl animate-pulse" />
+        </div>
+        <TableSkeleton rows={5} cols={5} />
+      </div>
+    );
+  }
 
   return (
     <div className="w-full max-w-full min-w-0 space-y-5 font-sans antialiased text-slate-900" style={{ fontFamily: 'Plus Jakarta Sans' }}>

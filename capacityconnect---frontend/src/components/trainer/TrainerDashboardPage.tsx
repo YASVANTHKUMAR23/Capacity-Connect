@@ -22,6 +22,7 @@ import { useTrainerData } from '../../context/TrainerDataContext';
 import { useAdminData } from '../../context/AdminDataContext';
 import { TrainerTab } from '../../types';
 import { DashboardAnnouncementCard } from '../common/DashboardAnnouncementCard';
+import { DashboardSkeleton } from '../common/Skeleton';
 
 interface TrainerDashboardPageProps {
   onSelectTab: (tab: TrainerTab) => void;
@@ -99,9 +100,13 @@ export const TrainerDashboardPage: React.FC<TrainerDashboardPageProps> = ({
   onSelectTab,
   showToast,
 }) => {
-  const { trainees, courses, assessments, setSelectedTraineeId, sendReminder, setIsChatbotOpen, notifications, monthlyTrends, dashboardMetrics } = useTrainerData();
+  const { trainees, courses, assessments, setSelectedTraineeId, sendReminder, setIsChatbotOpen, notifications, monthlyTrends, dashboardMetrics, isLoading } = useTrainerData();
   const { announcements: adminAnnouncements } = useAdminData();
   const [showNotice, setShowNotice] = useState(true);
+
+  if (isLoading) {
+    return <DashboardSkeleton />;
+  }
 
   // Dynamic calculations from live database application store
   const totalEnrollments = dashboardMetrics?.totalEnrolled ?? courses.reduce((sum, c) => sum + (c.enrolled || 0), 0);

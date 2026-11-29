@@ -21,6 +21,7 @@ import {
   Megaphone,
 } from 'lucide-react';
 import { DashboardAnnouncementCard } from '../common/DashboardAnnouncementCard';
+import { DashboardSkeleton } from '../common/Skeleton';
 
 interface TraineeDashboardPageProps {
   onSelectTab: (tab: TraineeTab) => void;
@@ -31,7 +32,7 @@ export const TraineeDashboardPage: React.FC<TraineeDashboardPageProps> = ({
   onSelectTab,
   showToast,
 }) => {
-  const { courses, assessments, earnedCertificates, monthlyProgress, weeklyEngagement, setSelectedCourseId } = useTraineeData();
+  const { courses, assessments, earnedCertificates, monthlyProgress, weeklyEngagement, setSelectedCourseId, isLoading } = useTraineeData();
   const { announcements } = useAdminData();
   const [announcementModalOpen, setAnnouncementModalOpen] = useState(false);
   const [hoveredProgressMonth, setHoveredProgressMonth] = useState<number | null>(5); // Oct default
@@ -47,6 +48,10 @@ export const TraineeDashboardPage: React.FC<TraineeDashboardPageProps> = ({
   const overallAvgScore = completedAssessments.length > 0
     ? Math.round(completedAssessments.reduce((sum, a) => sum + (a.score || 0), 0) / completedAssessments.length)
     : 71;
+
+  if (isLoading) {
+    return <DashboardSkeleton />;
+  }
 
   const activeCourseCount = courses.filter((c) => c.status === 'Enrolled').length || 3;
   const dueAssessmentsCount = assessments.filter((a) => a.status === 'Live' || a.status === 'Upcoming').length || 2;

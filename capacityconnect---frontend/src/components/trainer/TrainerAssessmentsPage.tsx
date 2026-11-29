@@ -23,6 +23,7 @@ import {
 import { useTrainerData } from '../../context/TrainerDataContext';
 import { TrainerAssessment, TrainerSubmission } from '../../types';
 import { useRowActionLoading } from '../../hooks/useRowActionLoading';
+import { TableSkeleton } from '../common/Skeleton';
 
 interface TrainerAssessmentsPageProps {
   showToast: (msg: string) => void;
@@ -37,6 +38,7 @@ export const TrainerAssessmentsPage: React.FC<TrainerAssessmentsPageProps> = ({ 
     deleteAssessment,
     courses,
     trainees,
+    isLoading,
   } = useTrainerData();
   const { isRowProcessing, executeRowAction } = useRowActionLoading();
 
@@ -174,6 +176,21 @@ export const TrainerAssessmentsPage: React.FC<TrainerAssessmentsPageProps> = ({ 
     showToast(`Assessment "${asmtTitle}" saved with status "${statusToSave}".`);
     setViewState('list');
   };
+
+  if (isLoading && viewState === 'list') {
+    return (
+      <div className="space-y-6">
+        <div className="flex justify-between items-center">
+          <div className="space-y-1.5">
+            <div className="h-7 w-40 bg-slate-200/80 rounded-xl animate-pulse" />
+            <div className="h-4 w-60 bg-slate-200/80 rounded-xl animate-pulse" />
+          </div>
+          <div className="h-9 w-32 bg-slate-200/80 rounded-xl animate-pulse" />
+        </div>
+        <TableSkeleton rows={6} cols={6} />
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6">

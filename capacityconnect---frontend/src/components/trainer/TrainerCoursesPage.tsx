@@ -24,6 +24,7 @@ import {
 import { useTrainerData } from '../../context/TrainerDataContext';
 import { TrainerCourse, TrainerCourseModule } from '../../types';
 import { TrainerCreateCourseWizard } from './TrainerCreateCourseWizard';
+import { CourseCatalogSkeleton } from '../common/Skeleton';
 
 interface TrainerCoursesPageProps {
   showToast: (msg: string) => void;
@@ -38,6 +39,7 @@ export const TrainerCoursesPage: React.FC<TrainerCoursesPageProps> = ({ showToas
     updateCourse,
     addModuleToCourse,
     trainees,
+    isLoading,
   } = useTrainerData();
 
   // View state: 'list' | 'detail' | 'create'
@@ -163,6 +165,10 @@ export const TrainerCoursesPage: React.FC<TrainerCoursesPageProps> = ({ showToas
     setModuleDesc('');
     setLessonsDraft([{ id: 'l-1', title: 'Operational Guidelines & Case Study', type: 'video', duration: '45 mins' }]);
   };
+
+  if (isLoading && viewState === 'list') {
+    return <CourseCatalogSkeleton count={6} />;
+  }
 
   return (
     <div className="space-y-6">
