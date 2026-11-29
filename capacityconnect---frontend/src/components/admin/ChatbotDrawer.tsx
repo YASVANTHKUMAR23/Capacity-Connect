@@ -239,6 +239,7 @@ export const ChatbotDrawer: React.FC<ChatbotDrawerProps> = ({
 
           // Course card response
           if (m.type === 'course-card') {
+            const courseList = Array.isArray(m.data?.courses) ? m.data.courses : courses.slice(0, 3);
             return (
               <div key={m.id} className="flex gap-2.5 items-start">
                 <div className="w-7 h-7 rounded-full bg-blue-100 text-blue-700 flex items-center justify-center shrink-0 mt-0.5">
@@ -247,65 +248,35 @@ export const ChatbotDrawer: React.FC<ChatbotDrawerProps> = ({
                 <div className="max-w-[90%] space-y-2">
                   <div className="bg-slate-50 border border-slate-200/80 rounded-2xl rounded-tl-xs p-3.5 text-xs text-slate-800 space-y-3 shadow-xs">
                     <p className="font-medium text-slate-900">
-                      Three active courses are below 50% completion.
+                      {m.text || `Live course performance records (${courseList.length} courses):`}
                     </p>
 
                     <div className="space-y-2 pt-1 border-t border-slate-200/60">
-                      <div className="flex items-center justify-between text-[11px]">
-                        <div className="flex items-center gap-2">
-                          <span className="w-5 h-5 rounded bg-blue-50 text-blue-700 font-bold flex items-center justify-center text-[10px]">
-                            1
-                          </span>
-                          <span className="font-semibold text-slate-900">
-                            Cyclone Track Analysis
-                          </span>
-                        </div>
-                        <div className="flex items-center gap-2">
-                          <div className="w-12 h-1.5 bg-slate-200 rounded-full overflow-hidden">
-                            <div className="h-full bg-rose-500 w-[38%]" />
+                      {courseList.map((c: any, cIdx: number) => {
+                        const pct = c.completionRate ?? c.completion ?? 0;
+                        return (
+                          <div key={c.id || cIdx} className="flex items-center justify-between text-[11px]">
+                            <div className="flex items-center gap-2">
+                              <span className="w-5 h-5 rounded bg-blue-50 text-blue-700 font-bold flex items-center justify-center text-[10px]">
+                                {cIdx + 1}
+                              </span>
+                              <span className="font-semibold text-slate-900 truncate max-w-[170px]">
+                                {c.title}
+                              </span>
+                            </div>
+                            <div className="flex items-center gap-2">
+                              <div className="w-12 h-1.5 bg-slate-200 rounded-full overflow-hidden">
+                                <div
+                                  className={`h-full ${pct < 50 ? 'bg-rose-500' : 'bg-blue-600'}`}
+                                  style={{ width: `${Math.min(100, pct)}%` }}
+                                />
+                              </div>
+                              <span className="font-bold text-slate-800 tabular-nums">{pct}%</span>
+                            </div>
                           </div>
-                          <span className="font-bold text-slate-800 tabular-nums">38%</span>
-                        </div>
-                      </div>
-
-                      <div className="flex items-center justify-between text-[11px]">
-                        <div className="flex items-center gap-2">
-                          <span className="w-5 h-5 rounded bg-blue-50 text-blue-700 font-bold flex items-center justify-center text-[10px]">
-                            2
-                          </span>
-                          <span className="font-semibold text-slate-900">
-                            Radar Data Quality
-                          </span>
-                        </div>
-                        <div className="flex items-center gap-2">
-                          <div className="w-12 h-1.5 bg-slate-200 rounded-full overflow-hidden">
-                            <div className="h-full bg-amber-500 w-[44%]" />
-                          </div>
-                          <span className="font-bold text-slate-800 tabular-nums">44%</span>
-                        </div>
-                      </div>
-
-                      <div className="flex items-center justify-between text-[11px]">
-                        <div className="flex items-center gap-2">
-                          <span className="w-5 h-5 rounded bg-blue-50 text-blue-700 font-bold flex items-center justify-center text-[10px]">
-                            3
-                          </span>
-                          <span className="font-semibold text-slate-900">
-                            Numerical Weather Models
-                          </span>
-                        </div>
-                        <div className="flex items-center gap-2">
-                          <div className="w-12 h-1.5 bg-slate-200 rounded-full overflow-hidden">
-                            <div className="h-full bg-amber-500 w-[47%]" />
-                          </div>
-                          <span className="font-bold text-slate-800 tabular-nums">47%</span>
-                        </div>
-                      </div>
+                        );
+                      })}
                     </div>
-
-                    <p className="text-slate-600 text-[11px] leading-relaxed pt-1">
-                      Most learners drop off after module 3. Want the trainees who have not started the final assessment?
-                    </p>
                   </div>
                 </div>
               </div>
@@ -314,6 +285,7 @@ export const ChatbotDrawer: React.FC<ChatbotDrawerProps> = ({
 
           // Trainee list card
           if (m.type === 'trainee-card') {
+            const count = m.data?.count ?? trainees.length;
             return (
               <div key={m.id} className="flex gap-2.5 items-start">
                 <div className="w-7 h-7 rounded-full bg-blue-100 text-blue-700 flex items-center justify-center shrink-0 mt-0.5">
@@ -322,14 +294,14 @@ export const ChatbotDrawer: React.FC<ChatbotDrawerProps> = ({
                 <div className="max-w-[90%] space-y-2.5">
                   <div className="bg-slate-50 border border-slate-200/80 rounded-2xl rounded-tl-xs p-3.5 text-xs text-slate-800 space-y-3 shadow-xs">
                     <p className="font-medium text-slate-900">
-                      Found <span className="font-bold text-slate-950">46 trainees</span>, 28 of them in the Eastern region.
+                      Found <span className="font-bold text-slate-950">{count} active trainees</span> registered in PostgreSQL.
                     </p>
 
                     <div className="flex flex-wrap items-center gap-2 pt-1">
                       <button
                         type="button"
                         onClick={() => {
-                          setToastNote('Assessment reminder emails dispatched to 46 trainees.');
+                          setToastNote(`Assessment reminder dispatched to ${count} active trainees.`);
                         }}
                         className="flex items-center gap-1.5 bg-blue-600 hover:bg-blue-700 text-white px-3 py-1.5 rounded-xl font-medium text-xs transition-colors cursor-pointer"
                       >
@@ -340,7 +312,7 @@ export const ChatbotDrawer: React.FC<ChatbotDrawerProps> = ({
                       <button
                         type="button"
                         onClick={() => {
-                          setToastNote('Exporting 46 trainee records as CSV...');
+                          setToastNote(`Exporting ${count} trainee records as CSV...`);
                         }}
                         className="flex items-center gap-1.5 bg-white border border-slate-200 hover:bg-slate-100 text-slate-800 px-3 py-1.5 rounded-xl font-medium text-xs transition-colors cursor-pointer"
                       >

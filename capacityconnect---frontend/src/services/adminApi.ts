@@ -17,6 +17,12 @@ export interface DashboardMetricsResponse {
   totalTrainees: number;
   pendingCount: number;
   activeCoursesCount: number;
+  totalCertificates: number;
+  totalEnrollmentsCount: number;
+  completedEnrollmentsCount: number;
+  courseCompletionRate: number;
+  avgAssessmentScore: number;
+  assessmentPassRate: number;
   divisionStats: DivisionItem[];
   monthlyEnrollments: MonthData[];
 }

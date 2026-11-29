@@ -48,6 +48,7 @@ interface AdminDataContextType {
   updateCompetency: (id: string, updates: Partial<CompetencyGaugeItem>) => Promise<void>;
   deleteCompetency: (id: string) => Promise<void>;
   subjectScores: SubjectScoreItem[];
+  dashboardMetrics: DashboardMetricsResponse | null;
 
   settings: PortalSettings;
   updateSettings: (updates: Partial<PortalSettings>) => Promise<void>;
@@ -85,6 +86,7 @@ export const AdminDataProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const [competencyGauge, setCompetencyGauge] = useState<CompetencyGaugeItem[]>([]);
   const [divisions, setDivisions] = useState<DivisionItem[]>([]);
   const [monthlyEnrollments, setMonthlyEnrollments] = useState<MonthData[]>([]);
+  const [dashboardMetrics, setDashboardMetrics] = useState<DashboardMetricsResponse | null>(null);
   const [settings, setSettings] = useState<PortalSettings>(defaultSettings);
   const [isChatbotOpen, setIsChatbotOpen] = useState<boolean>(false);
   const [isLoading, setIsLoading] = useState<boolean>(true);
@@ -97,7 +99,7 @@ export const AdminDataProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   // Subject scores dynamically derived from real competencies
   const subjectScores: SubjectScoreItem[] = competencyGauge.map((c) => ({
     subject: c.subject,
-    score: c.level || 75,
+    score: c.level || 0,
   }));
 
   const pinnedAnnouncement = announcements.find((a) => a.isPinned) || announcements[0];
@@ -207,6 +209,7 @@ export const AdminDataProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
         if (metricsData.status === 'fulfilled' && metricsData.value) {
           const m = metricsData.value as DashboardMetricsResponse;
+          setDashboardMetrics(m);
           if (m.divisionStats) setDivisions(m.divisionStats);
           if (m.monthlyEnrollments) setMonthlyEnrollments(m.monthlyEnrollments);
         }
@@ -270,12 +273,12 @@ export const AdminDataProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     };
   }, [refreshAllData]);
 
-  // 1. Announcements CRUD with immediate database persistence
+  // 1. Announcements CRUD with immediate database persistence and localized state updates
   const addAnnouncement = async (item: Omit<AnnouncementItem, 'id'>) => {
     try {
       const created = await adminApi.createAnnouncement(item);
+      setAnnouncements((prev) => [created, ...prev]);
       setSelectedAnnouncementId(created.id);
-      await refreshAllData();
     } catch (err) {
       console.error('Failed to create announcement:', err);
       throw err;
@@ -284,8 +287,8 @@ export const AdminDataProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
   const updateAnnouncement = async (id: string, updates: Partial<AnnouncementItem>) => {
     try {
-      await adminApi.updateAnnouncement(id, updates);
-      await refreshAllData();
+      const updated = await adminApi.updateAnnouncement(id, updates);
+      setAnnouncements((prev) => prev.map((a) => (a.id === id ? { ...a, ...updated } : a)));
     } catch (err) {
       console.error('Failed to update announcement:', err);
       throw err;
@@ -295,18 +298,34 @@ export const AdminDataProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const deleteAnnouncement = async (id: string) => {
     try {
       await adminApi.deleteAnnouncement(id);
-      await refreshAllData();
+      setAnnouncements((prev) => prev.filter((a) => a.id !== id));
+      setSelectedAnnouncementId((prev) => (prev === id ? '' : prev));
     } catch (err) {
       console.error('Failed to delete announcement:', err);
       throw err;
     }
   };
 
-  // 2. User Governance CRUD with immediate database persistence
+  // 2. User Governance CRUD with immediate database persistence and localized state updates
   const approveUser = async (id: string) => {
     try {
+      const approved = pendingApprovals.find((p) => p.id === id);
       await adminApi.approveUser(id);
-      await refreshAllData();
+      setPendingApprovals((prev) => prev.filter((p) => p.id !== id));
+      if (approved) {
+        setUserDirectory((prev) => [
+          {
+            id: approved.id,
+            name: approved.name,
+            email: approved.email,
+            role: approved.roleRequested,
+            status: 'Active',
+            joined: 'Just now',
+            division: approved.division,
+          },
+          ...prev,
+        ]);
+      }
     } catch (err) {
       console.error('Failed to approve user:', err);
       throw err;
@@ -315,8 +334,23 @@ export const AdminDataProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
   const rejectUser = async (id: string, reason?: string) => {
     try {
+      const rejected = pendingApprovals.find((p) => p.id === id);
       await adminApi.rejectUser(id, reason);
-      await refreshAllData();
+      setPendingApprovals((prev) => prev.filter((p) => p.id !== id));
+      if (rejected) {
+        setRejectedRecords((prev) => [
+          {
+            id: `rej-${Date.now()}`,
+            name: rejected.name,
+            email: rejected.email,
+            roleRequested: rejected.roleRequested,
+            division: rejected.division,
+            reason: reason || 'Not specified',
+            rejectedAt: new Date().toISOString(),
+          },
+          ...prev,
+        ]);
+      }
     } catch (err) {
       console.error('Failed to reject user:', err);
       throw err;
@@ -326,7 +360,9 @@ export const AdminDataProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const updateUserRole = async (id: string, newRole: 'Trainer' | 'Trainee' | 'Admin') => {
     try {
       await adminApi.updateUserRole(id, newRole);
-      await refreshAllData();
+      setUserDirectory((prev) =>
+        prev.map((u) => (u.id === id ? { ...u, role: newRole } : u))
+      );
     } catch (err) {
       console.error('Failed to update user role:', err);
       throw err;
@@ -336,8 +372,8 @@ export const AdminDataProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   // 3. Courses CRUD
   const createCourse = async (data: Partial<CourseItem>) => {
     try {
-      await adminApi.createCourse(data);
-      await refreshAllData();
+      const created = await adminApi.createCourse(data);
+      setCourses((prev) => [created, ...prev]);
     } catch (err) {
       console.error('Failed to create course:', err);
       throw err;
@@ -346,8 +382,8 @@ export const AdminDataProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
   const updateCourse = async (id: string, updates: Partial<CourseItem>) => {
     try {
-      await adminApi.updateCourse(id, updates);
-      await refreshAllData();
+      const updated = await adminApi.updateCourse(id, updates);
+      setCourses((prev) => prev.map((c) => (c.id === id ? { ...c, ...updated } : c)));
     } catch (err) {
       console.error('Failed to update course:', err);
       throw err;
@@ -357,7 +393,7 @@ export const AdminDataProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const deleteCourse = async (id: string) => {
     try {
       await adminApi.deleteCourse(id);
-      await refreshAllData();
+      setCourses((prev) => prev.filter((c) => c.id !== id));
     } catch (err) {
       console.error('Failed to delete course:', err);
       throw err;
@@ -366,8 +402,8 @@ export const AdminDataProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
   const updateTrainer = async (id: string, updates: Partial<TrainerItem>) => {
     try {
-      await adminApi.updateTrainer(id, updates);
-      await refreshAllData();
+      const updated = await adminApi.updateTrainer(id, updates);
+      setTrainers((prev) => prev.map((t) => (t.id === id ? { ...t, ...updated } : t)));
     } catch (err) {
       console.error('Failed to update trainer:', err);
       throw err;
@@ -376,8 +412,8 @@ export const AdminDataProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
   const updateTrainee = async (id: string, updates: Partial<TraineeItem>) => {
     try {
-      await adminApi.updateTrainee(id, updates);
-      await refreshAllData();
+      const updated = await adminApi.updateTrainee(id, updates);
+      setTrainees((prev) => prev.map((t) => (t.id === id ? { ...t, ...updated } : t)));
     } catch (err) {
       console.error('Failed to update trainee:', err);
       throw err;
@@ -386,8 +422,8 @@ export const AdminDataProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
   const addDivision = async (division: Omit<DivisionItem, 'id'>) => {
     try {
-      await adminApi.createDivision(division);
-      await refreshAllData();
+      const created = await adminApi.createDivision(division);
+      setDivisions((prev) => [...prev, created]);
     } catch (err) {
       console.error('Failed to create division:', err);
       throw err;
@@ -396,8 +432,8 @@ export const AdminDataProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
   const createCompetency = async (data: Partial<CompetencyGaugeItem>) => {
     try {
-      await adminApi.createCompetency(data);
-      await refreshAllData();
+      const created = await adminApi.createCompetency(data);
+      setCompetencyGauge((prev) => [...prev, created]);
     } catch (err) {
       console.error('Failed to create competency:', err);
       throw err;
@@ -406,8 +442,8 @@ export const AdminDataProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
   const updateCompetency = async (id: string, updates: Partial<CompetencyGaugeItem>) => {
     try {
-      await adminApi.updateCompetency(id, updates);
-      await refreshAllData();
+      const updated = await adminApi.updateCompetency(id, updates);
+      setCompetencyGauge((prev) => prev.map((c) => (c.id === id ? { ...c, ...updated } : c)));
     } catch (err) {
       console.error('Failed to update competency:', err);
       throw err;
@@ -417,7 +453,7 @@ export const AdminDataProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const deleteCompetency = async (id: string) => {
     try {
       await adminApi.deleteCompetency(id);
-      await refreshAllData();
+      setCompetencyGauge((prev) => prev.filter((c) => c.id !== id));
     } catch (err) {
       console.error('Failed to delete competency:', err);
       throw err;
@@ -429,7 +465,6 @@ export const AdminDataProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     try {
       const saved = await adminApi.updateSettings(updates);
       setSettings(saved);
-      await refreshAllData();
     } catch (err) {
       console.error('Failed to save settings:', err);
       throw err;
@@ -473,6 +508,7 @@ export const AdminDataProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         updateCompetency,
         deleteCompetency,
         subjectScores,
+        dashboardMetrics,
 
         settings,
         updateSettings,

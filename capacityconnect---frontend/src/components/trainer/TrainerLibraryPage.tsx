@@ -19,8 +19,10 @@ import {
   ChevronDown,
   ChevronUp,
   Plus,
+  Loader2,
 } from 'lucide-react';
 import { useTrainerData } from '../../context/TrainerDataContext';
+import { useRowActionLoading } from '../../hooks/useRowActionLoading';
 
 interface TrainerLibraryPageProps {
   showToast: (msg: string) => void;
@@ -28,6 +30,7 @@ interface TrainerLibraryPageProps {
 
 export const TrainerLibraryPage: React.FC<TrainerLibraryPageProps> = ({ showToast }) => {
   const { materials, addMaterial, deleteMaterial, courses } = useTrainerData();
+  const { isRowProcessing, executeRowAction } = useRowActionLoading();
   const [filterTab, setFilterTab] = useState<'All' | 'Videos' | 'Presentations' | 'Documents'>('All');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCourseFilter, setSelectedCourseFilter] = useState('All');
@@ -44,9 +47,15 @@ export const TrainerLibraryPage: React.FC<TrainerLibraryPageProps> = ({ showToas
   const [simulatedProgress, setSimulatedProgress] = useState(0);
   const [simulatedFileChosen, setSimulatedFileChosen] = useState(false);
 
-  // Total stats
-  const totalCount = materials.length + 42;
-  const totalDownloads = '1,840+';
+  // Total stats from live database materials
+  const totalCount = materials.length;
+  const totalDownloads = materials.reduce((sum, m) => sum + (m.downloadsCount || 0), 0);
+  const videoLecturesCount = materials.filter((m) => m.type === 'video' || m.type === 'mp4').length;
+  const presentationsCount = materials.filter((m) => m.type === 'presentation' || m.type === 'pptx').length;
+  const documentsCount = materials.filter((m) => m.type === 'document' || m.type === 'manual' || m.type === 'pdf').length;
+  const coveragePercent = courses.length > 0
+    ? Math.min(100, Math.round((materials.length / Math.max(1, courses.length)) * 100))
+    : 0;
 
   const toggleCourseCollapse = (courseId: string) => {
     setCollapsedCourses((prev) => ({
@@ -91,9 +100,15 @@ export const TrainerLibraryPage: React.FC<TrainerLibraryPageProps> = ({ showToas
     setSimulatedProgress(0);
   };
 
-  const handleDelete = (id: string, title: string) => {
-    deleteMaterial(id);
-    showToast(`Removed "${title}" from course library.`);
+  const handleDelete = async (id: string, title: string) => {
+    try {
+      await executeRowAction(id, 'delete', async () => {
+        deleteMaterial(id);
+      });
+      showToast(`Removed "${title}" from course library.`);
+    } catch {
+      showToast(`Failed to remove "${title}".`);
+    }
   };
 
   // Helper to match material to course
@@ -158,8 +173,10 @@ export const TrainerLibraryPage: React.FC<TrainerLibraryPageProps> = ({ showToas
         <div className="bg-white p-4 sm:p-5 rounded-2xl border border-slate-200/90 shadow-2xs flex items-center justify-between">
           <div>
             <span className="text-[12px] font-medium text-slate-500">Curriculum Coverage</span>
-            <div className="text-2xl font-bold text-slate-900 mt-1 tabular-nums">100%</div>
-            <p className="text-[11px] text-emerald-600 mt-0.5 font-medium">All course modules have verified reference assets</p>
+            <div className="text-2xl font-bold text-slate-900 mt-1 tabular-nums">{coveragePercent}%</div>
+            <p className="text-[11px] text-emerald-600 mt-0.5 font-medium">
+              {coveragePercent > 0 ? 'Verified course reference assets' : 'Upload materials to cover active courses'}
+            </p>
           </div>
           <div className="w-10 h-10 rounded-xl bg-emerald-50 text-emerald-700 flex items-center justify-center shrink-0">
             <CheckCircle2 className="w-5 h-5" />
@@ -184,9 +201,9 @@ export const TrainerLibraryPage: React.FC<TrainerLibraryPageProps> = ({ showToas
         <div className="flex items-center gap-1.5 overflow-x-auto pb-1 border-b border-slate-100 text-[12px]">
           {[
             { id: 'All', label: 'All Files', count: totalCount },
-            { id: 'Videos', label: 'Video Lectures', count: 18 },
-            { id: 'Presentations', label: 'Presentations', count: 12 },
-            { id: 'Documents', label: 'Documents & SOPs', count: 18 },
+            { id: 'Videos', label: 'Video Lectures', count: videoLecturesCount },
+            { id: 'Presentations', label: 'Presentations', count: presentationsCount },
+            { id: 'Documents', label: 'Documents & SOPs', count: documentsCount },
           ].map((tab) => {
             const isActive = filterTab === tab.id;
             return (
@@ -394,24 +411,40 @@ export const TrainerLibraryPage: React.FC<TrainerLibraryPageProps> = ({ showToas
                               {item.downloadsCount} downloads
                             </span>
                             <div className="flex items-center gap-1.5">
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  showToast(`Downloading "${item.title}" (${item.format})`)
-                                }
-                                className="p-1.5 text-slate-500 hover:text-blue-600 hover:bg-blue-50 rounded-lg cursor-pointer transition-colors"
-                                title="Download file"
-                              >
-                                <Download className="w-4 h-4" />
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => handleDelete(item.id, item.title)}
-                                className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg cursor-pointer transition-colors"
-                                title="Delete file"
-                              >
-                                <Trash2 className="w-4 h-4" />
-                              </button>
+                              {(() => {
+                                const isDeleting = isRowProcessing(item.id, 'delete');
+                                return (
+                                  <>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        showToast(`Downloading "${item.title}" (${item.format})`)
+                                      }
+                                      className="p-1.5 text-slate-500 hover:text-blue-600 hover:bg-blue-50 rounded-lg cursor-pointer transition-colors"
+                                      title="Download file"
+                                    >
+                                      <Download className="w-4 h-4" />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={isDeleting}
+                                      onClick={() => handleDelete(item.id, item.title)}
+                                      className={`p-1.5 rounded-lg cursor-pointer transition-colors ${
+                                        isDeleting
+                                          ? 'bg-rose-50 text-rose-500 cursor-wait'
+                                          : 'text-slate-400 hover:text-rose-600 hover:bg-rose-50'
+                                      }`}
+                                      title={isDeleting ? 'Deleting file...' : 'Delete file'}
+                                    >
+                                      {isDeleting ? (
+                                        <Loader2 className="w-4 h-4 animate-spin text-rose-600" />
+                                      ) : (
+                                        <Trash2 className="w-4 h-4" />
+                                      )}
+                                    </button>
+                                  </>
+                                );
+                              })()}
                             </div>
                           </div>
                         </div>

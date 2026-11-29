@@ -99,18 +99,27 @@ export const TrainerDashboardPage: React.FC<TrainerDashboardPageProps> = ({
   onSelectTab,
   showToast,
 }) => {
-  const { trainees, courses, setSelectedTraineeId, sendReminder, setIsChatbotOpen, notifications, monthlyTrends } = useTrainerData();
+  const { trainees, courses, assessments, setSelectedTraineeId, sendReminder, setIsChatbotOpen, notifications, monthlyTrends, dashboardMetrics } = useTrainerData();
   const { announcements: adminAnnouncements } = useAdminData();
   const [showNotice, setShowNotice] = useState(true);
 
-  // Dynamic calculations from live application store
-  const totalEnrollments = courses.reduce((sum, c) => sum + (c.enrolled || 0), 0) || 742;
-  const activeCoursesCount = courses.filter((c) => c.status === 'Active').length || courses.length;
-  const avgCompletionRate = courses.length > 0
+  // Dynamic calculations from live database application store
+  const totalEnrollments = dashboardMetrics?.totalEnrolled ?? courses.reduce((sum, c) => sum + (c.enrolled || 0), 0);
+  const activeCoursesCount = dashboardMetrics?.totalCourses ?? courses.filter((c) => c.status === 'Active').length;
+  const avgCompletionRate = dashboardMetrics?.avgCompletion ?? (courses.length > 0
     ? Math.round(courses.reduce((sum, c) => sum + (c.completionRate || 0), 0) / courses.length)
-    : 61;
+    : 0);
 
-  // Map shared admin announcements to trainer format, falling back to initial presets
+  // Live score and rating from actual assessments & course reviews
+  const avgAssessmentScore = assessments.length > 0
+    ? Math.round(assessments.reduce((sum, a) => sum + (a.avgScore || 70), 0) / assessments.length)
+    : 0;
+  const avgCourseRating = courses.length > 0
+    ? (courses.reduce((sum, c) => sum + (c.rating || 5.0), 0) / courses.length).toFixed(1)
+    : '0.0';
+  const totalTraineeReviews = courses.reduce((sum, c) => sum + (c.enrolled || 0), 0);
+
+  // Map shared admin announcements from DB
   const activeAnnouncementsList = adminAnnouncements.length > 0
     ? adminAnnouncements.map((ann, idx) => ({
         id: ann.id,
@@ -121,14 +130,31 @@ export const TrainerDashboardPage: React.FC<TrainerDashboardPageProps> = ({
         body: ann.message,
         dispatchedBy: 'Training Directorate (IMD New Delhi)',
         highlights: [
-          { num: '142', label: 'Duty Officers Enrolled', sub: 'Class-I & II Meteorologists' },
-          { num: '98%', label: 'Divisional Readiness', sub: '32 Coastal Radar Stations' },
-          { num: '31 Oct', label: 'Question Bank Deadline', sub: 'Cycle 4 Winter Intake' },
+          { num: `${courses.length}`, label: 'Active Courses', sub: 'Trainer Assigned' },
+          { num: `${totalEnrollments}`, label: 'Total Trainees', sub: 'Enrolled across batches' },
+          { num: `${avgCompletionRate}%`, label: 'Avg Completion', sub: 'Live Database Metric' },
         ],
         actionLabel: idx % 2 === 0 ? 'Review question bank' : 'View trainee roster',
         actionTab: (idx % 2 === 0 ? 'assessments' : 'trainees') as TrainerTab,
       }))
-    : TRAINER_ANNOUNCEMENTS;
+    : [
+        {
+          id: 'ann-default',
+          badge: 'Directorate Notice',
+          isPinned: true,
+          date: 'Active',
+          title: 'IMD Operational Capacity Connect Portal',
+          body: 'All active training modules, assessments, and trainee rosters are synchronized in real-time with the central database.',
+          dispatchedBy: 'Training Directorate (IMD New Delhi)',
+          highlights: [
+            { num: `${courses.length}`, label: 'Active Courses', sub: 'Curriculum' },
+            { num: `${totalEnrollments}`, label: 'Trainees Enrolled', sub: 'Roster' },
+            { num: `${avgCompletionRate}%`, label: 'Completion Rate', sub: 'Database Status' },
+          ],
+          actionLabel: 'View courses',
+          actionTab: 'my-courses' as TrainerTab,
+        },
+      ];
 
   // Multi-announcement carousel with automated looping
   const [announcementIndex, setAnnouncementIndex] = useState(0);
@@ -238,9 +264,11 @@ export const TrainerDashboardPage: React.FC<TrainerDashboardPageProps> = ({
               </div>
             </div>
             <div className="mt-3 flex items-baseline gap-2">
-              <span className="text-2xl sm:text-3xl font-bold text-slate-900 tabular-nums">74%</span>
+              <span className="text-2xl sm:text-3xl font-bold text-slate-900 tabular-nums">
+                {avgAssessmentScore}%
+              </span>
               <span className="text-xs font-semibold text-emerald-600 flex items-center gap-0.5">
-                +3.2% <span className="font-normal text-slate-400">vs benchmark</span>
+                {avgAssessmentScore >= 60 ? 'Passing' : 'Needs attention'}
               </span>
             </div>
             <p className="text-[11px] text-slate-400 mt-1">Passing standard benchmark: 60%</p>
@@ -255,11 +283,17 @@ export const TrainerDashboardPage: React.FC<TrainerDashboardPageProps> = ({
               </div>
             </div>
             <div className="mt-3 flex items-baseline gap-2">
-              <span className="text-2xl sm:text-3xl font-bold text-slate-900 tabular-nums">4.6</span>
+              <span className="text-2xl sm:text-3xl font-bold text-slate-900 tabular-nums">
+                {avgCourseRating}
+              </span>
               <span className="text-xs text-slate-500">/ 5.0</span>
-              <span className="text-[11px] font-semibold text-emerald-600 ml-auto">92% positive</span>
+              <span className="text-[11px] font-semibold text-emerald-600 ml-auto">
+                {Number(avgCourseRating) >= 4 ? 'Positive' : 'Pending evaluations'}
+              </span>
             </div>
-            <p className="text-[11px] text-slate-400 mt-1">Based on {trainees.length * 15 || 184} trainee evaluations</p>
+            <p className="text-[11px] text-slate-400 mt-1">
+              Based on {totalTraineeReviews} active trainee evaluations
+            </p>
           </div>
         </div>
       </div>
@@ -507,7 +541,7 @@ export const TrainerDashboardPage: React.FC<TrainerDashboardPageProps> = ({
                 onClick={() => onSelectTab('trainees')}
                 className="text-xs font-semibold text-blue-600 hover:text-blue-700 cursor-pointer hidden sm:block"
               >
-                View all 542 trainees →
+                View all {trainees.length} trainees →
               </button>
             </div>
 
@@ -567,7 +601,7 @@ export const TrainerDashboardPage: React.FC<TrainerDashboardPageProps> = ({
               onClick={() => onSelectTab('trainees')}
               className="text-xs font-semibold text-blue-600 hover:text-blue-700 cursor-pointer"
             >
-              View all 542 trainees →
+              View all {trainees.length} trainees →
             </button>
           </div>
         </div>

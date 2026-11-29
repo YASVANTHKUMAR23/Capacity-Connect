@@ -41,7 +41,18 @@ export const TrainerLayout: React.FC<TrainerLayoutProps> = ({
   showToast,
   children,
 }) => {
-  const { profile, notifications, markAllNotificationsAsRead, isChatbotOpen, setIsChatbotOpen } = useTrainerData();
+  const {
+    profile,
+    notifications,
+    markAllNotificationsAsRead,
+    isChatbotOpen,
+    setIsChatbotOpen,
+    courses,
+    assessments,
+    trainees,
+    materials,
+    feedbackItems,
+  } = useTrainerData();
   const [isSidebarOpen, setIsSidebarOpen] = useState(true);
   const [profileDropdownOpen, setProfileDropdownOpen] = useState(false);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
@@ -49,6 +60,14 @@ export const TrainerLayout: React.FC<TrainerLayoutProps> = ({
   const [searchQuery, setSearchQuery] = useState('');
 
   const unreadNotifications = notifications.filter((n) => !n.read);
+  const liveCoursesCount = courses.length;
+  const liveAssessmentsCount = assessments.filter((a) => a.status === 'Active').length || assessments.length;
+  const liveTraineesCount = trainees.length;
+  const liveMaterialsCount = materials.length;
+  const avgRating =
+    courses.length > 0
+      ? (courses.reduce((sum, c) => sum + (c.rating || 5.0), 0) / courses.length).toFixed(1) + '★'
+      : '5.0★';
 
   const handleSignOut = () => {
     setProfileDropdownOpen(false);
@@ -69,16 +88,16 @@ export const TrainerLayout: React.FC<TrainerLayoutProps> = ({
       section: 'OVERVIEW',
       items: [
         { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
-        { id: 'my-courses', label: 'My Courses', icon: BookOpen, badge: 4 },
-        { id: 'assessments', label: 'Assessments', icon: FileCheck, badge: '2 live' },
-        { id: 'trainees', label: 'Trainees', icon: GraduationCap, badge: 542 },
+        { id: 'my-courses', label: 'My Courses', icon: BookOpen, badge: liveCoursesCount },
+        { id: 'assessments', label: 'Assessments', icon: FileCheck, badge: `${liveAssessmentsCount} live` },
+        { id: 'trainees', label: 'Trainees', icon: GraduationCap, badge: liveTraineesCount },
       ],
     },
     {
       section: 'TEACHING',
       items: [
-        { id: 'trainer-library', label: 'Trainer Library', icon: FolderGit2, badge: 48 },
-        { id: 'feedback', label: 'Feedback & Insights', icon: MessageSquareText, badge: '4.6★' },
+        { id: 'trainer-library', label: 'Trainer Library', icon: FolderGit2, badge: liveMaterialsCount },
+        { id: 'feedback', label: 'Feedback & Insights', icon: MessageSquareText, badge: avgRating },
       ],
     },
   ];

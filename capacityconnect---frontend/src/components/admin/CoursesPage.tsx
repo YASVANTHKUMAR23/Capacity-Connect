@@ -1,8 +1,9 @@
 import React, { useState } from 'react';
-import { Search, ChevronDown, ChevronLeft, ChevronRight, SlidersHorizontal, Plus, Trash2, Power } from 'lucide-react';
+import { Search, ChevronDown, ChevronLeft, ChevronRight, SlidersHorizontal, Plus, Trash2, Power, Loader2 } from 'lucide-react';
 import { useAdminData } from '../../context/AdminDataContext';
 import { ScrollDrivenTable } from './ScrollDrivenTable';
 import { TableSkeleton } from '../common/Skeleton';
+import { useRowActionLoading } from '../../hooks/useRowActionLoading';
 
 interface CoursesPageProps {
   showToast?: (msg: string) => void;
@@ -10,6 +11,7 @@ interface CoursesPageProps {
 
 export const CoursesPage: React.FC<CoursesPageProps> = ({ showToast }) => {
   const { courses, createCourse, updateCourse, deleteCourse, isLoading } = useAdminData();
+  const { isRowProcessing, executeRowAction } = useRowActionLoading();
   const [activeTab, setActiveTab] = useState<'Active' | 'Inactive'>('Active');
   const [searchQuery, setSearchQuery] = useState('');
   const [subjectFilter, setSubjectFilter] = useState('All');
@@ -37,7 +39,9 @@ export const CoursesPage: React.FC<CoursesPageProps> = ({ showToast }) => {
   const handleToggleStatus = async (courseId: string, currentStatus: string) => {
     const nextStatus = currentStatus === 'Active' ? 'Inactive' : 'Active';
     try {
-      await updateCourse(courseId, { status: nextStatus as any });
+      await executeRowAction(courseId, 'toggle-status', async () => {
+        await updateCourse(courseId, { status: nextStatus as any });
+      });
       showToast?.(`Course status updated to ${nextStatus}.`);
     } catch {
       showToast?.('Failed to update course status in database.');
@@ -47,7 +51,9 @@ export const CoursesPage: React.FC<CoursesPageProps> = ({ showToast }) => {
   const handleDeleteCourse = async (courseId: string, title: string) => {
     if (!window.confirm(`Are you sure you want to delete course "${title}"?`)) return;
     try {
-      await deleteCourse(courseId);
+      await executeRowAction(courseId, 'delete', async () => {
+        await deleteCourse(courseId);
+      });
       showToast?.(`Course "${title}" removed from database.`);
     } catch {
       showToast?.('Failed to delete course.');
@@ -238,33 +244,57 @@ export const CoursesPage: React.FC<CoursesPageProps> = ({ showToast }) => {
                   </td>
                   <td className="py-4 px-5 sm:px-6 whitespace-nowrap text-slate-500 font-medium text-[13px]">{c.deadline}</td>
                   <td className="py-4 px-5 sm:px-6 whitespace-nowrap">
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => handleToggleStatus(c.id, c.status)}
-                        className={`inline-flex items-center gap-1.5 font-semibold text-xs px-2.5 py-1 rounded-full cursor-pointer transition-colors ${
-                          c.status === 'Active'
-                            ? 'text-emerald-700 bg-emerald-50 hover:bg-emerald-100'
-                            : 'text-slate-600 bg-slate-100 hover:bg-slate-200'
-                        }`}
-                        title="Click to toggle course status"
-                      >
-                        <span
-                          className={`w-1.5 h-1.5 rounded-full ${
-                            c.status === 'Active' ? 'bg-emerald-500' : 'bg-slate-400'
-                          }`}
-                        />
-                        {c.status}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleDeleteCourse(c.id, c.title)}
-                        className="p-1 text-slate-400 hover:text-rose-600 rounded-lg hover:bg-rose-50 transition-colors cursor-pointer"
-                        title="Delete course from DB"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
+                    {(() => {
+                      const isUpdating = isRowProcessing(c.id, 'toggle-status');
+                      const isDeleting = isRowProcessing(c.id, 'delete');
+                      const isBusy = isUpdating || isDeleting;
+
+                      return (
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => handleToggleStatus(c.id, c.status)}
+                            className={`inline-flex items-center gap-1.5 font-semibold text-xs px-2.5 py-1 rounded-full cursor-pointer transition-colors ${
+                              isUpdating
+                                ? 'opacity-80 cursor-wait bg-slate-100 text-slate-500'
+                                : c.status === 'Active'
+                                ? 'text-emerald-700 bg-emerald-50 hover:bg-emerald-100'
+                                : 'text-slate-600 bg-slate-100 hover:bg-slate-200'
+                            }`}
+                            title={isUpdating ? 'Updating course status in DB...' : 'Click to toggle course status'}
+                          >
+                            {isUpdating ? (
+                              <Loader2 className="w-3 h-3 animate-spin text-slate-500" />
+                            ) : (
+                              <span
+                                className={`w-1.5 h-1.5 rounded-full ${
+                                  c.status === 'Active' ? 'bg-emerald-500' : 'bg-slate-400'
+                                }`}
+                              />
+                            )}
+                            <span>{isUpdating ? 'Saving...' : c.status}</span>
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => handleDeleteCourse(c.id, c.title)}
+                            className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
+                              isDeleting
+                                ? 'bg-rose-50 text-rose-500 cursor-wait'
+                                : 'text-slate-400 hover:text-rose-600 hover:bg-rose-50'
+                            }`}
+                            title={isDeleting ? 'Deleting course...' : 'Delete course from DB'}
+                          >
+                            {isDeleting ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin text-rose-600" />
+                            ) : (
+                              <Trash2 className="w-3.5 h-3.5" />
+                            )}
+                          </button>
+                        </div>
+                      );
+                    })()}
                   </td>
                 </tr>
               ))}

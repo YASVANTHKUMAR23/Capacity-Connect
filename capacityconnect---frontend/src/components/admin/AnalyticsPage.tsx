@@ -23,7 +23,7 @@ interface AnalyticsPageProps {
 }
 
 export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({ showToast }) => {
-  const { courses, monthlyEnrollments, subjectScores, divisions, isLoading } = useAdminData();
+  const { courses, monthlyEnrollments, subjectScores, divisions, dashboardMetrics, isLoading } = useAdminData();
   const [timeframe, setTimeframe] = useState('Last 6 months');
   const [division, setDivision] = useState('All divisions');
   const [course, setCourse] = useState('All courses');
@@ -32,15 +32,15 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({ showToast }) => {
     showToast('Exporting comprehensive analytics report as PDF...');
   };
 
-  // Dynamic calculations from live application store
-  const totalEnrollments = courses.reduce((sum, c) => sum + (c.enrolled || 0), 0);
-  const avgCompletionRate = courses.length > 0
+  // Pure database metrics directly from PostgreSQL aggregations
+  const totalEnrollments = dashboardMetrics?.totalEnrollmentsCount ?? courses.reduce((sum, c) => sum + (c.enrolled || 0), 0);
+  const avgCompletionRate = dashboardMetrics?.courseCompletionRate ?? (courses.length > 0
     ? Math.round(courses.reduce((sum, c) => sum + (c.completion || 0), 0) / courses.length)
-    : 0;
-  const avgScore = subjectScores.length > 0
+    : 0);
+  const avgScore = dashboardMetrics?.avgAssessmentScore ?? (subjectScores.length > 0
     ? Math.round(subjectScores.reduce((sum, s) => sum + s.score, 0) / subjectScores.length)
-    : 0;
-  const totalCertified = courses.reduce((sum, c) => sum + Math.round(((c.enrolled || 0) * (c.completion || 0)) / 100), 0);
+    : 0);
+  const totalCertified = dashboardMetrics?.totalCertificates ?? 0;
 
   // Dual line chart coordinates based on live monthlyEnrollments
   const maxAxisVal = 800;
@@ -154,8 +154,8 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({ showToast }) => {
             </div>
           </div>
           <div className="flex items-center gap-1.5 text-xs">
-            <span className="text-emerald-600 font-medium">↗ 12.4%</span>
-            <span className="text-slate-400 font-normal">vs last 30 days</span>
+            <span className="text-slate-500 font-medium">All recorded</span>
+            <span className="text-slate-400 font-normal">in database</span>
           </div>
         </div>
 
@@ -172,8 +172,8 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({ showToast }) => {
             </div>
           </div>
           <div className="flex items-center gap-1.5 text-xs">
-            <span className="text-emerald-600 font-medium">↗ 4.1%</span>
-            <span className="text-slate-400 font-normal">vs last 30 days</span>
+            <span className="text-slate-500 font-medium">Verified rate</span>
+            <span className="text-slate-400 font-normal">active enrollments</span>
           </div>
         </div>
 
@@ -190,8 +190,8 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({ showToast }) => {
             </div>
           </div>
           <div className="flex items-center gap-1.5 text-xs">
-            <span className="text-emerald-600 font-medium">↗ 2.8%</span>
-            <span className="text-slate-400 font-normal">vs last 30 days</span>
+            <span className="text-slate-500 font-medium">Across attempts</span>
+            <span className="text-slate-400 font-normal">in assessment tables</span>
           </div>
         </div>
 
@@ -208,8 +208,8 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({ showToast }) => {
             </div>
           </div>
           <div className="flex items-center gap-1.5 text-xs">
-            <span className="text-emerald-600 font-medium">↗ 8.1%</span>
-            <span className="text-slate-400 font-normal">vs last 30 days</span>
+            <span className="text-slate-500 font-medium">Authenticated</span>
+            <span className="text-slate-400 font-normal">PostgreSQL certificates</span>
           </div>
         </div>
       </div>

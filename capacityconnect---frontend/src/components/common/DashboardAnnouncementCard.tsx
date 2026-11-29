@@ -9,6 +9,7 @@ import {
   FileText,
 } from 'lucide-react';
 import { useAdminData } from '../../context/AdminDataContext';
+import { useTrainerData } from '../../context/TrainerDataContext';
 
 interface DashboardAnnouncementCardProps {
   onViewAnnouncement?: () => void;
@@ -26,6 +27,7 @@ export const DashboardAnnouncementCard: React.FC<DashboardAnnouncementCardProps>
   targetRole,
 }) => {
   const { announcements, pinnedAnnouncement } = useAdminData();
+  const trainerData = useTrainerData();
   const [announcementIndex, setAnnouncementIndex] = useState(0);
 
   const activeAnnouncements =
@@ -40,16 +42,21 @@ export const DashboardAnnouncementCard: React.FC<DashboardAnnouncementCardProps>
       ? activeAnnouncements[announcementIndex % activeAnnouncements.length]
       : pinnedAnnouncement || {
           id: 'default',
-          title: 'Severe Cyclone Early Warning Protocol: Specialized Doppler Radar Simulation',
+          title: 'Capacity Connect Operational Training Portal',
           type: 'Announcement',
           status: 'Published',
-          date: '19 Oct',
+          date: 'Active',
           message:
-            'Comprehensive operational training deployed across Coastal & Regional Meteorological Centers. Specialized modules cover high-resolution wind-shear detection, automated coastal storm-surge alerts, and emergency advisory dissemination.',
-          publishOn: '19 Oct 2026',
+            'All active courses, trainee enrollment metrics, and curriculum materials are synchronized directly with the database.',
+          publishOn: 'Active',
           isPinned: true,
           imageUrl: '',
         };
+
+  // Live highlights derived from real database metrics
+  const activeTraineesCount = trainerData?.trainees?.length || 0;
+  const activeCoursesCount = trainerData?.courses?.length || 0;
+  const avgCompletion = trainerData?.dashboardMetrics?.avgCompletion || 0;
 
   const handleNextAnnouncement = () => {
     if (activeAnnouncements.length <= 1) return;
@@ -161,25 +168,25 @@ export const DashboardAnnouncementCard: React.FC<DashboardAnnouncementCardProps>
             'Comprehensive operational training deployed across Coastal & Regional Meteorological Centers. Specialized modules cover high-resolution wind-shear detection, automated coastal storm-surge alerts, and emergency advisory dissemination.'}
         </p>
 
-        {/* Quick Metrics / Key Highlights */}
+        {/* Quick Metrics / Key Highlights from Live DB */}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 sm:gap-3 mb-5 sm:mb-6 text-xs">
           <div className="p-2.5 sm:p-3 rounded-xl bg-slate-50/80 border border-slate-100 flex items-center gap-2.5">
             <div className="w-8 h-8 rounded-lg bg-blue-100 text-blue-700 flex items-center justify-center font-bold text-xs shrink-0">
-              142
+              {activeTraineesCount}
             </div>
             <div>
               <span className="font-semibold text-slate-800 block">Duty Officers Enrolled</span>
-              <span className="text-[11px] text-slate-400">Class-I & II Meteorologists</span>
+              <span className="text-[11px] text-slate-400">{activeCoursesCount} Active Curriculums</span>
             </div>
           </div>
 
           <div className="p-2.5 sm:p-3 rounded-xl bg-slate-50/80 border border-slate-100 flex items-center gap-2.5">
             <div className="w-8 h-8 rounded-lg bg-emerald-100 text-emerald-700 flex items-center justify-center font-bold text-xs shrink-0">
-              98%
+              {avgCompletion}%
             </div>
             <div>
               <span className="font-semibold text-slate-800 block">Divisional Readiness</span>
-              <span className="text-[11px] text-slate-400">National Radar Network</span>
+              <span className="text-[11px] text-slate-400">Database Completion Average</span>
             </div>
           </div>
         </div>

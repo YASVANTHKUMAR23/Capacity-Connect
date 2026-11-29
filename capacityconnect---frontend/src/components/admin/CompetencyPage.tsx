@@ -7,11 +7,16 @@ import { CardSkeleton, TableSkeleton } from '../common/Skeleton';
 export const CompetencyPage: React.FC = () => {
   const { competencyGauge, trainers, trainees, isLoading } = useAdminData();
 
-  const avgCapacity = Math.round(
-    competencyGauge.reduce((acc, c) => acc + (c.level || 70), 0) / (competencyGauge.length || 1)
-  );
+  // Filter competencies that have measured database levels
+  const measuredCompetencies = competencyGauge.filter((c) => !(c as any).unmeasured && c.level > 0);
+  const avgCapacity = measuredCompetencies.length > 0
+    ? Math.round(measuredCompetencies.reduce((acc, c) => acc + c.level, 0) / measuredCompetencies.length)
+    : 0;
 
-  const skillGaps = competencyGauge.filter((c) => (c.level || 70) < ((c as any).targetScore || 80));
+  const skillGaps = competencyGauge.filter((c) => {
+    const target = (c as any).targetScore || 80;
+    return c.level > 0 && c.level < target;
+  });
   const openSkillGapsCount = skillGaps.length;
 
   // Subjects with trainer count
@@ -20,18 +25,18 @@ export const CompetencyPage: React.FC = () => {
   // Group competencies into meets target, minor gap, major gap
   const meetsTarget = competencyGauge.filter((c) => {
     const target = (c as any).targetScore || 80;
-    return (c.level || 70) >= target;
+    return c.level > 0 && c.level >= target;
   }).length;
 
   const minorGap = competencyGauge.filter((c) => {
     const target = (c as any).targetScore || 80;
-    const diff = target - (c.level || 70);
-    return diff > 0 && diff <= 10;
+    const diff = target - c.level;
+    return c.level > 0 && diff > 0 && diff <= 10;
   }).length;
 
   const majorGap = competencyGauge.filter((c) => {
     const target = (c as any).targetScore || 80;
-    return target - (c.level || 70) > 10;
+    return c.level > 0 && target - c.level > 10;
   }).length;
 
   const totalComp = competencyGauge.length || 1;
@@ -149,24 +154,28 @@ export const CompetencyPage: React.FC = () => {
 
           <div className="space-y-4 text-xs">
             {competencyGauge.map((comp) => {
-              const currentScore = comp.level || 70;
+              const currentScore = comp.level || 0;
               const targetScore = (comp as any).targetScore || 80;
+              const isUnmeasured = (comp as any).unmeasured || currentScore === 0;
+
               return (
                 <div key={comp.id} className="flex items-center justify-between gap-4">
                   <span className="w-40 font-medium text-slate-700 truncate">{comp.subject}</span>
                   <div className="flex-1 relative h-3 bg-slate-100 rounded-full">
-                    <div
-                      className="h-full bg-blue-600 rounded-full transition-all duration-300"
-                      style={{ width: `${Math.min(100, currentScore)}%` }}
-                    />
+                    {!isUnmeasured && (
+                      <div
+                        className="h-full bg-blue-600 rounded-full transition-all duration-300"
+                        style={{ width: `${Math.min(100, currentScore)}%` }}
+                      />
+                    )}
                     <div
                       className="absolute top-1/2 -translate-y-1/2 w-0.5 h-4 bg-slate-900 z-10"
                       style={{ left: `${Math.min(100, targetScore)}%` }}
                       title={`Target: ${targetScore}%`}
                     />
                   </div>
-                  <span className="w-12 text-right font-semibold text-slate-700 tabular-nums">
-                    {currentScore}%
+                  <span className="w-16 text-right font-semibold text-slate-700 tabular-nums">
+                    {isUnmeasured ? 'Unmeasured' : `${currentScore}%`}
                   </span>
                 </div>
               );
@@ -242,12 +251,21 @@ export const CompetencyPage: React.FC = () => {
             </thead>
             <tbody className="divide-y divide-slate-100">
               {competencyGauge.map((comp) => {
-                const score = comp.level || 70;
+                const score = comp.level || 0;
                 const target = (comp as any).targetScore || 80;
+                const isUnmeasured = (comp as any).unmeasured || score === 0;
                 const diff = target - score;
-                const gapType = diff <= 0 ? 'None' : diff <= 10 ? 'Minor' : 'Major';
+                const gapType = isUnmeasured
+                  ? 'Unmeasured'
+                  : diff <= 0
+                  ? 'None'
+                  : diff <= 10
+                  ? 'Minor'
+                  : 'Major';
                 const recommendation =
-                  gapType === 'None'
+                  gapType === 'Unmeasured'
+                    ? 'Awaiting assessment'
+                    : gapType === 'None'
                     ? 'Maintain'
                     : gapType === 'Minor'
                     ? 'Assign mentors'
@@ -267,9 +285,13 @@ export const CompetencyPage: React.FC = () => {
                     <td className="py-4 px-5 sm:px-6 whitespace-nowrap">
                       <div className="flex items-center gap-2">
                         <div className="w-16 h-1.5 bg-slate-100 rounded-full overflow-hidden">
-                          <div className="h-full bg-blue-600" style={{ width: `${Math.min(100, score)}%` }} />
+                          {!isUnmeasured && (
+                            <div className="h-full bg-blue-600" style={{ width: `${Math.min(100, score)}%` }} />
+                          )}
                         </div>
-                        <span className="text-slate-500 font-medium">{score}%</span>
+                        <span className="text-slate-500 font-medium">
+                          {isUnmeasured ? 'N/A' : `${score}%`}
+                        </span>
                       </div>
                     </td>
                     <td className="py-4 px-5 sm:px-6 whitespace-nowrap">
@@ -289,6 +311,12 @@ export const CompetencyPage: React.FC = () => {
                         <span className="inline-flex items-center gap-1.5 text-emerald-700 font-semibold text-[11px] bg-emerald-50 px-2 py-0.5 rounded-full">
                           <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
                           None
+                        </span>
+                      )}
+                      {gapType === 'Unmeasured' && (
+                        <span className="inline-flex items-center gap-1.5 text-slate-600 font-semibold text-[11px] bg-slate-100 px-2 py-0.5 rounded-full">
+                          <span className="w-1.5 h-1.5 rounded-full bg-slate-400" />
+                          Unmeasured
                         </span>
                       )}
                     </td>

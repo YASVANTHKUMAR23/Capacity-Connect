@@ -1,8 +1,9 @@
 import React, { useState } from 'react';
-import { Search, ChevronDown, SlidersHorizontal, ChevronLeft, ChevronRight } from 'lucide-react';
+import { Search, ChevronDown, SlidersHorizontal, ChevronLeft, ChevronRight, Loader2 } from 'lucide-react';
 import { useAdminData } from '../../context/AdminDataContext';
 import { ScrollDrivenTable } from './ScrollDrivenTable';
 import { TableSkeleton } from '../common/Skeleton';
+import { useRowActionLoading } from '../../hooks/useRowActionLoading';
 
 interface TrainersPageProps {
   showToast?: (msg: string) => void;
@@ -10,6 +11,7 @@ interface TrainersPageProps {
 
 export const TrainersPage: React.FC<TrainersPageProps> = ({ showToast }) => {
   const { trainers, updateTrainer, isLoading } = useAdminData();
+  const { isRowProcessing, executeRowAction } = useRowActionLoading();
   const [activeTab, setActiveTab] = useState<'All' | 'Active' | 'Inactive'>('All');
   const [searchQuery, setSearchQuery] = useState('');
   const [subjectFilter, setSubjectFilter] = useState('All');
@@ -36,7 +38,9 @@ export const TrainersPage: React.FC<TrainersPageProps> = ({ showToast }) => {
   const handleToggleTrainerStatus = async (id: string, currentStatus: string) => {
     const nextStatus = currentStatus === 'Active' ? 'Inactive' : 'Active';
     try {
-      await updateTrainer(id, { status: nextStatus as any });
+      await executeRowAction(id, 'toggle-status', async () => {
+        await updateTrainer(id, { status: nextStatus as any });
+      });
       showToast?.(`Trainer status updated to ${nextStatus}.`);
     } catch {
       showToast?.('Failed to update trainer status.');
@@ -225,23 +229,35 @@ export const TrainersPage: React.FC<TrainersPageProps> = ({ showToast }) => {
                     {t.traineesCount}
                   </td>
                   <td className="py-4 px-5 sm:px-6 whitespace-nowrap">
-                    <button
-                      type="button"
-                      onClick={() => handleToggleTrainerStatus(t.id, t.status)}
-                      className={`inline-flex items-center gap-1.5 font-semibold text-xs px-2.5 py-1 rounded-full cursor-pointer transition-colors ${
-                        t.status === 'Active'
-                          ? 'text-emerald-700 bg-emerald-50 hover:bg-emerald-100'
-                          : 'text-slate-600 bg-slate-100 hover:bg-slate-200'
-                      }`}
-                      title="Click to toggle status in DB"
-                    >
-                      <span
-                        className={`w-1.5 h-1.5 rounded-full ${
-                          t.status === 'Active' ? 'bg-emerald-500' : 'bg-slate-400'
-                        }`}
-                      />
-                      {t.status}
-                    </button>
+                    {(() => {
+                      const isUpdating = isRowProcessing(t.id, 'toggle-status');
+                      return (
+                        <button
+                          type="button"
+                          disabled={isUpdating}
+                          onClick={() => handleToggleTrainerStatus(t.id, t.status)}
+                          className={`inline-flex items-center gap-1.5 font-semibold text-xs px-2.5 py-1 rounded-full cursor-pointer transition-colors ${
+                            isUpdating
+                              ? 'opacity-80 cursor-wait bg-slate-100 text-slate-500'
+                              : t.status === 'Active'
+                              ? 'text-emerald-700 bg-emerald-50 hover:bg-emerald-100'
+                              : 'text-slate-600 bg-slate-100 hover:bg-slate-200'
+                          }`}
+                          title={isUpdating ? 'Updating trainer status in database...' : 'Click to toggle status in DB'}
+                        >
+                          {isUpdating ? (
+                            <Loader2 className="w-3 h-3 animate-spin text-slate-500" />
+                          ) : (
+                            <span
+                              className={`w-1.5 h-1.5 rounded-full ${
+                                t.status === 'Active' ? 'bg-emerald-500' : 'bg-slate-400'
+                              }`}
+                            />
+                          )}
+                          <span>{isUpdating ? 'Saving...' : t.status}</span>
+                        </button>
+                      );
+                    })()}
                   </td>
                 </tr>
               ))}

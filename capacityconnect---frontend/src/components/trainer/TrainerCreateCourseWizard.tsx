@@ -438,10 +438,130 @@ export const TrainerCreateCourseWizard: React.FC<TrainerCreateCourseWizardProps>
       type: newResourceType,
       size: `${(Math.random() * 4 + 1).toFixed(1)} MB`,
     };
-    setLessonResources((prev) => [...prev, newRes]);
+    setLessonResources((prev) => {
+      const updated = [...prev, newRes];
+      // update active lesson resources inside modules state
+      setModules((prevMods) =>
+        prevMods.map((m) =>
+          m.id === activeModuleId
+            ? {
+                ...m,
+                lessons: m.lessons.map((l) =>
+                  l.id === activeLessonId ? { ...l, resources: updated } : l
+                ),
+              }
+            : m
+        )
+      );
+      return updated;
+    });
     setNewResourceName('');
     setIsAddingResource(false);
     showToast(`Attached ${newRes.name} to lesson.`);
+  };
+
+  // Sync active lesson details back into module tree
+  const updateActiveLessonData = (field: 'title' | 'type' | 'heading' | 'body', value: string) => {
+    if (field === 'title') setLessonTitle(value);
+    if (field === 'type') setLessonType(value as any);
+    if (field === 'heading') setLessonHeading(value);
+    if (field === 'body') setLessonBody(value);
+
+    setModules((prev) =>
+      prev.map((m) =>
+        m.id === activeModuleId
+          ? {
+              ...m,
+              lessons: m.lessons.map((l) => {
+                if (l.id !== activeLessonId) return l;
+                return {
+                  ...l,
+                  title: field === 'title' ? value : l.title,
+                  type: field === 'type' ? (value as any) : l.type,
+                  contentHeading: field === 'heading' ? value : l.contentHeading,
+                  contentBody: field === 'body' ? value : l.contentBody,
+                };
+              }),
+            }
+          : m
+      )
+    );
+  };
+
+  // Delete Module
+  const handleDeleteModule = (modId: string, e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (modules.length <= 1) {
+      showToast('Course must have at least one module.');
+      return;
+    }
+    setModules((prev) => prev.filter((m) => m.id !== modId));
+    setModulesCount((prev) => Math.max(1, prev - 1));
+    showToast('Module deleted.');
+  };
+
+  // Add Lesson to Module
+  const handleAddLessonToModule = (modId: string, e: React.MouseEvent) => {
+    e.stopPropagation();
+    const mod = modules.find((m) => m.id === modId);
+    if (!mod) return;
+    const lessonIdx = mod.lessons.length + 1;
+    const newLes: LessonItem = {
+      id: `l-${Date.now()}`,
+      num: `${mod.code.replace('M', '')}.${lessonIdx}`,
+      title: `Lesson ${lessonIdx}: New Topic`,
+      type: 'text',
+      duration: '30 mins',
+      contentHeading: `Lesson ${lessonIdx}: New Topic`,
+      contentBody: 'Enter comprehensive operational lesson notes here.',
+      keyTakeaways: ['Key operational meteorology takeaway.'],
+      resources: [],
+    };
+
+    setModules((prev) =>
+      prev.map((m) =>
+        m.id === modId
+          ? {
+              ...m,
+              isExpanded: true,
+              lessonsCount: m.lessons.length + 1,
+              lessons: [...m.lessons, newLes],
+            }
+          : m
+      )
+    );
+    setEstimatedLessons((prev) => prev + 1);
+    handleSelectLesson(modId, newLes);
+    showToast(`Added Lesson to ${mod.code}`);
+  };
+
+  // Delete Lesson
+  const handleDeleteLesson = (modId: string, lesId: string, e: React.MouseEvent) => {
+    e.stopPropagation();
+    const mod = modules.find((m) => m.id === modId);
+    if (!mod || mod.lessons.length <= 1) {
+      showToast('Module must have at least one lesson.');
+      return;
+    }
+    setModules((prev) =>
+      prev.map((m) =>
+        m.id === modId
+          ? {
+              ...m,
+              lessonsCount: m.lessons.length - 1,
+              lessons: m.lessons.filter((l) => l.id !== lesId),
+            }
+          : m
+      )
+    );
+    setEstimatedLessons((prev) => Math.max(1, prev - 1));
+    if (activeLessonId === lesId) {
+      const remaining = mod.lessons.filter((l) => l.id !== lesId);
+      if (remaining.length > 0) {
+        handleSelectLesson(modId, remaining[0]);
+      }
+    }
+    showToast('Lesson deleted.');
   };
 
   // Save Final Course
@@ -885,50 +1005,71 @@ export const TrainerCreateCourseWizard: React.FC<TrainerCreateCourseWizardProps>
                   Course Details
                 </h2>
 
-                {/* Metrics 3-Col row */}
+                {/* Metrics 3-Col row - Editable inputs matching visual design */}
                 <div className="grid grid-cols-3 gap-3">
                   {/* Duration */}
-                  <div className="p-3 bg-slate-50/70 rounded-xl border border-slate-100 flex items-start gap-2.5">
-                    <div className="w-8 h-8 rounded-lg bg-blue-50 text-blue-600 flex items-center justify-center shrink-0">
+                  <div className="p-3 bg-slate-50/70 rounded-xl border border-slate-100 flex items-start gap-2.5 focus-within:ring-2 focus-within:ring-blue-500/20 focus-within:border-blue-400 transition-all">
+                    <div className="w-8 h-8 rounded-lg bg-blue-50 text-blue-600 flex items-center justify-center shrink-0 mt-0.5">
                       <Clock className="w-4 h-4" />
                     </div>
-                    <div>
-                      <span className="text-[10.5px] font-medium text-slate-400 block leading-tight">
+                    <div className="min-w-0 flex-1">
+                      <label htmlFor="duration-input" className="text-[10.5px] font-medium text-slate-400 block leading-tight cursor-pointer">
                         Duration *
-                      </span>
-                      <span className="text-xs sm:text-sm font-bold text-slate-800">
-                        {durationHours}
-                      </span>
+                      </label>
+                      <input
+                        id="duration-input"
+                        type="text"
+                        value={durationHours}
+                        onChange={(e) => setDurationHours(e.target.value)}
+                        placeholder="24 Hours"
+                        className="w-full text-xs sm:text-sm font-bold text-slate-800 bg-transparent border-0 p-0 focus:outline-hidden focus:ring-0 truncate"
+                      />
                     </div>
                   </div>
 
                   {/* Modules */}
-                  <div className="p-3 bg-slate-50/70 rounded-xl border border-slate-100 flex items-start gap-2.5">
-                    <div className="w-8 h-8 rounded-lg bg-indigo-50 text-indigo-600 flex items-center justify-center shrink-0">
+                  <div className="p-3 bg-slate-50/70 rounded-xl border border-slate-100 flex items-start gap-2.5 focus-within:ring-2 focus-within:ring-indigo-500/20 focus-within:border-indigo-400 transition-all">
+                    <div className="w-8 h-8 rounded-lg bg-indigo-50 text-indigo-600 flex items-center justify-center shrink-0 mt-0.5">
                       <Layers className="w-4 h-4" />
                     </div>
-                    <div>
-                      <span className="text-[10.5px] font-medium text-slate-400 block leading-tight">
+                    <div className="min-w-0 flex-1">
+                      <label htmlFor="modules-input" className="text-[10.5px] font-medium text-slate-400 block leading-tight cursor-pointer">
                         Modules *
-                      </span>
-                      <span className="text-xs sm:text-sm font-bold text-slate-800">
-                        {modulesCount}
-                      </span>
+                      </label>
+                      <input
+                        id="modules-input"
+                        type="number"
+                        min="1"
+                        max="50"
+                        value={modulesCount}
+                        onChange={(e) => {
+                          const val = parseInt(e.target.value) || 1;
+                          setModulesCount(val);
+                          setEstimatedLessons(val * 4);
+                        }}
+                        className="w-full text-xs sm:text-sm font-bold text-slate-800 bg-transparent border-0 p-0 focus:outline-hidden focus:ring-0"
+                      />
                     </div>
                   </div>
 
                   {/* Estimated Lessons */}
-                  <div className="p-3 bg-slate-50/70 rounded-xl border border-slate-100 flex items-start gap-2.5">
-                    <div className="w-8 h-8 rounded-lg bg-emerald-50 text-emerald-600 flex items-center justify-center shrink-0">
+                  <div className="p-3 bg-slate-50/70 rounded-xl border border-slate-100 flex items-start gap-2.5 focus-within:ring-2 focus-within:ring-emerald-500/20 focus-within:border-emerald-400 transition-all">
+                    <div className="w-8 h-8 rounded-lg bg-emerald-50 text-emerald-600 flex items-center justify-center shrink-0 mt-0.5">
                       <BookOpen className="w-4 h-4" />
                     </div>
-                    <div>
-                      <span className="text-[10.5px] font-medium text-slate-400 block leading-tight">
+                    <div className="min-w-0 flex-1">
+                      <label htmlFor="lessons-input" className="text-[10.5px] font-medium text-slate-400 block leading-tight cursor-pointer">
                         Estimated Lessons
-                      </span>
-                      <span className="text-xs sm:text-sm font-bold text-slate-800">
-                        {estimatedLessons}
-                      </span>
+                      </label>
+                      <input
+                        id="lessons-input"
+                        type="number"
+                        min="1"
+                        max="200"
+                        value={estimatedLessons}
+                        onChange={(e) => setEstimatedLessons(parseInt(e.target.value) || 1)}
+                        className="w-full text-xs sm:text-sm font-bold text-slate-800 bg-transparent border-0 p-0 focus:outline-hidden focus:ring-0"
+                      />
                     </div>
                   </div>
                 </div>
@@ -1126,6 +1267,26 @@ export const TrainerCreateCourseWizard: React.FC<TrainerCreateCourseWizardProps>
                           >
                             {mod.lessonsCount} Lessons
                           </span>
+                          <button
+                            type="button"
+                            onClick={(e) => handleAddLessonToModule(mod.id, e)}
+                            className={`p-1 rounded hover:bg-black/10 transition-colors ${
+                              isModActive ? 'text-white' : 'text-slate-400 hover:text-blue-600'
+                            }`}
+                            title="Add Lesson"
+                          >
+                            <Plus className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={(e) => handleDeleteModule(mod.id, e)}
+                            className={`p-1 rounded hover:bg-black/10 transition-colors ${
+                              isModActive ? 'text-white' : 'text-slate-400 hover:text-rose-600'
+                            }`}
+                            title="Delete Module"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
                           {mod.completed ? (
                             <span
                               className={`w-4 h-4 rounded-full flex items-center justify-center text-[10px] ${
@@ -1171,9 +1332,19 @@ export const TrainerCreateCourseWizard: React.FC<TrainerCreateCourseWizardProps>
                                     {les.num} {les.title}
                                   </span>
                                 </div>
-                                {les.completed && (
-                                  <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0 stroke-[2.5]" />
-                                )}
+                                <div className="flex items-center gap-1.5 shrink-0">
+                                  {les.completed && (
+                                    <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0 stroke-[2.5]" />
+                                  )}
+                                  <button
+                                    type="button"
+                                    onClick={(e) => handleDeleteLesson(mod.id, les.id, e)}
+                                    className="p-1 rounded text-slate-400 hover:text-rose-600 transition-colors"
+                                    title="Delete Lesson"
+                                  >
+                                    <Trash2 className="w-3 h-3" />
+                                  </button>
+                                </div>
                               </div>
                             );
                           })}
@@ -1205,7 +1376,7 @@ export const TrainerCreateCourseWizard: React.FC<TrainerCreateCourseWizardProps>
                   <input
                     type="text"
                     value={lessonTitle}
-                    onChange={(e) => setLessonTitle(e.target.value)}
+                    onChange={(e) => updateActiveLessonData('title', e.target.value)}
                     className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs sm:text-sm text-slate-900 font-medium focus:outline-hidden focus:border-blue-600 shadow-2xs"
                   />
                 </div>
@@ -1216,7 +1387,7 @@ export const TrainerCreateCourseWizard: React.FC<TrainerCreateCourseWizardProps>
                   <div className="relative">
                     <select
                       value={lessonType}
-                      onChange={(e) => setLessonType(e.target.value as any)}
+                      onChange={(e) => updateActiveLessonData('type', e.target.value)}
                       className="w-full pl-8 pr-7 py-2 bg-white border border-slate-300 rounded-lg text-xs text-slate-900 font-medium focus:outline-hidden focus:border-blue-600 shadow-2xs appearance-none cursor-pointer"
                     >
                       <option value="text">Text Lesson</option>
@@ -1307,13 +1478,13 @@ export const TrainerCreateCourseWizard: React.FC<TrainerCreateCourseWizardProps>
                   <input
                     type="text"
                     value={lessonHeading}
-                    onChange={(e) => setLessonHeading(e.target.value)}
+                    onChange={(e) => updateActiveLessonData('heading', e.target.value)}
                     className="w-full font-bold text-base text-slate-900 outline-hidden border-b border-transparent hover:border-slate-200 focus:border-blue-600 transition-colors"
                   />
                   <textarea
                     rows={4}
                     value={lessonBody}
-                    onChange={(e) => setLessonBody(e.target.value)}
+                    onChange={(e) => updateActiveLessonData('body', e.target.value)}
                     className="w-full text-xs text-slate-600 leading-relaxed outline-hidden resize-none border border-transparent hover:border-slate-200 focus:border-blue-600 rounded p-1 transition-colors"
                   />
 

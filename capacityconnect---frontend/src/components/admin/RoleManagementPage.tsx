@@ -20,11 +20,13 @@ import {
   SlidersHorizontal,
   ChevronLeft,
   ChevronRight,
+  Loader2,
 } from 'lucide-react';
 import { useAdminData } from '../../context/AdminDataContext';
 import { PendingApprovalItem, UserDirectoryItem } from '../../types';
 import { ScrollDrivenTable } from './ScrollDrivenTable';
 import { CardSkeleton, TableSkeleton } from '../common/Skeleton';
+import { useRowActionLoading } from '../../hooks/useRowActionLoading';
 
 interface RoleManagementPageProps {
   showToast: (msg: string) => void;
@@ -33,6 +35,7 @@ interface RoleManagementPageProps {
 export const RoleManagementPage: React.FC<RoleManagementPageProps> = ({ showToast }) => {
   const { pendingApprovals, approveUser, rejectUser, rejectedRecords, userDirectory, updateUserRole, isLoading } =
     useAdminData();
+  const { isRowProcessing, executeRowAction } = useRowActionLoading();
 
   const [searchQuery, setSearchQuery] = useState('');
 
@@ -53,10 +56,16 @@ export const RoleManagementPage: React.FC<RoleManagementPageProps> = ({ showToas
   const [drawerConfirmed, setDrawerConfirmed] = useState(false);
   const [drawerReason, setDrawerReason] = useState('Routine departmental reassignment');
 
-  const confirmApprove = (p: PendingApprovalItem) => {
-    approveUser(p.id);
-    showToast(`Approved ${p.name} as ${p.roleRequested}. Portal access granted.`);
-    setSelectedApprovalUser(null);
+  const confirmApprove = async (p: PendingApprovalItem) => {
+    try {
+      await executeRowAction(p.id, 'approve', async () => {
+        await approveUser(p.id);
+      });
+      showToast(`Approved ${p.name} as ${p.roleRequested}. Portal access granted.`);
+      setSelectedApprovalUser(null);
+    } catch {
+      showToast(`Failed to approve ${p.name}.`);
+    }
   };
 
   const handleOpenReject = (p: PendingApprovalItem) => {
@@ -65,26 +74,38 @@ export const RoleManagementPage: React.FC<RoleManagementPageProps> = ({ showToas
     setCustomRejectionNote('');
   };
 
-  const handleConfirmRejectionWithReason = () => {
+  const handleConfirmRejectionWithReason = async () => {
     if (!rejectionTargetUser) return;
     const finalReason =
       selectedRejectionReason === 'Other' && customRejectionNote.trim()
         ? customRejectionNote.trim()
         : selectedRejectionReason;
 
-    rejectUser(rejectionTargetUser.id, finalReason);
-    showToast(`Rejected registration for ${rejectionTargetUser.name}. Reason: ${finalReason}`);
-    setRejectionTargetUser(null);
-    setCustomRejectionNote('');
+    try {
+      await executeRowAction(rejectionTargetUser.id, 'reject', async () => {
+        await rejectUser(rejectionTargetUser.id, finalReason);
+      });
+      showToast(`Rejected registration for ${rejectionTargetUser.name}. Reason: ${finalReason}`);
+      setRejectionTargetUser(null);
+      setCustomRejectionNote('');
+    } catch {
+      showToast(`Failed to reject registration for ${rejectionTargetUser.name}.`);
+    }
   };
 
-  const handleConfirmDrawerRoleChange = () => {
+  const handleConfirmDrawerRoleChange = async () => {
     if (!roleDrawerUser || !drawerTargetRole) return;
-    updateUserRole(roleDrawerUser.id, drawerTargetRole);
-    showToast(`Role updated: ${roleDrawerUser.name} is now assigned as ${drawerTargetRole}.`);
-    setRoleDrawerUser(null);
-    setDrawerTargetRole(null);
-    setDrawerConfirmed(false);
+    try {
+      await executeRowAction(roleDrawerUser.id, 'change-role', async () => {
+        await updateUserRole(roleDrawerUser.id, drawerTargetRole);
+      });
+      showToast(`Role updated: ${roleDrawerUser.name} is now assigned as ${drawerTargetRole}.`);
+      setRoleDrawerUser(null);
+      setDrawerTargetRole(null);
+      setDrawerConfirmed(false);
+    } catch {
+      showToast(`Failed to update role for ${roleDrawerUser.name}.`);
+    }
   };
 
   const filteredDirectory = userDirectory.filter(
@@ -162,26 +183,55 @@ export const RoleManagementPage: React.FC<RoleManagementPageProps> = ({ showToas
                     </td>
                     <td className="py-4 px-5 sm:px-6 whitespace-nowrap text-slate-500 font-medium">{p.submitted}</td>
                     <td className="py-4 px-5 sm:px-6 whitespace-nowrap text-right">
-                      <div className="flex items-center justify-end gap-2">
-                        {/* Clicking Approve triggers the Profile Summary Pop-up */}
-                        <button
-                          type="button"
-                          onClick={() => setSelectedApprovalUser(p)}
-                          className="flex items-center gap-1 bg-blue-600 hover:bg-blue-700 text-white font-semibold px-3 py-1.5 rounded-xl text-xs transition-colors cursor-pointer shadow-2xs"
-                          title="Review profile summary and approve"
-                        >
-                          <Check className="w-3.5 h-3.5" />
-                          <span>Approve</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleOpenReject(p)}
-                          className="text-rose-600 hover:text-rose-700 font-semibold px-3 py-1.5 rounded-xl text-xs hover:bg-rose-50 transition-colors cursor-pointer"
-                          title="Reject with administrative reason"
-                        >
-                          Reject
-                        </button>
-                      </div>
+                      {(() => {
+                        const isApproving = isRowProcessing(p.id, 'approve');
+                        const isRejecting = isRowProcessing(p.id, 'reject');
+                        const isBusy = isApproving || isRejecting;
+
+                        return (
+                          <div className="flex items-center justify-end gap-2">
+                            {/* Clicking Approve triggers the Profile Summary Pop-up */}
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => setSelectedApprovalUser(p)}
+                              className={`flex items-center gap-1.5 font-semibold px-3 py-1.5 rounded-xl text-xs transition-colors cursor-pointer shadow-2xs ${
+                                isApproving
+                                  ? 'bg-blue-400 text-white cursor-wait'
+                                  : 'bg-blue-600 hover:bg-blue-700 text-white'
+                              }`}
+                              title={isApproving ? 'Approving registration...' : 'Review profile summary and approve'}
+                            >
+                              {isApproving ? (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              ) : (
+                                <Check className="w-3.5 h-3.5" />
+                              )}
+                              <span>{isApproving ? 'Approving...' : 'Approve'}</span>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => handleOpenReject(p)}
+                              className={`font-semibold px-3 py-1.5 rounded-xl text-xs transition-colors cursor-pointer ${
+                                isRejecting
+                                  ? 'text-rose-400 bg-rose-50 cursor-wait'
+                                  : 'text-rose-600 hover:text-rose-700 hover:bg-rose-50'
+                              }`}
+                              title={isRejecting ? 'Rejecting...' : 'Reject with administrative reason'}
+                            >
+                              {isRejecting ? (
+                                <span className="flex items-center gap-1">
+                                  <Loader2 className="w-3 h-3 animate-spin text-rose-500" />
+                                  <span>Rejecting...</span>
+                                </span>
+                              ) : (
+                                'Reject'
+                              )}
+                            </button>
+                          </div>
+                        );
+                      })()}
                     </td>
                   </tr>
                 ))}
@@ -301,20 +351,34 @@ export const RoleManagementPage: React.FC<RoleManagementPageProps> = ({ showToas
                   </td>
                   <td className="py-4 px-5 sm:px-6 whitespace-nowrap text-slate-500 font-medium text-xs">{u.joined}</td>
                   <td className="py-4 px-5 sm:px-6 whitespace-nowrap text-right">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setRoleDrawerUser(u);
-                        setDrawerTargetRole(u.role === 'Trainer' ? 'Trainee' : 'Trainer');
-                        setDrawerConfirmed(false);
-                        setDrawerReason('Routine departmental role reassignment');
-                      }}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white border border-slate-200/90 hover:border-blue-300 hover:bg-blue-50/70 text-slate-700 hover:text-blue-700 rounded-xl text-xs font-semibold shadow-2xs transition-all cursor-pointer"
-                      title="Open role change drawer"
-                    >
-                      <Shield className="w-3.5 h-3.5 text-blue-600" />
-                      <span>Change role</span>
-                    </button>
+                    {(() => {
+                      const isChanging = isRowProcessing(u.id, 'change-role');
+                      return (
+                        <button
+                          type="button"
+                          disabled={isChanging}
+                          onClick={() => {
+                            setRoleDrawerUser(u);
+                            setDrawerTargetRole(u.role === 'Trainer' ? 'Trainee' : 'Trainer');
+                            setDrawerConfirmed(false);
+                            setDrawerReason('Routine departmental role reassignment');
+                          }}
+                          className={`inline-flex items-center gap-1.5 px-3 py-1.5 border rounded-xl text-xs font-semibold shadow-2xs transition-all cursor-pointer ${
+                            isChanging
+                              ? 'bg-blue-50 border-blue-200 text-blue-600 cursor-wait'
+                              : 'bg-white border-slate-200/90 hover:border-blue-300 hover:bg-blue-50/70 text-slate-700 hover:text-blue-700'
+                          }`}
+                          title={isChanging ? 'Updating user role...' : 'Open role change drawer'}
+                        >
+                          {isChanging ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-600" />
+                          ) : (
+                            <Shield className="w-3.5 h-3.5 text-blue-600" />
+                          )}
+                          <span>{isChanging ? 'Updating...' : 'Change role'}</span>
+                        </button>
+                      );
+                    })()}
                   </td>
                 </tr>
               ))}

@@ -41,8 +41,8 @@ export const TrainerTraineesPage: React.FC<TrainerTraineesPageProps> = ({ showTo
   const [divisionFilter, setDivisionFilter] = useState('All');
   const [courseFilter, setCourseFilter] = useState('All');
 
-  // Selected trainees for batch reminder
-  const [selectedTraineeIds, setSelectedTraineeIds] = useState<string[]>(['tr-1', 'tr-2', 'tr-3']);
+  // Selected trainees for batch reminder (strictly initialized to empty array - no mock preselected trainees)
+  const [selectedTraineeIds, setSelectedTraineeIds] = useState<string[]>([]);
   const [isReminderModalOpen, setIsReminderModalOpen] = useState(false);
   const [reminderSubject, setReminderSubject] = useState('Action Required: Upcoming Cyclone Track Assessment deadline');
   const [reminderMessage, setReminderMessage] = useState(
@@ -169,13 +169,13 @@ export const TrainerTraineesPage: React.FC<TrainerTraineesPageProps> = ({ showTo
 
           {/* Filter Bar */}
           <div className="bg-white p-4 rounded-2xl border border-slate-200/90 shadow-2xs space-y-4">
-            {/* Tabs */}
+            {/* Tabs with live database counts */}
             <div className="flex items-center gap-1.5 overflow-x-auto pb-1 border-b border-slate-100 text-xs">
               {[
-                { id: 'All', label: 'All Trainees', count: 542 },
-                { id: 'On track', label: 'On Track', count: 388 },
-                { id: 'Needs attention', label: 'Needs Attention', count: 84 },
-                { id: 'Inactive', label: 'Inactive / Dormant', count: 70 },
+                { id: 'All', label: 'All Trainees', count: trainees.length },
+                { id: 'On track', label: 'On Track', count: trainees.filter((t) => t.status === 'On Track' || t.status === 'Completed').length },
+                { id: 'Needs attention', label: 'Needs Attention', count: trainees.filter((t) => t.status === 'At-Risk').length },
+                { id: 'Inactive', label: 'Inactive / Dormant', count: trainees.filter((t) => t.status === 'Inactive' || t.progress === 0).length },
               ].map((tab) => {
                 const isActive = filterTab === tab.id;
                 return (

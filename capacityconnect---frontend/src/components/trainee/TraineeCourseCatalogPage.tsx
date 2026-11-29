@@ -17,7 +17,9 @@ import {
   Users,
   PlayCircle,
   FileText,
+  Loader2,
 } from 'lucide-react';
+import { useRowActionLoading } from '../../hooks/useRowActionLoading';
 
 interface TraineeCourseCatalogPageProps {
   onSelectTab: (tab: TraineeTab) => void;
@@ -29,6 +31,7 @@ export const TraineeCourseCatalogPage: React.FC<TraineeCourseCatalogPageProps> =
   showToast,
 }) => {
   const { courses, enrollCourse, setSelectedCourseId } = useTraineeData();
+  const { isRowProcessing, executeRowAction } = useRowActionLoading();
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedSubject, setSelectedSubject] = useState('All');
   const [selectedLanguage, setSelectedLanguage] = useState('All');
@@ -56,9 +59,15 @@ export const TraineeCourseCatalogPage: React.FC<TraineeCourseCatalogPageProps> =
     return matchesSearch && matchesSubject && matchesLanguage && matchesLevel && matchesTrainer;
   });
 
-  const handleEnroll = (c: TraineeCourseItem) => {
-    enrollCourse(c.id);
-    showToast(`Successfully enrolled in "${c.title}"! Course added to your dashboard.`);
+  const handleEnroll = async (c: TraineeCourseItem) => {
+    try {
+      await executeRowAction(c.id, 'enroll', async () => {
+        enrollCourse(c.id);
+      });
+      showToast(`Successfully enrolled in "${c.title}"! Course added to your dashboard.`);
+    } catch {
+      showToast(`Failed to enroll in "${c.title}".`);
+    }
   };
 
   return (
@@ -489,15 +498,19 @@ export const TraineeCourseCatalogPage: React.FC<TraineeCourseCatalogPageProps> =
               ) : (
                 <button
                   type="button"
-                  onClick={() => {
-                    handleEnroll(previewCourse);
+                  disabled={isRowProcessing(previewCourse.id, 'enroll')}
+                  onClick={async () => {
+                    await handleEnroll(previewCourse);
                     setSelectedCourseId(previewCourse.id);
                     setPreviewCourse(null);
                     onSelectTab('course-player');
                   }}
-                  className="px-5 py-2 rounded-xl text-xs font-semibold text-white bg-[#1f5eff] hover:bg-blue-600 cursor-pointer shadow-xs"
+                  className={`px-5 py-2 rounded-xl text-xs font-semibold text-white bg-[#1f5eff] hover:bg-blue-600 cursor-pointer shadow-xs flex items-center gap-1.5 ${
+                    isRowProcessing(previewCourse.id, 'enroll') ? 'opacity-80 cursor-wait' : ''
+                  }`}
                 >
-                  Enroll Now Free
+                  {isRowProcessing(previewCourse.id, 'enroll') && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                  <span>{isRowProcessing(previewCourse.id, 'enroll') ? 'Enrolling...' : 'Enroll Now Free'}</span>
                 </button>
               )}
             </div>

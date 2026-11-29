@@ -18,7 +18,9 @@ import {
   Share2,
   ChevronRight,
   Sparkles,
+  Loader2,
 } from 'lucide-react';
+import { useRowActionLoading } from '../../hooks/useRowActionLoading';
 
 interface TraineeCourseDetailPageProps {
   onSelectTab: (tab: TraineeTab) => void;
@@ -30,6 +32,7 @@ export const TraineeCourseDetailPage: React.FC<TraineeCourseDetailPageProps> = (
   showToast,
 }) => {
   const { courses, selectedCourseId, enrollCourse } = useTraineeData();
+  const { isRowProcessing, executeRowAction } = useRowActionLoading();
   const [activeTab, setActiveTab] = useState<'overview' | 'curriculum' | 'instructor' | 'reviews' | 'faq'>('overview');
   const [isSaved, setIsSaved] = useState(false);
 
@@ -54,15 +57,21 @@ export const TraineeCourseDetailPage: React.FC<TraineeCourseDetailPageProps> = (
       'https://images.unsplash.com/photo-1527482797697-8795b05a13fe?w=1200&auto=format&fit=crop&q=80',
   };
 
-  const handleEnrollNow = () => {
+  const handleEnrollNow = async () => {
     if (course.enrolled) {
       onSelectTab('course-player');
       showToast(`Resuming "${course.title}"`);
       return;
     }
 
-    enrollCourse(course.id);
-    showToast(`Successfully enrolled in "${course.title}"! Course added to your portal.`);
+    try {
+      await executeRowAction(course.id, 'enroll', async () => {
+        enrollCourse(course.id);
+      });
+      showToast(`Successfully enrolled in "${course.title}"! Course added to your portal.`);
+    } catch {
+      showToast(`Failed to enroll in "${course.title}".`);
+    }
   };
 
   const handleToggleSave = () => {
@@ -341,10 +350,18 @@ export const TraineeCourseDetailPage: React.FC<TraineeCourseDetailPageProps> = (
             <div className="flex items-center gap-3 pt-2">
               <button
                 type="button"
+                disabled={isRowProcessing(course.id, 'enroll')}
                 onClick={handleEnrollNow}
-                className="flex-1 py-3 px-5 rounded-xl font-bold text-sm text-white bg-[#1f5eff] hover:bg-blue-600 active:scale-98 transition-all cursor-pointer text-center shadow-md shadow-blue-500/20 flex items-center justify-center gap-2"
+                className={`flex-1 py-3 px-5 rounded-xl font-bold text-sm text-white bg-[#1f5eff] hover:bg-blue-600 active:scale-98 transition-all cursor-pointer text-center shadow-md shadow-blue-500/20 flex items-center justify-center gap-2 ${
+                  isRowProcessing(course.id, 'enroll') ? 'opacity-80 cursor-wait' : ''
+                }`}
               >
-                {course.enrolled ? (
+                {isRowProcessing(course.id, 'enroll') ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <span>Enrolling...</span>
+                  </>
+                ) : course.enrolled ? (
                   <>
                     <CheckCircle2 className="w-4 h-4" />
                     <span>Resume Course</span>

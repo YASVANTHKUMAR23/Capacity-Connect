@@ -14,11 +14,13 @@ import {
   Image as ImageIcon,
   Upload,
   X,
+  Loader2,
 } from 'lucide-react';
 import { AnnouncementItem } from '../../types';
 import { useAdminData } from '../../context/AdminDataContext';
 import { ScrollDrivenTable } from './ScrollDrivenTable';
 import { TableSkeleton } from '../common/Skeleton';
+import { useRowActionLoading } from '../../hooks/useRowActionLoading';
 
 interface AnnouncementsPageProps {
   showToast: (msg: string) => void;
@@ -34,6 +36,7 @@ export const AnnouncementsPage: React.FC<AnnouncementsPageProps> = ({ showToast 
     setSelectedAnnouncementId,
     isLoading,
   } = useAdminData();
+  const { isRowProcessing, executeRowAction } = useRowActionLoading();
 
   const [activeFilter, setActiveFilter] = useState('All');
   const [openActionDropdownId, setOpenActionDropdownId] = useState<string | null>(null);
@@ -76,39 +79,57 @@ export const AnnouncementsPage: React.FC<AnnouncementsPageProps> = ({ showToast 
     showToast('New announcement draft created.');
   };
 
-  const handleSavePublish = () => {
+  const handleSavePublish = async () => {
     if (!currentAnn) return;
-    updateAnnouncement(currentAnn.id, {
-      title: formTitle,
-      type: formType,
-      message: formMessage,
-      publishOn: formPublishOn,
-      isPinned: formIsPinned,
-      imageUrl: formImageUrl,
-      status: 'Published',
-      date: 'Today',
-    });
-    showToast(`Published "${formTitle}" to homepage.`);
+    try {
+      await executeRowAction(currentAnn.id, 'publish', async () => {
+        await updateAnnouncement(currentAnn.id, {
+          title: formTitle,
+          type: formType,
+          message: formMessage,
+          publishOn: formPublishOn,
+          isPinned: formIsPinned,
+          imageUrl: formImageUrl,
+          status: 'Published',
+          date: 'Today',
+        });
+      });
+      showToast(`Published "${formTitle}" to homepage.`);
+    } catch {
+      showToast('Failed to publish announcement.');
+    }
   };
 
-  const handleSaveDraft = () => {
+  const handleSaveDraft = async () => {
     if (!currentAnn) return;
-    updateAnnouncement(currentAnn.id, {
-      title: formTitle,
-      type: formType,
-      message: formMessage,
-      publishOn: formPublishOn,
-      isPinned: formIsPinned,
-      imageUrl: formImageUrl,
-      status: 'Draft',
-    });
-    showToast('Saved announcement as draft.');
+    try {
+      await executeRowAction(currentAnn.id, 'save-draft', async () => {
+        await updateAnnouncement(currentAnn.id, {
+          title: formTitle,
+          type: formType,
+          message: formMessage,
+          publishOn: formPublishOn,
+          isPinned: formIsPinned,
+          imageUrl: formImageUrl,
+          status: 'Draft',
+        });
+      });
+      showToast('Saved announcement as draft.');
+    } catch {
+      showToast('Failed to save draft announcement.');
+    }
   };
 
-  const handleDelete = () => {
+  const handleDelete = async () => {
     if (!currentAnn) return;
-    deleteAnnouncement(currentAnn.id);
-    showToast('Announcement removed.');
+    try {
+      await executeRowAction(currentAnn.id, 'delete', async () => {
+        await deleteAnnouncement(currentAnn.id);
+      });
+      showToast('Announcement removed.');
+    } catch {
+      showToast('Failed to delete announcement.');
+    }
   };
 
   // Filter list
@@ -282,125 +303,159 @@ export const AnnouncementsPage: React.FC<AnnouncementsPageProps> = ({ showToast 
                       <td className="py-4 px-5 sm:px-6 whitespace-nowrap text-slate-500">{item.date}</td>
                       <td className="py-4 px-5 sm:px-6 whitespace-nowrap text-right relative">
                         <div className="flex items-center justify-end gap-1.5 text-slate-400">
-                          {/* Quick Pin Action */}
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              const newPinned = !item.isPinned;
-                              updateAnnouncement(item.id, { isPinned: newPinned });
-                              if (item.id === currentAnn?.id) setFormIsPinned(newPinned);
-                              showToast(newPinned ? `Pinned "${item.title}" to homepage banner.` : `Unpinned "${item.title}".`);
-                            }}
-                            className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
-                              item.isPinned
-                                ? 'text-blue-600 bg-blue-50 hover:bg-blue-100'
-                                : 'hover:text-blue-600 hover:bg-slate-100'
-                            }`}
-                            title={item.isPinned ? 'Unpin from homepage banner' : 'Pin to homepage banner'}
-                          >
-                            <Pin className="w-3.5 h-3.5" />
-                          </button>
-
-                          {/* Quick Edit in Panel Action */}
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              handleSelectAnnouncement(item);
-                              showToast(`Editing "${item.title}" in panel.`);
-                            }}
-                            className="p-1.5 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-colors cursor-pointer"
-                            title="Edit announcement"
-                          >
-                            <Edit2 className="w-3.5 h-3.5" />
-                          </button>
-
-                          {/* More Options Dropdown Toggle */}
-                          <div className="relative">
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setOpenActionDropdownId(openActionDropdownId === item.id ? null : item.id);
-                              }}
-                              className="p-1.5 hover:text-slate-700 hover:bg-slate-100 rounded-lg transition-colors cursor-pointer"
-                              title="More actions"
-                            >
-                              <MoreHorizontal className="w-3.5 h-3.5" />
-                            </button>
-
-                            {/* Dropdown Menu */}
-                            {openActionDropdownId === item.id && (
-                              <div
-                                onClick={(e) => e.stopPropagation()}
-                                className="absolute right-0 mt-1 w-48 max-w-[calc(100vw-2rem)] bg-white rounded-xl shadow-xl border border-slate-200 py-1.5 z-30 text-xs text-left animate-in fade-in zoom-in-95 duration-100"
-                              >
+                          {(() => {
+                            const isPinning = isRowProcessing(item.id, 'pin');
+                            const isDeleting = isRowProcessing(item.id, 'delete');
+                            return (
+                              <>
+                                {/* Quick Pin Action */}
                                 <button
                                   type="button"
-                                  onClick={() => {
+                                  disabled={isPinning}
+                                  onClick={async (e) => {
+                                    e.stopPropagation();
+                                    const newPinned = !item.isPinned;
+                                    try {
+                                      await executeRowAction(item.id, 'pin', async () => {
+                                        await updateAnnouncement(item.id, { isPinned: newPinned });
+                                      });
+                                      if (item.id === currentAnn?.id) setFormIsPinned(newPinned);
+                                      showToast(newPinned ? `Pinned "${item.title}" to homepage banner.` : `Unpinned "${item.title}".`);
+                                    } catch {
+                                      showToast('Failed to update pin status.');
+                                    }
+                                  }}
+                                  className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
+                                    isPinning
+                                      ? 'bg-blue-50 text-blue-400 cursor-wait'
+                                      : item.isPinned
+                                      ? 'text-blue-600 bg-blue-50 hover:bg-blue-100'
+                                      : 'hover:text-blue-600 hover:bg-slate-100'
+                                  }`}
+                                  title={item.isPinned ? 'Unpin from homepage banner' : 'Pin to homepage banner'}
+                                >
+                                  {isPinning ? <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-600" /> : <Pin className="w-3.5 h-3.5" />}
+                                </button>
+
+                                {/* Quick Edit in Panel Action */}
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
                                     handleSelectAnnouncement(item);
-                                    setOpenActionDropdownId(null);
+                                    showToast(`Editing "${item.title}" in panel.`);
                                   }}
-                                  className="w-full px-3 py-1.5 flex items-center gap-2 hover:bg-slate-50 text-slate-700 font-medium"
+                                  className="p-1.5 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-colors cursor-pointer"
+                                  title="Edit announcement"
                                 >
-                                  <Edit2 className="w-3.5 h-3.5 text-slate-400" />
-                                  <span>Edit details</span>
+                                  <Edit2 className="w-3.5 h-3.5" />
                                 </button>
 
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    const nextStatus = item.status === 'Published' ? 'Draft' : 'Published';
-                                    updateAnnouncement(item.id, { status: nextStatus });
-                                    showToast(`Status updated: "${item.title}" is now ${nextStatus}.`);
-                                    setOpenActionDropdownId(null);
-                                  }}
-                                  className="w-full px-3 py-1.5 flex items-center gap-2 hover:bg-slate-50 text-slate-700 font-medium"
-                                >
-                                  <Globe className="w-3.5 h-3.5 text-slate-400" />
-                                  <span>{item.status === 'Published' ? 'Revert to Draft' : 'Publish to Homepage'}</span>
-                                </button>
+                                {/* More Options Dropdown Toggle */}
+                                <div className="relative">
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      setOpenActionDropdownId(openActionDropdownId === item.id ? null : item.id);
+                                    }}
+                                    className="p-1.5 hover:text-slate-700 hover:bg-slate-100 rounded-lg transition-colors cursor-pointer"
+                                    title="More actions"
+                                  >
+                                    <MoreHorizontal className="w-3.5 h-3.5" />
+                                  </button>
 
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    const duplicatedItem: Omit<AnnouncementItem, 'id'> = {
-                                      title: `${item.title} (Copy)`,
-                                      type: item.type,
-                                      status: 'Draft',
-                                      date: 'Today',
-                                      message: item.message,
-                                      publishOn: item.publishOn,
-                                      isPinned: false,
-                                    };
-                                    addAnnouncement(duplicatedItem);
-                                    showToast(`Duplicated announcement as draft.`);
-                                    setOpenActionDropdownId(null);
-                                  }}
-                                  className="w-full px-3 py-1.5 flex items-center gap-2 hover:bg-slate-50 text-slate-700 font-medium"
-                                >
-                                  <Copy className="w-3.5 h-3.5 text-slate-400" />
-                                  <span>Duplicate announcement</span>
-                                </button>
+                                  {/* Dropdown Menu */}
+                                  {openActionDropdownId === item.id && (
+                                    <div
+                                      onClick={(e) => e.stopPropagation()}
+                                      className="absolute right-0 mt-1 w-48 max-w-[calc(100vw-2rem)] bg-white rounded-xl shadow-xl border border-slate-200 py-1.5 z-30 text-xs text-left animate-in fade-in zoom-in-95 duration-100"
+                                    >
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          handleSelectAnnouncement(item);
+                                          setOpenActionDropdownId(null);
+                                        }}
+                                        className="w-full px-3 py-1.5 flex items-center gap-2 hover:bg-slate-50 text-slate-700 font-medium"
+                                      >
+                                        <Edit2 className="w-3.5 h-3.5 text-slate-400" />
+                                        <span>Edit details</span>
+                                      </button>
 
-                                <div className="my-1 border-t border-slate-100" />
+                                      <button
+                                        type="button"
+                                        onClick={async () => {
+                                          const nextStatus = item.status === 'Published' ? 'Draft' : 'Published';
+                                          setOpenActionDropdownId(null);
+                                          try {
+                                            await executeRowAction(item.id, 'status', async () => {
+                                              await updateAnnouncement(item.id, { status: nextStatus });
+                                            });
+                                            showToast(`Status updated: "${item.title}" is now ${nextStatus}.`);
+                                          } catch {
+                                            showToast('Failed to change announcement status.');
+                                          }
+                                        }}
+                                        className="w-full px-3 py-1.5 flex items-center gap-2 hover:bg-slate-50 text-slate-700 font-medium"
+                                      >
+                                        <Globe className="w-3.5 h-3.5 text-slate-400" />
+                                        <span>{item.status === 'Published' ? 'Revert to Draft' : 'Publish to Homepage'}</span>
+                                      </button>
 
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    deleteAnnouncement(item.id);
-                                    showToast(`Removed "${item.title}".`);
-                                    setOpenActionDropdownId(null);
-                                  }}
-                                  className="w-full px-3 py-1.5 flex items-center gap-2 hover:bg-rose-50 text-rose-600 font-medium"
-                                >
-                                  <Trash2 className="w-3.5 h-3.5 text-rose-500" />
-                                  <span>Delete announcement</span>
-                                </button>
-                              </div>
-                            )}
-                          </div>
+                                      <button
+                                        type="button"
+                                        onClick={async () => {
+                                          const duplicatedItem: Omit<AnnouncementItem, 'id'> = {
+                                            title: `${item.title} (Copy)`,
+                                            type: item.type,
+                                            status: 'Draft',
+                                            date: 'Today',
+                                            message: item.message,
+                                            publishOn: item.publishOn,
+                                            isPinned: false,
+                                          };
+                                          setOpenActionDropdownId(null);
+                                          try {
+                                            await addAnnouncement(duplicatedItem);
+                                            showToast(`Duplicated announcement as draft.`);
+                                          } catch {
+                                            showToast('Failed to duplicate announcement.');
+                                          }
+                                        }}
+                                        className="w-full px-3 py-1.5 flex items-center gap-2 hover:bg-slate-50 text-slate-700 font-medium"
+                                      >
+                                        <Copy className="w-3.5 h-3.5 text-slate-400" />
+                                        <span>Duplicate announcement</span>
+                                      </button>
+
+                                      <div className="my-1 border-t border-slate-100" />
+
+                                      <button
+                                        type="button"
+                                        disabled={isDeleting}
+                                        onClick={async () => {
+                                          setOpenActionDropdownId(null);
+                                          try {
+                                            await executeRowAction(item.id, 'delete', async () => {
+                                              await deleteAnnouncement(item.id);
+                                            });
+                                            showToast(`Removed "${item.title}".`);
+                                          } catch {
+                                            showToast('Failed to delete announcement.');
+                                          }
+                                        }}
+                                        className="w-full px-3 py-1.5 flex items-center gap-2 hover:bg-rose-50 text-rose-600 font-medium"
+                                      >
+                                        <Trash2 className="w-3.5 h-3.5 text-rose-500" />
+                                        <span>{isDeleting ? 'Deleting...' : 'Delete announcement'}</span>
+                                      </button>
+                                    </div>
+                                  )}
+                                </div>
+                              </>
+                            );
+                          })()}
                         </div>
                       </td>
                     </tr>
@@ -634,28 +689,57 @@ export const AnnouncementsPage: React.FC<AnnouncementsPageProps> = ({ showToast 
 
             {/* Buttons */}
             <div className="flex items-center gap-2 pt-2">
-              <button
-                type="button"
-                onClick={handleSavePublish}
-                className="flex-1 bg-blue-600 hover:bg-blue-700 text-white font-semibold py-2.5 rounded-xl transition-colors cursor-pointer text-center"
-              >
-                Publish
-              </button>
-              <button
-                type="button"
-                onClick={handleSaveDraft}
-                className="flex-1 bg-white hover:bg-slate-50 border border-slate-200 text-slate-800 font-medium py-2.5 rounded-xl transition-colors cursor-pointer text-center"
-              >
-                Save draft
-              </button>
-              <button
-                type="button"
-                onClick={handleDelete}
-                className="p-2.5 text-rose-600 hover:bg-rose-50 border border-rose-200 rounded-xl transition-colors cursor-pointer"
-                title="Delete announcement"
-              >
-                <Trash2 className="w-4 h-4" />
-              </button>
+              {(() => {
+                const targetId = currentAnn?.id || '';
+                const isPublishing = isRowProcessing(targetId, 'publish');
+                const isSavingDraft = isRowProcessing(targetId, 'save-draft');
+                const isDeleting = isRowProcessing(targetId, 'delete');
+                const isBusy = isPublishing || isSavingDraft || isDeleting;
+
+                return (
+                  <>
+                    <button
+                      type="button"
+                      disabled={isBusy || !currentAnn}
+                      onClick={handleSavePublish}
+                      className={`flex-1 font-semibold py-2.5 rounded-xl transition-colors cursor-pointer text-center flex items-center justify-center gap-1.5 ${
+                        isPublishing
+                          ? 'bg-blue-400 text-white cursor-wait'
+                          : 'bg-blue-600 hover:bg-blue-700 text-white'
+                      }`}
+                    >
+                      {isPublishing && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                      <span>{isPublishing ? 'Publishing...' : 'Publish'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isBusy || !currentAnn}
+                      onClick={handleSaveDraft}
+                      className={`flex-1 border border-slate-200 font-medium py-2.5 rounded-xl transition-colors cursor-pointer text-center flex items-center justify-center gap-1.5 ${
+                        isSavingDraft
+                          ? 'bg-slate-100 text-slate-500 cursor-wait'
+                          : 'bg-white hover:bg-slate-50 text-slate-800'
+                      }`}
+                    >
+                      {isSavingDraft && <Loader2 className="w-3.5 h-3.5 animate-spin text-slate-500" />}
+                      <span>{isSavingDraft ? 'Saving...' : 'Save draft'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isBusy || !currentAnn}
+                      onClick={handleDelete}
+                      className={`p-2.5 border rounded-xl transition-colors cursor-pointer flex items-center justify-center ${
+                        isDeleting
+                          ? 'bg-rose-100 text-rose-500 border-rose-300 cursor-wait'
+                          : 'text-rose-600 hover:bg-rose-50 border-rose-200'
+                      }`}
+                      title="Delete announcement"
+                    >
+                      {isDeleting ? <Loader2 className="w-4 h-4 animate-spin text-rose-600" /> : <Trash2 className="w-4 h-4" />}
+                    </button>
+                  </>
+                );
+              })()}
             </div>
           </div>
         </div>

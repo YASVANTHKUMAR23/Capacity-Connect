@@ -18,9 +18,11 @@ import {
   X,
   FileQuestion,
   Award,
+  Loader2,
 } from 'lucide-react';
 import { useTrainerData } from '../../context/TrainerDataContext';
 import { TrainerAssessment, TrainerSubmission } from '../../types';
+import { useRowActionLoading } from '../../hooks/useRowActionLoading';
 
 interface TrainerAssessmentsPageProps {
   showToast: (msg: string) => void;
@@ -36,6 +38,7 @@ export const TrainerAssessmentsPage: React.FC<TrainerAssessmentsPageProps> = ({ 
     courses,
     trainees,
   } = useTrainerData();
+  const { isRowProcessing, executeRowAction } = useRowActionLoading();
 
   // View state: 'list' | 'results' | 'create'
   const [viewState, setViewState] = useState<'list' | 'results' | 'create'>('list');
@@ -113,12 +116,19 @@ export const TrainerAssessmentsPage: React.FC<TrainerAssessmentsPageProps> = ({ 
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  const handleConfirmDelete = () => {
+  const handleConfirmDelete = async () => {
     if (!deleteModalAssessment) return;
-    deleteAssessment(deleteModalAssessment.id);
-    showToast(`Assessment "${deleteModalAssessment.title}" has been deleted.`);
-    setDeleteModalAssessment(null);
-    setDeleteConfirmationChecked(false);
+    try {
+      await executeRowAction(deleteModalAssessment.id, 'delete', async () => {
+        deleteAssessment(deleteModalAssessment.id);
+      });
+      showToast(`Assessment "${deleteModalAssessment.title}" has been deleted.`);
+    } catch {
+      showToast(`Failed to delete assessment "${deleteModalAssessment.title}".`);
+    } finally {
+      setDeleteModalAssessment(null);
+      setDeleteConfirmationChecked(false);
+    }
   };
 
   const handleAddQuestionToDraft = () => {
@@ -320,27 +330,41 @@ export const TrainerAssessmentsPage: React.FC<TrainerAssessmentsPageProps> = ({ 
                         </span>
                       </td>
                       <td className="py-3 px-4 text-right">
-                        <div className="flex items-center justify-end gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => handleOpenResults(asmt.id)}
-                            className="px-2.5 py-1 text-xs font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 rounded-lg transition-colors cursor-pointer flex items-center gap-1"
-                          >
-                            <Eye className="w-3.5 h-3.5" />
-                            <span>Results</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setDeleteModalAssessment(asmt);
-                              setDeleteConfirmationChecked(false);
-                            }}
-                            className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer"
-                            title="Delete assessment"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
+                        {(() => {
+                          const isDeleting = isRowProcessing(asmt.id, 'delete');
+                          return (
+                            <div className="flex items-center justify-end gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => handleOpenResults(asmt.id)}
+                                className="px-2.5 py-1 text-xs font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 rounded-lg transition-colors cursor-pointer flex items-center gap-1"
+                              >
+                                <Eye className="w-3.5 h-3.5" />
+                                <span>Results</span>
+                              </button>
+                              <button
+                                type="button"
+                                disabled={isDeleting}
+                                onClick={() => {
+                                  setDeleteModalAssessment(asmt);
+                                  setDeleteConfirmationChecked(false);
+                                }}
+                                className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
+                                  isDeleting
+                                    ? 'bg-rose-50 text-rose-500 cursor-wait'
+                                    : 'text-slate-400 hover:text-rose-600 hover:bg-rose-50'
+                                }`}
+                                title={isDeleting ? 'Deleting assessment...' : 'Delete assessment'}
+                              >
+                                {isDeleting ? (
+                                  <Loader2 className="w-3.5 h-3.5 animate-spin text-rose-600" />
+                                ) : (
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                )}
+                              </button>
+                            </div>
+                          );
+                        })()}
                       </td>
                     </tr>
                   ))}
