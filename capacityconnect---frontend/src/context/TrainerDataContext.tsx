@@ -46,8 +46,8 @@ interface TrainerDataContextType {
   courses: TrainerCourse[];
   selectedCourseId: string | null;
   setSelectedCourseId: (id: string | null) => void;
-  addCourse: (course: Omit<TrainerCourse, 'id' | 'completionRate'>) => Promise<void>;
-  updateCourse: (id: string, updates: Partial<TrainerCourse>) => Promise<void>;
+  addCourse: (course: Omit<TrainerCourse, 'id' | 'completionRate'>) => Promise<TrainerCourse>;
+  updateCourse: (id: string, updates: Partial<TrainerCourse>) => Promise<TrainerCourse>;
   addModuleToCourse: (courseId: string, module: Omit<TrainerCourseModule, 'id'>) => Promise<void>;
 
   // Assessments
@@ -77,6 +77,8 @@ interface TrainerDataContextType {
   // Library
   materials: TrainerMaterial[];
   addMaterial: (material: Omit<TrainerMaterial, 'id' | 'downloadsCount' | 'status'>) => Promise<void>;
+  uploadMaterial: (formData: FormData) => Promise<TrainerMaterial>;
+  refreshMaterials: () => Promise<void>;
   deleteMaterial: (id: string) => Promise<void>;
 
   // Feedback
@@ -262,7 +264,7 @@ export const TrainerDataProvider: React.FC<{ children: React.ReactNode }> = ({ c
   }, [refreshAllData]);
 
   // CRUD Implementations
-  const addCourse = async (courseData: Omit<TrainerCourse, 'id' | 'completionRate'>) => {
+  const addCourse = async (courseData: Omit<TrainerCourse, 'id' | 'completionRate'>): Promise<TrainerCourse> => {
     try {
       const created = await trainerApi.createCourse(courseData);
       setCourses((prev) => [created, ...prev]);
@@ -275,17 +277,19 @@ export const TrainerDataProvider: React.FC<{ children: React.ReactNode }> = ({ c
         modulesCount: courseData.modulesCount,
         modules: courseData.modules || [],
       });
+      return created;
     } catch (err) {
       console.error('Failed to create course in DB:', err);
       throw err;
     }
   };
 
-  const updateCourse = async (id: string, updates: Partial<TrainerCourse>) => {
+  const updateCourse = async (id: string, updates: Partial<TrainerCourse>): Promise<TrainerCourse> => {
     try {
       const updated = await trainerApi.updateCourse(id, updates);
       setCourses((prev) => prev.map((c) => (c.id === id ? { ...c, ...updated } : c)));
       unified.updateSharedCourse(id, updates);
+      return updated;
     } catch (err) {
       console.error('Failed to update course in DB:', err);
       throw err;
@@ -366,6 +370,26 @@ export const TrainerDataProvider: React.FC<{ children: React.ReactNode }> = ({ c
       setNotifications((prev) => [notif, ...prev]);
     } catch (err) {
       console.error('Failed to send reminder in DB:', err);
+      throw err;
+    }
+  };
+
+  const refreshMaterials = async () => {
+    try {
+      const fetched = await trainerApi.getMaterials();
+      setMaterials(fetched);
+    } catch (err) {
+      console.error('Failed to refresh materials:', err);
+    }
+  };
+
+  const uploadMaterial = async (formData: FormData): Promise<TrainerMaterial> => {
+    try {
+      const created = await trainerApi.uploadMaterial(formData);
+      setMaterials((prev) => [created, ...prev]);
+      return created;
+    } catch (err) {
+      console.error('Failed to upload material file:', err);
       throw err;
     }
   };
@@ -529,6 +553,8 @@ export const TrainerDataProvider: React.FC<{ children: React.ReactNode }> = ({ c
         sendReminder,
         materials,
         addMaterial,
+      uploadMaterial,
+      refreshMaterials,
         deleteMaterial,
         feedbackItems,
         replyToFeedback,

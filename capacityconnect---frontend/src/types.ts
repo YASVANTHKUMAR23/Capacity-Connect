@@ -66,9 +66,22 @@ export interface TrainerCourseModule {
   lessons: {
     id: string;
     title: string;
-    type: 'video' | 'document' | 'presentation' | 'quiz';
+    type: 'video' | 'document' | 'presentation' | 'quiz' | 'text';
     duration: string;
     completedCount?: number;
+    contentHeading?: string;
+    contentBody?: string;
+    keyTakeaways?: string[];
+    takeawaysItems?: any[];
+    takeawayCards?: any[];
+    blocks?: any[];
+    videoUrl?: string;
+    presentationUrl?: string;
+    presentationFileName?: string;
+    documentUrl?: string;
+    documentFileName?: string;
+    quizConfig?: any;
+    resources?: any[];
   }[];
 }
 
@@ -146,14 +159,27 @@ export interface TrainerMaterial {
   id: string;
   title: string;
   category: string;
-  format: 'MP4' | 'PDF' | 'PPTX' | 'ZIP';
+  format:
+    | 'PDF Manual'
+    | 'PDF Document'
+    | 'Word Document'
+    | 'PowerPoint'
+    | 'Excel'
+    | 'Video'
+    | 'Image'
+    | 'PDF'
+    | 'MP4'
+    | 'PPTX'
+    | 'ZIP'
+    | string;
   size: string;
-  courseAttached: string;
+  courseAttached?: string;
   uploadedDate: string;
   version: string;
   downloadsCount: number;
-  status: 'Approved' | 'Pending' | 'Needs edit';
+  status: 'Approved' | 'Pending' | 'Needs edit' | 'Active';
   tags: string[];
+  url?: string;
 }
 
 export interface TrainerFeedbackItem {

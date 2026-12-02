@@ -177,6 +177,14 @@ export const trainerApi = {
     return res.data || [];
   },
 
+  async uploadMaterial(formData: FormData): Promise<TrainerMaterial> {
+    const res = await authFetch<TrainerMaterial>('/trainer/materials/upload', {
+      method: 'POST',
+      body: formData,
+    });
+    return res.data!;
+  },
+
   async createMaterial(
     material: Omit<TrainerMaterial, 'id' | 'downloadsCount' | 'status'>,
   ): Promise<TrainerMaterial> {

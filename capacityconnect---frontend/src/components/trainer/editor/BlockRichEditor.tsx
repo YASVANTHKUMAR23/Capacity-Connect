@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useCallback } from 'react';
 import {
   Bold,
   Italic,
@@ -12,7 +12,6 @@ import {
   Code,
   Image as ImageIcon,
   Minus,
-  Table as TableIcon,
   AlignLeft,
   AlignCenter,
   AlignRight,
@@ -27,6 +26,9 @@ import {
   Trash2,
   Copy,
   ChevronDown,
+  GripVertical,
+  Undo2,
+  Redo2,
   Sparkles,
 } from 'lucide-react';
 
@@ -45,7 +47,7 @@ export interface EditorBlock {
     | 'divider'
     | 'link'
     | 'image';
-  content: string;
+  content: string; // HTML rich text content (no literal markdown asterisks)
   language?: string;
   url?: string;
   linkText?: string;
@@ -60,40 +62,125 @@ interface BlockRichEditorProps {
   blocks: EditorBlock[];
   onChange: (blocks: EditorBlock[]) => void;
   showToast: (msg: string) => void;
+  placeholder?: string;
 }
+
+// Convert legacy markdown-styled string to clean HTML (e.g., removing literal **word** into <strong>word</strong>)
+export const sanitizeLegacyContent = (str: string): string => {
+  if (!str) return '';
+  // Check if string contains raw markdown asterisks or tags
+  let res = str;
+  // **bold** -> <strong>bold</strong>
+  res = res.replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>');
+  // *italic* -> <em>$1</em>
+  res = res.replace(/(?<!\*)\*(?!\*)(.*?)(?<!\*)\*(?!\*)/g, '<em>$1</em>');
+  // ~~strike~~ -> <strike>$1</strike>
+  res = res.replace(/~~(.*?)~~/g, '<strike>$1</strike>');
+  return res;
+};
 
 export const BlockRichEditor: React.FC<BlockRichEditorProps> = ({
   blocks,
   onChange,
   showToast,
+  placeholder = 'Type lesson content, press Enter for new line...',
 }) => {
-  const [activeBlockId, setActiveBlockId] = useState<string>(blocks[0]?.id || '');
+  // Ensure blocks are not empty
+  const initialBlocks = blocks && blocks.length > 0 ? blocks : [
+    {
+      id: `blk-${Date.now()}`,
+      type: 'paragraph' as const,
+      content: '',
+      indent: 0,
+      align: 'left' as const,
+      fontSize: '14px',
+    },
+  ];
+
+  const [activeBlockId, setActiveBlockId] = useState<string>(initialBlocks[0]?.id || '');
   const [fontSize, setFontSize] = useState<string>('14px');
   const [fontFamily, setFontFamily] = useState<string>('Inter');
   const [textColor, setTextColor] = useState<string>('#1e293b');
-  const [highlightColor, setHighlightColor] = useState<string>('transparent');
   const [isBlockMenuOpen, setIsBlockMenuOpen] = useState<boolean>(false);
-  const activeInputRef = useRef<HTMLTextAreaElement | HTMLInputElement | null>(null);
 
-  // Sync active block fallback
+  // Drag and drop state
+  const [draggedBlockId, setDraggedBlockId] = useState<string | null>(null);
+  const [dropTargetBlockId, setDropTargetBlockId] = useState<string | null>(null);
+  const [dropPosition, setDropPosition] = useState<'above' | 'below'>('below');
+
+  // History for Undo / Redo
+  const [history, setHistory] = useState<EditorBlock[][]>([initialBlocks]);
+  const [historyIndex, setHistoryIndex] = useState<number>(0);
+  const isHistoryUpdate = useRef(false);
+
+  // References to contentEditable elements by block id
+  const editableRefs = useRef<Map<string, HTMLDivElement | HTMLInputElement | HTMLTextAreaElement>>(new Map());
+
+  // Push new state to history
+  const commitChange = useCallback(
+    (newBlocks: EditorBlock[]) => {
+      onChange(newBlocks);
+      if (!isHistoryUpdate.current) {
+        setHistory((prev) => {
+          const next = prev.slice(0, historyIndex + 1);
+          next.push(JSON.parse(JSON.stringify(newBlocks)));
+          // Cap history at 50 states
+          if (next.length > 50) next.shift();
+          return next;
+        });
+        setHistoryIndex((prev) => Math.min(prev + 1, 49));
+      }
+      isHistoryUpdate.current = false;
+    },
+    [historyIndex, onChange]
+  );
+
+  // Undo implementation
+  const handleUndo = useCallback(() => {
+    if (historyIndex > 0) {
+      isHistoryUpdate.current = true;
+      const prevIndex = historyIndex - 1;
+      const targetState = JSON.parse(JSON.stringify(history[prevIndex]));
+      setHistoryIndex(prevIndex);
+      onChange(targetState);
+      showToast('Undo');
+    }
+  }, [history, historyIndex, onChange, showToast]);
+
+  // Redo implementation
+  const handleRedo = useCallback(() => {
+    if (historyIndex < history.length - 1) {
+      isHistoryUpdate.current = true;
+      const nextIndex = historyIndex + 1;
+      const targetState = JSON.parse(JSON.stringify(history[nextIndex]));
+      setHistoryIndex(nextIndex);
+      onChange(targetState);
+      showToast('Redo');
+    }
+  }, [history, historyIndex, onChange, showToast]);
+
+  // Keep active block valid
   useEffect(() => {
     if (!blocks.some((b) => b.id === activeBlockId) && blocks.length > 0) {
       setActiveBlockId(blocks[0].id);
     }
   }, [blocks, activeBlockId]);
 
+  // Update a block
   const updateBlock = (id: string, updates: Partial<EditorBlock>) => {
     const updated = blocks.map((b) => (b.id === id ? { ...b, ...updates } : b));
-    onChange(updated);
+    commitChange(updated);
   };
 
+  // Add block: inherits current block type or accepts type, and inserts right after current block
   const addBlock = (
     type: EditorBlock['type'] = 'paragraph',
     afterId?: string,
     initialContent: string = ''
   ) => {
+    const newId = `blk-${Date.now()}-${Math.random().toString(36).substr(2, 4)}`;
     const newBlock: EditorBlock = {
-      id: `blk-${Date.now()}-${Math.random().toString(36).substr(2, 4)}`,
+      id: newId,
       type,
       content: initialContent,
       indent: 0,
@@ -102,37 +189,60 @@ export const BlockRichEditor: React.FC<BlockRichEditorProps> = ({
       language: type === 'code' ? 'python' : undefined,
     };
 
+    let nextBlocks: EditorBlock[];
     if (!afterId) {
-      onChange([...blocks, newBlock]);
+      nextBlocks = [...blocks, newBlock];
     } else {
       const idx = blocks.findIndex((b) => b.id === afterId);
       if (idx === -1) {
-        onChange([...blocks, newBlock]);
+        nextBlocks = [...blocks, newBlock];
       } else {
-        const next = [...blocks];
-        next.splice(idx + 1, 0, newBlock);
-        onChange(next);
+        const copy = [...blocks];
+        copy.splice(idx + 1, 0, newBlock);
+        nextBlocks = copy;
       }
     }
-    setActiveBlockId(newBlock.id);
+
+    commitChange(nextBlocks);
+    setActiveBlockId(newId);
     setIsBlockMenuOpen(false);
+
+    // Auto focus new block
+    setTimeout(() => {
+      const el = editableRefs.current.get(newId);
+      if (el) {
+        el.focus();
+      }
+    }, 50);
   };
 
+  // Plus button click on a specific block: MUST insert the SAME block type directly below
+  const handleBlockSpecificPlus = (currentBlock: EditorBlock) => {
+    addBlock(currentBlock.type, currentBlock.id, '');
+  };
+
+  // Remove block
   const removeBlock = (id: string) => {
     if (blocks.length <= 1) {
-      // keep at least one block
       updateBlock(id, { content: '', type: 'paragraph', indent: 0 });
       return;
     }
     const idx = blocks.findIndex((b) => b.id === id);
     const updated = blocks.filter((b) => b.id !== id);
-    onChange(updated);
+    commitChange(updated);
     if (activeBlockId === id) {
       const nextActive = updated[Math.max(0, idx - 1)] || updated[0];
-      if (nextActive) setActiveBlockId(nextActive.id);
+      if (nextActive) {
+        setActiveBlockId(nextActive.id);
+        setTimeout(() => {
+          const el = editableRefs.current.get(nextActive.id);
+          if (el) el.focus();
+        }, 50);
+      }
     }
   };
 
+  // Duplicate block
   const duplicateBlock = (id: string) => {
     const target = blocks.find((b) => b.id === id);
     if (!target) return;
@@ -143,21 +253,168 @@ export const BlockRichEditor: React.FC<BlockRichEditorProps> = ({
     const idx = blocks.findIndex((b) => b.id === id);
     const next = [...blocks];
     next.splice(idx + 1, 0, duplicated);
-    onChange(next);
+    commitChange(next);
     setActiveBlockId(duplicated.id);
     showToast('Block duplicated.');
   };
 
-  // Keyboard navigation & Enter/Backspace block flow
-  const handleKeyDown = (
-    e: React.KeyboardEvent<HTMLTextAreaElement | HTMLInputElement>,
+  // Indent
+  const handleIndent = (increase: boolean) => {
+    const target = blocks.find((b) => b.id === activeBlockId);
+    if (!target) return;
+    const current = target.indent || 0;
+    const next = increase ? Math.min(current + 3, 3) : Math.max(current - 1, 0);
+    updateBlock(target.id, { indent: next });
+  };
+
+  // Align
+  const handleAlign = (alignment: 'left' | 'center' | 'right' | 'justify') => {
+    const target = blocks.find((b) => b.id === activeBlockId);
+    if (!target) return;
+    updateBlock(target.id, { align: alignment });
+  };
+
+  // True Rich-Text document formatting using document.execCommand on active selection
+  // This produces genuine <b>, <i>, <u> elements without visible Markdown asterisks!
+  const executeFormattingCommand = (cmd: string, val: string = '') => {
+    const activeEl = editableRefs.current.get(activeBlockId);
+    if (activeEl) {
+      activeEl.focus();
+    }
+    document.execCommand(cmd, false, val);
+
+    if (activeEl && 'innerHTML' in activeEl) {
+      updateBlock(activeBlockId, { content: (activeEl as HTMLDivElement).innerHTML });
+    }
+  };
+
+  // Insert or edit hyperlink
+  const handleInsertLink = () => {
+    const url = prompt('Enter URL for hyperlink:', 'https://');
+    if (url) {
+      executeFormattingCommand('createLink', url);
+    }
+  };
+
+  // Paste plain text (Ctrl+Shift+V or standard sanitize)
+  const handlePaste = (e: React.ClipboardEvent<HTMLDivElement>, blockId: string) => {
+    e.preventDefault();
+    const text = e.clipboardData.getData('text/plain');
+    document.execCommand('insertText', false, text);
+    const activeEl = editableRefs.current.get(blockId);
+    if (activeEl && 'innerHTML' in activeEl) {
+      updateBlock(blockId, { content: (activeEl as HTMLDivElement).innerHTML });
+    }
+  };
+
+  // Keyboard shortcut listener on editor container
+  const handleContainerKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    const isMac = navigator.platform.toUpperCase().indexOf('MAC') >= 0;
+    const modifier = isMac ? e.metaKey : e.ctrlKey;
+
+    if (modifier) {
+      const key = e.key.toLowerCase();
+
+      // Undo: Ctrl+Z
+      if (key === 'z' && !e.shiftKey) {
+        e.preventDefault();
+        handleUndo();
+        return;
+      }
+
+      // Redo: Ctrl+Y or Ctrl+Shift+Z
+      if (key === 'y' || (key === 'z' && e.shiftKey)) {
+        e.preventDefault();
+        handleRedo();
+        return;
+      }
+
+      // Bold: Ctrl+B
+      if (key === 'b') {
+        e.preventDefault();
+        executeFormattingCommand('bold');
+        return;
+      }
+
+      // Italic: Ctrl+I
+      if (key === 'i') {
+        e.preventDefault();
+        executeFormattingCommand('italic');
+        return;
+      }
+
+      // Underline: Ctrl+U
+      if (key === 'u') {
+        e.preventDefault();
+        executeFormattingCommand('underline');
+        return;
+      }
+
+      // Strikethrough: Ctrl+Shift+X
+      if (key === 'x' && e.shiftKey) {
+        e.preventDefault();
+        executeFormattingCommand('strikeThrough');
+        return;
+      }
+
+      // Hyperlink: Ctrl+K
+      if (key === 'k') {
+        e.preventDefault();
+        handleInsertLink();
+        return;
+      }
+
+      // Numbered list: Ctrl+Shift+7
+      if (e.key === '7' && e.shiftKey) {
+        e.preventDefault();
+        if (activeBlockId) updateBlock(activeBlockId, { type: 'numbered' });
+        return;
+      }
+
+      // Bullet list: Ctrl+Shift+8
+      if (e.key === '8' && e.shiftKey) {
+        e.preventDefault();
+        if (activeBlockId) updateBlock(activeBlockId, { type: 'bullet' });
+        return;
+      }
+
+      // Headings: Ctrl+Alt+1, 2, 3
+      if (e.altKey && e.key === '1') {
+        e.preventDefault();
+        if (activeBlockId) updateBlock(activeBlockId, { type: 'h1' });
+        return;
+      }
+      if (e.altKey && e.key === '2') {
+        e.preventDefault();
+        if (activeBlockId) updateBlock(activeBlockId, { type: 'h2' });
+        return;
+      }
+      if (e.altKey && e.key === '3') {
+        e.preventDefault();
+        if (activeBlockId) updateBlock(activeBlockId, { type: 'h3' });
+        return;
+      }
+    }
+  };
+
+  // Keyboard navigation on individual blocks (Enter, Backspace, Tab)
+  const handleBlockKeyDown = (
+    e: React.KeyboardEvent<HTMLElement>,
     block: EditorBlock,
     index: number
   ) => {
     if (e.key === 'Enter' && !e.shiftKey && block.type !== 'code') {
       e.preventDefault();
-      addBlock('paragraph', block.id);
-    } else if (e.key === 'Backspace' && block.content === '' && blocks.length > 1) {
+      const nextType =
+        block.type === 'bullet' || block.type === 'numbered' || block.type === 'todo'
+          ? block.type
+          : 'paragraph';
+      addBlock(nextType, block.id, '');
+    } else if (
+      e.key === 'Backspace' &&
+      (block.content === '' || block.content === '<br>') &&
+      blocks.length > 1
+    ) {
       e.preventDefault();
       removeBlock(block.id);
     } else if (e.key === 'Tab') {
@@ -170,54 +427,96 @@ export const BlockRichEditor: React.FC<BlockRichEditorProps> = ({
     }
   };
 
-  // Text formatting on active text range or block
-  const applyInlineFormat = (tagStart: string, tagEnd: string) => {
-    const target = blocks.find((b) => b.id === activeBlockId);
-    if (!target) return;
+  // Drag and Drop handlers
+  const handleDragStart = (e: React.DragEvent, id: string) => {
+    e.dataTransfer.setData('text/plain', id);
+    e.dataTransfer.effectAllowed = 'move';
+    setDraggedBlockId(id);
+  };
 
-    if (activeInputRef.current) {
-      const el = activeInputRef.current;
-      const start = el.selectionStart || 0;
-      const end = el.selectionEnd || 0;
-      const selected = target.content.substring(start, end);
-      if (selected) {
-        const replacement = `${tagStart}${selected}${tagEnd}`;
-        const newContent =
-          target.content.substring(0, start) + replacement + target.content.substring(end);
-        updateBlock(target.id, { content: newContent });
-        return;
-      }
-    }
-
-    // fallback: apply to block content
-    if (target.content) {
-      updateBlock(target.id, { content: `${tagStart}${target.content}${tagEnd}` });
+  const handleDragOver = (e: React.DragEvent, id: string) => {
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'move';
+    if (id !== draggedBlockId) {
+      setDropTargetBlockId(id);
+      const rect = e.currentTarget.getBoundingClientRect();
+      const midY = rect.top + rect.height / 2;
+      setDropPosition(e.clientY < midY ? 'above' : 'below');
     }
   };
 
-  const handleIndent = (increase: boolean) => {
-    const target = blocks.find((b) => b.id === activeBlockId);
-    if (!target) return;
-    const current = target.indent || 0;
-    const next = increase ? Math.min(current + 1, 3) : Math.max(current - 1, 0);
-    updateBlock(target.id, { indent: next });
-  };
+  const handleDrop = (e: React.DragEvent, targetId: string) => {
+    e.preventDefault();
+    if (!draggedBlockId || draggedBlockId === targetId) {
+      setDraggedBlockId(null);
+      setDropTargetBlockId(null);
+      return;
+    }
 
-  const handleAlign = (alignment: 'left' | 'center' | 'right' | 'justify') => {
-    const target = blocks.find((b) => b.id === activeBlockId);
-    if (!target) return;
-    updateBlock(target.id, { align: alignment });
+    const fromIdx = blocks.findIndex((b) => b.id === draggedBlockId);
+    let toIdx = blocks.findIndex((b) => b.id === targetId);
+
+    if (fromIdx === -1 || toIdx === -1) return;
+
+    const updated = [...blocks];
+    const [moved] = updated.splice(fromIdx, 1);
+
+    toIdx = updated.findIndex((b) => b.id === targetId);
+    if (dropPosition === 'below') {
+      updated.splice(toIdx + 1, 0, moved);
+    } else {
+      updated.splice(toIdx, 0, moved);
+    }
+
+    commitChange(updated);
+    setActiveBlockId(moved.id);
+    setDraggedBlockId(null);
+    setDropTargetBlockId(null);
+    showToast('Block reordered.');
   };
 
   return (
-    <div className="w-full border border-slate-200/90 rounded-xl bg-white shadow-2xs overflow-hidden flex flex-col font-sans">
+    <div
+      onKeyDown={handleContainerKeyDown}
+      className="w-full border border-slate-200/90 rounded-2xl bg-white shadow-2xs overflow-hidden flex flex-col font-sans transition-all"
+    >
       {/* 1. MS Word-like Formatting Toolbar */}
       <div className="p-2 bg-slate-50 border-b border-slate-200/80 flex items-center gap-1.5 flex-wrap text-slate-700 text-xs select-none">
+        {/* Undo / Redo */}
+        <button
+          type="button"
+          onClick={handleUndo}
+          disabled={historyIndex <= 0}
+          className={`p-1.5 rounded transition-colors ${
+            historyIndex > 0
+              ? 'hover:bg-white text-slate-700 hover:text-slate-900 cursor-pointer'
+              : 'text-slate-300 cursor-not-allowed'
+          }`}
+          title="Undo (Ctrl+Z)"
+        >
+          <Undo2 className="w-3.5 h-3.5" />
+        </button>
+        <button
+          type="button"
+          onClick={handleRedo}
+          disabled={historyIndex >= history.length - 1}
+          className={`p-1.5 rounded transition-colors ${
+            historyIndex < history.length - 1
+              ? 'hover:bg-white text-slate-700 hover:text-slate-900 cursor-pointer'
+              : 'text-slate-300 cursor-not-allowed'
+          }`}
+          title="Redo (Ctrl+Y / Ctrl+Shift+Z)"
+        >
+          <Redo2 className="w-3.5 h-3.5" />
+        </button>
+
+        <div className="w-px h-4 bg-slate-300 mx-0.5" />
+
         {/* Font Family selector */}
         <select
           value={fontFamily}
           onChange={(e) => setFontFamily(e.target.value)}
-          className="px-2 py-1 bg-white border border-slate-200 rounded text-xs text-slate-800 font-medium focus:outline-hidden"
+          className="px-2 py-1 bg-white border border-slate-200 rounded-lg text-xs text-slate-800 font-medium focus:outline-hidden"
           title="Font Family"
         >
           <option value="Inter">Inter</option>
@@ -228,7 +527,7 @@ export const BlockRichEditor: React.FC<BlockRichEditorProps> = ({
         </select>
 
         {/* Font Size selector */}
-        <div className="flex items-center gap-0.5 bg-white border border-slate-200 rounded px-1">
+        <div className="flex items-center gap-0.5 bg-white border border-slate-200 rounded-lg px-1">
           <select
             value={fontSize}
             onChange={(e) => {
@@ -254,7 +553,7 @@ export const BlockRichEditor: React.FC<BlockRichEditorProps> = ({
               setFontSize(next);
               if (activeBlockId) updateBlock(activeBlockId, { fontSize: next });
             }}
-            className="px-1 text-[11px] font-bold hover:bg-slate-100 rounded text-slate-600"
+            className="px-1 text-[11px] font-bold hover:bg-slate-100 rounded text-slate-600 cursor-pointer"
             title="Increase Font Size"
           >
             A+
@@ -267,7 +566,7 @@ export const BlockRichEditor: React.FC<BlockRichEditorProps> = ({
               setFontSize(next);
               if (activeBlockId) updateBlock(activeBlockId, { fontSize: next });
             }}
-            className="px-1 text-[11px] font-bold hover:bg-slate-100 rounded text-slate-600"
+            className="px-1 text-[11px] font-bold hover:bg-slate-100 rounded text-slate-600 cursor-pointer"
             title="Decrease Font Size"
           >
             A-
@@ -276,10 +575,10 @@ export const BlockRichEditor: React.FC<BlockRichEditorProps> = ({
 
         <div className="w-px h-4 bg-slate-300 mx-0.5" />
 
-        {/* Basic Text Formatting */}
+        {/* True Rich-Text Formatting Buttons (No literal markdown asterisks) */}
         <button
           type="button"
-          onClick={() => applyInlineFormat('**', '**')}
+          onClick={() => executeFormattingCommand('bold')}
           className="p-1.5 hover:bg-white rounded hover:text-slate-900 font-bold transition-colors cursor-pointer"
           title="Bold (Ctrl+B)"
         >
@@ -287,7 +586,7 @@ export const BlockRichEditor: React.FC<BlockRichEditorProps> = ({
         </button>
         <button
           type="button"
-          onClick={() => applyInlineFormat('*', '*')}
+          onClick={() => executeFormattingCommand('italic')}
           className="p-1.5 hover:bg-white rounded hover:text-slate-900 italic transition-colors cursor-pointer"
           title="Italic (Ctrl+I)"
         >
@@ -295,7 +594,7 @@ export const BlockRichEditor: React.FC<BlockRichEditorProps> = ({
         </button>
         <button
           type="button"
-          onClick={() => applyInlineFormat('<u>', '</u>')}
+          onClick={() => executeFormattingCommand('underline')}
           className="p-1.5 hover:bg-white rounded hover:text-slate-900 underline transition-colors cursor-pointer"
           title="Underline (Ctrl+U)"
         >
@@ -303,15 +602,15 @@ export const BlockRichEditor: React.FC<BlockRichEditorProps> = ({
         </button>
         <button
           type="button"
-          onClick={() => applyInlineFormat('~~', '~~')}
+          onClick={() => executeFormattingCommand('strikeThrough')}
           className="p-1.5 hover:bg-white rounded hover:text-slate-900 line-through transition-colors cursor-pointer"
-          title="Strikethrough"
+          title="Strikethrough (Ctrl+Shift+X)"
         >
           <Strikethrough className="w-3.5 h-3.5" />
         </button>
 
-        {/* Text Color & Highlight */}
-        <div className="flex items-center gap-1 bg-white border border-slate-200 rounded px-1.5 py-0.5">
+        {/* Text Color */}
+        <div className="flex items-center gap-1 bg-white border border-slate-200 rounded-lg px-1.5 py-0.5">
           <label className="text-[10px] font-bold text-slate-500 cursor-pointer flex items-center gap-1">
             <span>A</span>
             <input
@@ -319,6 +618,7 @@ export const BlockRichEditor: React.FC<BlockRichEditorProps> = ({
               value={textColor}
               onChange={(e) => {
                 setTextColor(e.target.value);
+                executeFormattingCommand('foreColor', e.target.value);
                 if (activeBlockId) updateBlock(activeBlockId, { color: e.target.value });
               }}
               className="w-3.5 h-3.5 p-0 border-0 bg-transparent cursor-pointer"
@@ -329,7 +629,7 @@ export const BlockRichEditor: React.FC<BlockRichEditorProps> = ({
 
         <div className="w-px h-4 bg-slate-300 mx-0.5" />
 
-        {/* Paragraph Alignment */}
+        {/* Alignment */}
         <button
           type="button"
           onClick={() => handleAlign('left')}
@@ -376,7 +676,7 @@ export const BlockRichEditor: React.FC<BlockRichEditorProps> = ({
             });
           }}
           className="p-1.5 hover:bg-white rounded hover:text-slate-900 transition-colors cursor-pointer"
-          title="Bullet List"
+          title="Bullet List (Ctrl+Shift+8)"
         >
           <List className="w-3.5 h-3.5" />
         </button>
@@ -390,7 +690,7 @@ export const BlockRichEditor: React.FC<BlockRichEditorProps> = ({
             });
           }}
           className="p-1.5 hover:bg-white rounded hover:text-slate-900 transition-colors cursor-pointer"
-          title="Numbered List"
+          title="Numbered List (Ctrl+Shift+7)"
         >
           <ListOrdered className="w-3.5 h-3.5" />
         </button>
@@ -398,7 +698,7 @@ export const BlockRichEditor: React.FC<BlockRichEditorProps> = ({
           type="button"
           onClick={() => handleIndent(false)}
           className="p-1.5 hover:bg-white rounded hover:text-slate-900 transition-colors cursor-pointer"
-          title="Decrease Indent"
+          title="Decrease Indent (Shift+Tab)"
         >
           <Outdent className="w-3.5 h-3.5" />
         </button>
@@ -406,33 +706,25 @@ export const BlockRichEditor: React.FC<BlockRichEditorProps> = ({
           type="button"
           onClick={() => handleIndent(true)}
           className="p-1.5 hover:bg-white rounded hover:text-slate-900 transition-colors cursor-pointer"
-          title="Increase Indent"
+          title="Increase Indent (Tab)"
         >
           <Indent className="w-3.5 h-3.5" />
         </button>
 
         <div className="w-px h-4 bg-slate-300 mx-0.5" />
 
-        {/* Insert Elements */}
+        {/* Insert Hyperlink, Code, Image, Divider */}
         <button
           type="button"
-          onClick={() => {
-            const url = prompt('Enter URL to insert hyperlink:');
-            if (url) {
-              const text = prompt('Enter link text:', 'Operational Link') || url;
-              addBlock('link', activeBlockId, text);
-              const last = blocks[blocks.length - 1];
-              if (last) updateBlock(last.id, { url, linkText: text });
-            }
-          }}
+          onClick={handleInsertLink}
           className="p-1.5 hover:bg-white rounded hover:text-slate-900 transition-colors cursor-pointer"
-          title="Insert Link"
+          title="Insert Link (Ctrl+K)"
         >
           <Link className="w-3.5 h-3.5" />
         </button>
         <button
           type="button"
-          onClick={() => addBlock('code', activeBlockId, '# Python Meteorological Script\n')}
+          onClick={() => addBlock('code', activeBlockId, '# Meteorological calculation script\n')}
           className="p-1.5 hover:bg-white rounded hover:text-slate-900 transition-colors cursor-pointer"
           title="Insert Code Block"
         >
@@ -441,7 +733,7 @@ export const BlockRichEditor: React.FC<BlockRichEditorProps> = ({
         <button
           type="button"
           onClick={() => {
-            const url = prompt('Enter diagram/image URL:');
+            const url = prompt('Enter image / diagram URL:');
             if (url) addBlock('image', activeBlockId, url);
           }}
           className="p-1.5 hover:bg-white rounded hover:text-slate-900 transition-colors cursor-pointer"
@@ -451,19 +743,19 @@ export const BlockRichEditor: React.FC<BlockRichEditorProps> = ({
         </button>
         <button
           type="button"
-          onClick={() => addBlock('divider', activeBlockId, '---')}
+          onClick={() => addBlock('divider', activeBlockId, '')}
           className="p-1.5 hover:bg-white rounded hover:text-slate-900 transition-colors cursor-pointer"
           title="Insert Divider"
         >
           <Minus className="w-3.5 h-3.5" />
         </button>
 
-        {/* Notion Block Adder dropdown */}
+        {/* Top Notion Add Block dropdown */}
         <div className="relative ml-auto">
           <button
             type="button"
             onClick={() => setIsBlockMenuOpen(!isBlockMenuOpen)}
-            className="px-2.5 py-1 bg-blue-50 text-blue-700 hover:bg-blue-100 border border-blue-200 rounded text-xs font-semibold flex items-center gap-1 cursor-pointer transition-colors shadow-2xs"
+            className="px-2.5 py-1 bg-blue-50 text-blue-700 hover:bg-blue-100 border border-blue-200 rounded-lg text-xs font-semibold flex items-center gap-1 cursor-pointer transition-colors shadow-2xs"
           >
             <Plus className="w-3 h-3" />
             <span>Add Block</span>
@@ -478,7 +770,7 @@ export const BlockRichEditor: React.FC<BlockRichEditorProps> = ({
               <button
                 type="button"
                 onClick={() => addBlock('paragraph', activeBlockId)}
-                className="w-full text-left px-3 py-1.5 hover:bg-slate-50 flex items-center gap-2 text-slate-700"
+                className="w-full text-left px-3 py-1.5 hover:bg-slate-50 flex items-center gap-2 text-slate-700 cursor-pointer"
               >
                 <Type className="w-3.5 h-3.5 text-slate-500" />
                 <span>Text Paragraph</span>
@@ -486,31 +778,31 @@ export const BlockRichEditor: React.FC<BlockRichEditorProps> = ({
               <button
                 type="button"
                 onClick={() => addBlock('h1', activeBlockId)}
-                className="w-full text-left px-3 py-1.5 hover:bg-slate-50 flex items-center gap-2 text-slate-700"
+                className="w-full text-left px-3 py-1.5 hover:bg-slate-50 flex items-center gap-2 text-slate-700 cursor-pointer"
               >
                 <Heading1 className="w-3.5 h-3.5 text-blue-600" />
-                <span>Heading 1</span>
+                <span>Heading 1 (Ctrl+Alt+1)</span>
               </button>
               <button
                 type="button"
                 onClick={() => addBlock('h2', activeBlockId)}
-                className="w-full text-left px-3 py-1.5 hover:bg-slate-50 flex items-center gap-2 text-slate-700"
+                className="w-full text-left px-3 py-1.5 hover:bg-slate-50 flex items-center gap-2 text-slate-700 cursor-pointer"
               >
                 <Heading2 className="w-3.5 h-3.5 text-blue-600" />
-                <span>Heading 2</span>
+                <span>Heading 2 (Ctrl+Alt+2)</span>
               </button>
               <button
                 type="button"
                 onClick={() => addBlock('h3', activeBlockId)}
-                className="w-full text-left px-3 py-1.5 hover:bg-slate-50 flex items-center gap-2 text-slate-700"
+                className="w-full text-left px-3 py-1.5 hover:bg-slate-50 flex items-center gap-2 text-slate-700 cursor-pointer"
               >
                 <Heading3 className="w-3.5 h-3.5 text-blue-600" />
-                <span>Heading 3</span>
+                <span>Heading 3 (Ctrl+Alt+3)</span>
               </button>
               <button
                 type="button"
                 onClick={() => addBlock('bullet', activeBlockId)}
-                className="w-full text-left px-3 py-1.5 hover:bg-slate-50 flex items-center gap-2 text-slate-700"
+                className="w-full text-left px-3 py-1.5 hover:bg-slate-50 flex items-center gap-2 text-slate-700 cursor-pointer"
               >
                 <List className="w-3.5 h-3.5 text-slate-500" />
                 <span>Bulleted List</span>
@@ -518,7 +810,7 @@ export const BlockRichEditor: React.FC<BlockRichEditorProps> = ({
               <button
                 type="button"
                 onClick={() => addBlock('numbered', activeBlockId)}
-                className="w-full text-left px-3 py-1.5 hover:bg-slate-50 flex items-center gap-2 text-slate-700"
+                className="w-full text-left px-3 py-1.5 hover:bg-slate-50 flex items-center gap-2 text-slate-700 cursor-pointer"
               >
                 <ListOrdered className="w-3.5 h-3.5 text-slate-500" />
                 <span>Numbered List</span>
@@ -526,7 +818,7 @@ export const BlockRichEditor: React.FC<BlockRichEditorProps> = ({
               <button
                 type="button"
                 onClick={() => addBlock('todo', activeBlockId)}
-                className="w-full text-left px-3 py-1.5 hover:bg-slate-50 flex items-center gap-2 text-slate-700"
+                className="w-full text-left px-3 py-1.5 hover:bg-slate-50 flex items-center gap-2 text-slate-700 cursor-pointer"
               >
                 <CheckSquare className="w-3.5 h-3.5 text-emerald-600" />
                 <span>To-do Task</span>
@@ -534,7 +826,7 @@ export const BlockRichEditor: React.FC<BlockRichEditorProps> = ({
               <button
                 type="button"
                 onClick={() => addBlock('quote', activeBlockId)}
-                className="w-full text-left px-3 py-1.5 hover:bg-slate-50 flex items-center gap-2 text-slate-700"
+                className="w-full text-left px-3 py-1.5 hover:bg-slate-50 flex items-center gap-2 text-slate-700 cursor-pointer"
               >
                 <Quote className="w-3.5 h-3.5 text-amber-600" />
                 <span>Callout Quote</span>
@@ -542,7 +834,7 @@ export const BlockRichEditor: React.FC<BlockRichEditorProps> = ({
               <button
                 type="button"
                 onClick={() => addBlock('code', activeBlockId)}
-                className="w-full text-left px-3 py-1.5 hover:bg-slate-50 flex items-center gap-2 text-slate-700"
+                className="w-full text-left px-3 py-1.5 hover:bg-slate-50 flex items-center gap-2 text-slate-700 cursor-pointer"
               >
                 <Code className="w-3.5 h-3.5 text-indigo-600" />
                 <span>Code Block</span>
@@ -550,7 +842,7 @@ export const BlockRichEditor: React.FC<BlockRichEditorProps> = ({
               <button
                 type="button"
                 onClick={() => addBlock('divider', activeBlockId)}
-                className="w-full text-left px-3 py-1.5 hover:bg-slate-50 flex items-center gap-2 text-slate-700"
+                className="w-full text-left px-3 py-1.5 hover:bg-slate-50 flex items-center gap-2 text-slate-700 cursor-pointer"
               >
                 <Minus className="w-3.5 h-3.5 text-slate-400" />
                 <span>Divider</span>
@@ -560,13 +852,16 @@ export const BlockRichEditor: React.FC<BlockRichEditorProps> = ({
         </div>
       </div>
 
-      {/* 2. Notion-style Row-Based Editable Content Area */}
+      {/* 2. Notion-style Row-Based Draggable Editable Content Area */}
       <div
-        className="p-5 space-y-2.5 min-h-[360px] max-h-[640px] overflow-y-auto bg-white"
+        className="p-5 space-y-2 min-h-[340px] max-h-[640px] overflow-y-auto bg-white"
         style={{ fontFamily }}
       >
         {blocks.map((block, idx) => {
           const isActive = block.id === activeBlockId;
+          const isDragging = block.id === draggedBlockId;
+          const isDropTarget = block.id === dropTargetBlockId;
+
           const indentClass =
             block.indent === 1
               ? 'ml-6'
@@ -580,121 +875,158 @@ export const BlockRichEditor: React.FC<BlockRichEditorProps> = ({
             <div
               key={block.id}
               onClick={() => setActiveBlockId(block.id)}
-              className={`group relative flex items-start gap-2.5 p-1 rounded-lg transition-colors ${
-                isActive ? 'bg-blue-50/40 ring-1 ring-blue-400/40' : 'hover:bg-slate-50/80'
+              onDragOver={(e) => handleDragOver(e, block.id)}
+              onDrop={(e) => handleDrop(e, block.id)}
+              className={`group relative flex items-start gap-2 p-1.5 rounded-xl transition-all ${
+                isActive ? 'bg-blue-50/30 ring-1 ring-blue-300/50' : 'hover:bg-slate-50/80'
+              } ${isDragging ? 'opacity-40 border border-dashed border-blue-400' : ''} ${
+                isDropTarget && dropPosition === 'above' ? 'border-t-2 border-blue-600' : ''
+              } ${
+                isDropTarget && dropPosition === 'below' ? 'border-b-2 border-blue-600' : ''
               } ${indentClass}`}
             >
-              {/* Left Action Handle */}
-              <div className="opacity-0 group-hover:opacity-100 flex items-center gap-1 shrink-0 pt-1 text-slate-400">
+              {/* Left Notion Action & Drag Handle */}
+              <div className="opacity-0 group-hover:opacity-100 flex items-center gap-0.5 shrink-0 pt-1 text-slate-400 select-none transition-opacity">
+                {/* Drag Handle */}
+                <div
+                  draggable
+                  onDragStart={(e) => handleDragStart(e, block.id)}
+                  className="p-0.5 hover:text-slate-700 cursor-grab active:cursor-grabbing rounded hover:bg-slate-200/60"
+                  title="Drag to reorder block"
+                >
+                  <GripVertical className="w-3.5 h-3.5" />
+                </div>
+
+                {/* Block-specific Plus Button: MUST insert the SAME block type directly below */}
                 <button
                   type="button"
-                  onClick={() => addBlock('paragraph', block.id)}
-                  className="hover:text-blue-600 p-0.5 rounded cursor-pointer"
-                  title="Add block below"
+                  onClick={() => handleBlockSpecificPlus(block)}
+                  className="hover:text-blue-600 p-0.5 rounded hover:bg-blue-50 cursor-pointer"
+                  title={`Add new ${block.type} below`}
                 >
                   <Plus className="w-3.5 h-3.5" />
                 </button>
+
+                {/* Duplicate Block */}
                 <button
                   type="button"
                   onClick={() => duplicateBlock(block.id)}
-                  className="hover:text-slate-700 p-0.5 rounded cursor-pointer"
+                  className="hover:text-slate-700 p-0.5 rounded hover:bg-slate-100 cursor-pointer"
                   title="Duplicate block"
                 >
                   <Copy className="w-3 h-3" />
                 </button>
+
+                {/* Delete Block */}
                 <button
                   type="button"
                   onClick={() => removeBlock(block.id)}
-                  className="hover:text-rose-600 p-0.5 rounded cursor-pointer"
+                  className="hover:text-rose-600 p-0.5 rounded hover:bg-rose-50 cursor-pointer"
                   title="Delete block"
                 >
                   <Trash2 className="w-3 h-3" />
                 </button>
               </div>
 
-              {/* Block Content by Type */}
+              {/* Block Content Area: Real contentEditable element without markdown markers */}
               <div className="flex-1 min-w-0">
                 {block.type === 'h1' && (
-                  <input
-                    ref={isActive ? (activeInputRef as any) : undefined}
-                    type="text"
-                    value={block.content}
-                    onChange={(e) => updateBlock(block.id, { content: e.target.value })}
-                    onKeyDown={(e) => handleKeyDown(e, block, idx)}
-                    placeholder="Heading 1..."
+                  <div
+                    ref={(el) => {
+                      if (el) editableRefs.current.set(block.id, el);
+                    }}
+                    contentEditable
+                    suppressContentEditableWarning
+                    dangerouslySetInnerHTML={{ __html: sanitizeLegacyContent(block.content) }}
+                    onBlur={(e) => updateBlock(block.id, { content: e.currentTarget.innerHTML })}
+                    onKeyDown={(e) => handleBlockKeyDown(e, block, idx)}
+                    onPaste={(e) => handlePaste(e, block.id)}
                     style={{
                       textAlign: block.align || 'left',
                       color: block.color || '#0f172a',
                     }}
-                    className="w-full font-bold text-2xl text-slate-900 border-0 p-0 focus:outline-hidden focus:ring-0 bg-transparent"
+                    className="w-full font-bold text-2xl text-slate-900 border-0 p-0 focus:outline-hidden focus:ring-0 empty:before:content-['Heading_1...'] empty:before:text-slate-300 leading-tight"
                   />
                 )}
 
                 {block.type === 'h2' && (
-                  <input
-                    ref={isActive ? (activeInputRef as any) : undefined}
-                    type="text"
-                    value={block.content}
-                    onChange={(e) => updateBlock(block.id, { content: e.target.value })}
-                    onKeyDown={(e) => handleKeyDown(e, block, idx)}
-                    placeholder="Heading 2..."
+                  <div
+                    ref={(el) => {
+                      if (el) editableRefs.current.set(block.id, el);
+                    }}
+                    contentEditable
+                    suppressContentEditableWarning
+                    dangerouslySetInnerHTML={{ __html: sanitizeLegacyContent(block.content) }}
+                    onBlur={(e) => updateBlock(block.id, { content: e.currentTarget.innerHTML })}
+                    onKeyDown={(e) => handleBlockKeyDown(e, block, idx)}
+                    onPaste={(e) => handlePaste(e, block.id)}
                     style={{
                       textAlign: block.align || 'left',
                       color: block.color || '#1e293b',
                     }}
-                    className="w-full font-bold text-xl text-slate-900 border-0 p-0 focus:outline-hidden focus:ring-0 bg-transparent"
+                    className="w-full font-bold text-xl text-slate-900 border-0 p-0 focus:outline-hidden focus:ring-0 empty:before:content-['Heading_2...'] empty:before:text-slate-300 leading-tight"
                   />
                 )}
 
                 {block.type === 'h3' && (
-                  <input
-                    ref={isActive ? (activeInputRef as any) : undefined}
-                    type="text"
-                    value={block.content}
-                    onChange={(e) => updateBlock(block.id, { content: e.target.value })}
-                    onKeyDown={(e) => handleKeyDown(e, block, idx)}
-                    placeholder="Heading 3..."
+                  <div
+                    ref={(el) => {
+                      if (el) editableRefs.current.set(block.id, el);
+                    }}
+                    contentEditable
+                    suppressContentEditableWarning
+                    dangerouslySetInnerHTML={{ __html: sanitizeLegacyContent(block.content) }}
+                    onBlur={(e) => updateBlock(block.id, { content: e.currentTarget.innerHTML })}
+                    onKeyDown={(e) => handleBlockKeyDown(e, block, idx)}
+                    onPaste={(e) => handlePaste(e, block.id)}
                     style={{
                       textAlign: block.align || 'left',
                       color: block.color || '#334155',
                     }}
-                    className="w-full font-semibold text-lg text-slate-800 border-0 p-0 focus:outline-hidden focus:ring-0 bg-transparent"
+                    className="w-full font-semibold text-lg text-slate-800 border-0 p-0 focus:outline-hidden focus:ring-0 empty:before:content-['Heading_3...'] empty:before:text-slate-300 leading-snug"
                   />
                 )}
 
                 {block.type === 'paragraph' && (
-                  <textarea
-                    ref={isActive ? (activeInputRef as any) : undefined}
-                    rows={Math.max(1, Math.ceil(block.content.length / 85))}
-                    value={block.content}
-                    onChange={(e) => updateBlock(block.id, { content: e.target.value })}
-                    onKeyDown={(e) => handleKeyDown(e, block, idx)}
-                    placeholder="Type lesson content, press Enter for new line..."
+                  <div
+                    ref={(el) => {
+                      if (el) editableRefs.current.set(block.id, el);
+                    }}
+                    contentEditable
+                    suppressContentEditableWarning
+                    dangerouslySetInnerHTML={{ __html: sanitizeLegacyContent(block.content) }}
+                    onBlur={(e) => updateBlock(block.id, { content: e.currentTarget.innerHTML })}
+                    onKeyDown={(e) => handleBlockKeyDown(e, block, idx)}
+                    onPaste={(e) => handlePaste(e, block.id)}
                     style={{
                       fontSize: block.fontSize || fontSize,
                       textAlign: block.align || 'left',
                       color: block.color || '#334155',
                     }}
-                    className="w-full text-slate-700 leading-relaxed border-0 p-0 focus:outline-hidden focus:ring-0 resize-none bg-transparent"
+                    className="w-full text-slate-700 leading-relaxed border-0 p-0 focus:outline-hidden focus:ring-0 empty:before:content-[attr(data-placeholder)] empty:before:text-slate-300"
+                    data-placeholder={placeholder}
                   />
                 )}
 
                 {block.type === 'bullet' && (
                   <div className="flex items-start gap-2">
                     <span className="text-slate-400 font-bold select-none">•</span>
-                    <input
-                      ref={isActive ? (activeInputRef as any) : undefined}
-                      type="text"
-                      value={block.content}
-                      onChange={(e) => updateBlock(block.id, { content: e.target.value })}
-                      onKeyDown={(e) => handleKeyDown(e, block, idx)}
-                      placeholder="List item..."
+                    <div
+                      ref={(el) => {
+                        if (el) editableRefs.current.set(block.id, el);
+                      }}
+                      contentEditable
+                      suppressContentEditableWarning
+                      dangerouslySetInnerHTML={{ __html: sanitizeLegacyContent(block.content) }}
+                      onBlur={(e) => updateBlock(block.id, { content: e.currentTarget.innerHTML })}
+                      onKeyDown={(e) => handleBlockKeyDown(e, block, idx)}
+                      onPaste={(e) => handlePaste(e, block.id)}
                       style={{
                         fontSize: block.fontSize || fontSize,
                         textAlign: block.align || 'left',
                         color: block.color || '#334155',
                       }}
-                      className="w-full border-0 p-0 focus:outline-hidden focus:ring-0 bg-transparent"
+                      className="w-full border-0 p-0 focus:outline-hidden focus:ring-0 empty:before:content-['List_item...'] empty:before:text-slate-300 text-slate-700"
                     />
                   </div>
                 )}
@@ -704,19 +1036,22 @@ export const BlockRichEditor: React.FC<BlockRichEditorProps> = ({
                     <span className="text-slate-400 font-semibold select-none text-xs pt-0.5">
                       {idx + 1}.
                     </span>
-                    <input
-                      ref={isActive ? (activeInputRef as any) : undefined}
-                      type="text"
-                      value={block.content}
-                      onChange={(e) => updateBlock(block.id, { content: e.target.value })}
-                      onKeyDown={(e) => handleKeyDown(e, block, idx)}
-                      placeholder="Numbered item..."
+                    <div
+                      ref={(el) => {
+                        if (el) editableRefs.current.set(block.id, el);
+                      }}
+                      contentEditable
+                      suppressContentEditableWarning
+                      dangerouslySetInnerHTML={{ __html: sanitizeLegacyContent(block.content) }}
+                      onBlur={(e) => updateBlock(block.id, { content: e.currentTarget.innerHTML })}
+                      onKeyDown={(e) => handleBlockKeyDown(e, block, idx)}
+                      onPaste={(e) => handlePaste(e, block.id)}
                       style={{
                         fontSize: block.fontSize || fontSize,
                         textAlign: block.align || 'left',
                         color: block.color || '#334155',
                       }}
-                      className="w-full border-0 p-0 focus:outline-hidden focus:ring-0 bg-transparent"
+                      className="w-full border-0 p-0 focus:outline-hidden focus:ring-0 empty:before:content-['Numbered_item...'] empty:before:text-slate-300 text-slate-700"
                     />
                   </div>
                 )}
@@ -729,14 +1064,17 @@ export const BlockRichEditor: React.FC<BlockRichEditorProps> = ({
                       onChange={(e) => updateBlock(block.id, { checked: e.target.checked })}
                       className="rounded text-blue-600 focus:ring-0 w-3.5 h-3.5 cursor-pointer"
                     />
-                    <input
-                      ref={isActive ? (activeInputRef as any) : undefined}
-                      type="text"
-                      value={block.content}
-                      onChange={(e) => updateBlock(block.id, { content: e.target.value })}
-                      onKeyDown={(e) => handleKeyDown(e, block, idx)}
-                      placeholder="To-do task..."
-                      className={`w-full border-0 p-0 focus:outline-hidden focus:ring-0 bg-transparent ${
+                    <div
+                      ref={(el) => {
+                        if (el) editableRefs.current.set(block.id, el);
+                      }}
+                      contentEditable
+                      suppressContentEditableWarning
+                      dangerouslySetInnerHTML={{ __html: sanitizeLegacyContent(block.content) }}
+                      onBlur={(e) => updateBlock(block.id, { content: e.currentTarget.innerHTML })}
+                      onKeyDown={(e) => handleBlockKeyDown(e, block, idx)}
+                      onPaste={(e) => handlePaste(e, block.id)}
+                      className={`w-full border-0 p-0 focus:outline-hidden focus:ring-0 empty:before:content-['To-do_task...'] empty:before:text-slate-300 ${
                         block.checked ? 'line-through text-slate-400' : 'text-slate-700'
                       }`}
                     />
@@ -745,14 +1083,17 @@ export const BlockRichEditor: React.FC<BlockRichEditorProps> = ({
 
                 {block.type === 'quote' && (
                   <div className="border-l-4 border-amber-400 pl-3 py-1 bg-amber-50/50 rounded-r-lg">
-                    <textarea
-                      ref={isActive ? (activeInputRef as any) : undefined}
-                      rows={2}
-                      value={block.content}
-                      onChange={(e) => updateBlock(block.id, { content: e.target.value })}
-                      onKeyDown={(e) => handleKeyDown(e, block, idx)}
-                      placeholder="Key quote or operational caution..."
-                      className="w-full text-slate-700 italic border-0 p-0 focus:outline-hidden focus:ring-0 resize-none bg-transparent text-xs"
+                    <div
+                      ref={(el) => {
+                        if (el) editableRefs.current.set(block.id, el);
+                      }}
+                      contentEditable
+                      suppressContentEditableWarning
+                      dangerouslySetInnerHTML={{ __html: sanitizeLegacyContent(block.content) }}
+                      onBlur={(e) => updateBlock(block.id, { content: e.currentTarget.innerHTML })}
+                      onKeyDown={(e) => handleBlockKeyDown(e, block, idx)}
+                      onPaste={(e) => handlePaste(e, block.id)}
+                      className="w-full text-slate-700 italic border-0 p-0 focus:outline-hidden focus:ring-0 empty:before:content-['Key_quote_or_operational_caution...'] empty:before:text-slate-300 text-xs"
                     />
                   </div>
                 )}
@@ -776,7 +1117,9 @@ export const BlockRichEditor: React.FC<BlockRichEditorProps> = ({
                       </select>
                     </div>
                     <textarea
-                      ref={isActive ? (activeInputRef as any) : undefined}
+                      ref={(el) => {
+                        if (el) editableRefs.current.set(block.id, el);
+                      }}
                       rows={4}
                       value={block.content}
                       onChange={(e) => updateBlock(block.id, { content: e.target.value })}
@@ -825,7 +1168,7 @@ export const BlockRichEditor: React.FC<BlockRichEditorProps> = ({
                           const url = prompt('Update Image URL:', block.content);
                           if (url) updateBlock(block.id, { content: url });
                         }}
-                        className="text-blue-600 hover:underline text-[11px]"
+                        className="text-blue-600 hover:underline text-[11px] cursor-pointer"
                       >
                         Change Image
                       </button>

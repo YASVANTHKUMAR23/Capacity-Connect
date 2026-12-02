@@ -162,13 +162,32 @@ export class TrainerService {
           description: m.description || '',
           duration: `${m.durationMinutes || 120} mins`,
           status: 'Published',
-          lessons: m.lessons.map((l) => ({
-            id: l.id,
-            title: l.title,
-            type: l.contentType ? l.contentType.toLowerCase() : 'video',
-            duration: `${l.durationMinutes || 30} mins`,
-            completedCount: Math.floor(enrolled * 0.85),
-          })),
+          lessons: m.lessons.map((l) => {
+            let parsedMeta: any = null;
+            if (l.description && l.description.startsWith('{')) {
+              try { parsedMeta = JSON.parse(l.description); } catch (e) {}
+            }
+            return {
+              id: l.id,
+              title: l.title,
+              type: l.contentType ? l.contentType.toLowerCase() : 'video',
+              duration: `${l.durationMinutes || 30} mins`,
+              completedCount: Math.floor(enrolled * 0.85),
+              contentBody: parsedMeta ? parsedMeta.text : l.description || '',
+              contentHeading: parsedMeta?.heading || l.title,
+              blocks: parsedMeta?.blocks,
+              keyTakeaways: parsedMeta?.takeaways,
+              takeawaysItems: parsedMeta?.takeawaysItems,
+              takeawayCards: parsedMeta?.takeawayCards,
+              quizConfig: parsedMeta?.quizConfig,
+              resources: parsedMeta?.resources,
+              videoUrl: parsedMeta?.videoUrl || l.contentUrl,
+              presentationUrl: parsedMeta?.presentationUrl || l.contentUrl,
+              presentationFileName: parsedMeta?.presentationFileName,
+              documentUrl: parsedMeta?.documentUrl || l.contentUrl,
+              documentFileName: parsedMeta?.documentFileName,
+            };
+          }),
         })),
       };
     });
@@ -187,13 +206,74 @@ export class TrainerService {
       });
     }
 
+    // Build modules and lessons tree for single declarative Prisma create
+    const modulesCreate: any[] = [];
+    if (data.modules && Array.isArray(data.modules)) {
+      for (let mIdx = 0; mIdx < data.modules.length; mIdx++) {
+        const modData = data.modules[mIdx];
+        const lessonsCreate: any[] = [];
+
+        if (modData.lessons && Array.isArray(modData.lessons)) {
+          for (let lIdx = 0; lIdx < modData.lessons.length; lIdx++) {
+            const lesData = modData.lessons[lIdx];
+            let descPayload = lesData.description || lesData.contentBody || '';
+            if (lesData.blocks || lesData.takeawaysItems || lesData.takeawayCards || lesData.quizConfig || lesData.resources) {
+              try {
+                descPayload = JSON.stringify({
+                  text: lesData.description || lesData.contentBody || '',
+                  heading: lesData.contentHeading || lesData.heading || '',
+                  blocks: lesData.blocks,
+                  takeaways: lesData.keyTakeaways || lesData.takeaways,
+                  takeawaysItems: lesData.takeawaysItems,
+                  takeawayCards: lesData.takeawayCards,
+                  quizConfig: lesData.quizConfig,
+                  resources: lesData.resources,
+                  videoUrl: lesData.videoUrl,
+                  presentationUrl: lesData.presentationUrl,
+                  presentationFileName: lesData.presentationFileName,
+                  documentUrl: lesData.documentUrl,
+                  documentFileName: lesData.documentFileName,
+                });
+              } catch (e) {
+                descPayload = lesData.description || lesData.contentBody || '';
+              }
+            }
+
+            lessonsCreate.push({
+              title: lesData.title || `Lesson ${lIdx + 1}`,
+              description: descPayload,
+              contentType: (lesData.type || 'DOCUMENT').toUpperCase(),
+              contentUrl: lesData.videoUrl || lesData.presentationUrl || lesData.documentUrl || null,
+              durationMinutes: parseInt(lesData.duration) || 30,
+              sequenceNumber: lIdx + 1,
+            });
+          }
+        }
+
+        modulesCreate.push({
+          title: modData.title || `Module ${mIdx + 1}`,
+          description: modData.description || '',
+          sequenceNumber: mIdx + 1,
+          durationMinutes: 120,
+          lessons: {
+            create: lessonsCreate,
+          },
+        });
+      }
+    }
+
     const course = await this.prisma.course.create({
       data: {
         code: data.code || `MET-${Math.floor(100 + Math.random() * 900)}`,
         title: data.title,
         description: data.description || '',
         categoryId: category.id,
-        level: CourseLevel.INTERMEDIATE,
+        level:
+          data.level && data.level.toUpperCase() === 'BEGINNER'
+            ? CourseLevel.BEGINNER
+            : data.level && data.level.toUpperCase() === 'ADVANCED'
+            ? CourseLevel.ADVANCED
+            : CourseLevel.INTERMEDIATE,
         duration: data.duration || '4 weeks',
         status: data.status === 'Draft' ? CourseStatus.DRAFT : CourseStatus.ACTIVE,
         authorId: trainerId,
@@ -203,10 +283,16 @@ export class TrainerService {
             isPrimary: true,
           },
         },
+        modules: {
+          create: modulesCreate,
+        },
       },
       include: {
         category: true,
-        modules: { include: { lessons: true } },
+        modules: {
+          include: { lessons: true },
+          orderBy: { sequenceNumber: 'asc' },
+        },
       },
     });
 
@@ -224,8 +310,39 @@ export class TrainerService {
       description: course.description,
       level: course.level,
       duration: course.duration,
-      modulesCount: 0,
-      modules: [],
+      modulesCount: course.modules.length,
+      modules: course.modules.map((m) => ({
+        id: m.id,
+        title: m.title,
+        description: m.description || '',
+        duration: `${m.durationMinutes} mins`,
+        status: 'Published',
+        lessons: m.lessons.map((l) => {
+          let parsedMeta: any = null;
+          if (l.description && l.description.startsWith('{')) {
+            try { parsedMeta = JSON.parse(l.description); } catch (e) {}
+          }
+          return {
+            id: l.id,
+            title: l.title,
+            type: l.contentType.toLowerCase(),
+            duration: `${l.durationMinutes} mins`,
+            contentBody: parsedMeta ? parsedMeta.text : l.description || '',
+            contentHeading: parsedMeta?.heading || l.title,
+            blocks: parsedMeta?.blocks,
+            keyTakeaways: parsedMeta?.takeaways,
+            takeawaysItems: parsedMeta?.takeawaysItems,
+            takeawayCards: parsedMeta?.takeawayCards,
+            quizConfig: parsedMeta?.quizConfig,
+            resources: parsedMeta?.resources,
+            videoUrl: parsedMeta?.videoUrl || l.contentUrl,
+            presentationUrl: parsedMeta?.presentationUrl || l.contentUrl,
+            presentationFileName: parsedMeta?.presentationFileName,
+            documentUrl: parsedMeta?.documentUrl || l.contentUrl,
+            documentFileName: parsedMeta?.documentFileName,
+          };
+        }),
+      })),
     };
   }
 
@@ -269,12 +386,91 @@ export class TrainerService {
       dataToUpdate.categoryId = cat.id;
     }
 
+    // Sync modules and lessons if supplied in updates
+    if (updates.modules && Array.isArray(updates.modules)) {
+      // Find existing modules to delete
+      const existingMods = await this.prisma.courseModule.findMany({ where: { courseId: id }, select: { id: true } });
+      if (existingMods.length > 0) {
+        const modIds = existingMods.map((m) => m.id);
+        await this.prisma.lessonProgress.deleteMany({
+          where: { lesson: { moduleId: { in: modIds } } },
+        });
+        await this.prisma.courseLesson.deleteMany({
+          where: { moduleId: { in: modIds } },
+        });
+        await this.prisma.courseModule.deleteMany({
+          where: { id: { in: modIds } },
+        });
+      }
+
+      // Prepare modules and lessons to create in batches or nested
+      const modulesCreate: any[] = [];
+      for (let mIdx = 0; mIdx < updates.modules.length; mIdx++) {
+        const modData = updates.modules[mIdx];
+        const lessonsCreate: any[] = [];
+
+        if (modData.lessons && Array.isArray(modData.lessons)) {
+          for (let lIdx = 0; lIdx < modData.lessons.length; lIdx++) {
+            const lesData = modData.lessons[lIdx];
+            let descPayload = lesData.description || lesData.contentBody || '';
+            if (lesData.blocks || lesData.takeawaysItems || lesData.takeawayCards || lesData.quizConfig || lesData.resources) {
+              try {
+                descPayload = JSON.stringify({
+                  text: lesData.description || lesData.contentBody || '',
+                  heading: lesData.contentHeading || lesData.heading || '',
+                  blocks: lesData.blocks,
+                  takeaways: lesData.keyTakeaways || lesData.takeaways,
+                  takeawaysItems: lesData.takeawaysItems,
+                  takeawayCards: lesData.takeawayCards,
+                  quizConfig: lesData.quizConfig,
+                  resources: lesData.resources,
+                  videoUrl: lesData.videoUrl,
+                  presentationUrl: lesData.presentationUrl,
+                  presentationFileName: lesData.presentationFileName,
+                  documentUrl: lesData.documentUrl,
+                  documentFileName: lesData.documentFileName,
+                });
+              } catch (e) {
+                descPayload = lesData.description || lesData.contentBody || '';
+              }
+            }
+
+            lessonsCreate.push({
+              title: lesData.title || `Lesson ${lIdx + 1}`,
+              description: descPayload,
+              contentType: (lesData.type || 'DOCUMENT').toUpperCase(),
+              contentUrl: lesData.videoUrl || lesData.presentationUrl || lesData.documentUrl || null,
+              durationMinutes: parseInt(lesData.duration) || 30,
+              sequenceNumber: lIdx + 1,
+            });
+          }
+        }
+
+        modulesCreate.push({
+          title: modData.title || `Module ${mIdx + 1}`,
+          description: modData.description || '',
+          sequenceNumber: mIdx + 1,
+          durationMinutes: 120,
+          lessons: {
+            create: lessonsCreate,
+          },
+        });
+      }
+
+      dataToUpdate.modules = {
+        create: modulesCreate,
+      };
+    }
+
     const updated = await this.prisma.course.update({
       where: { id },
       data: dataToUpdate,
       include: {
         category: true,
-        modules: { include: { lessons: true } },
+        modules: {
+          include: { lessons: true },
+          orderBy: { sequenceNumber: 'asc' },
+        },
       },
     });
 
@@ -296,12 +492,31 @@ export class TrainerService {
         description: m.description || '',
         duration: `${m.durationMinutes} mins`,
         status: 'Published',
-        lessons: m.lessons.map((l) => ({
-          id: l.id,
-          title: l.title,
-          type: l.contentType.toLowerCase(),
-          duration: `${l.durationMinutes} mins`,
-        })),
+        lessons: m.lessons.map((l) => {
+          let parsedMeta: any = null;
+          if (l.description && l.description.startsWith('{')) {
+            try { parsedMeta = JSON.parse(l.description); } catch (e) {}
+          }
+          return {
+            id: l.id,
+            title: l.title,
+            type: l.contentType.toLowerCase(),
+            duration: `${l.durationMinutes} mins`,
+            contentBody: parsedMeta ? parsedMeta.text : l.description || '',
+            contentHeading: parsedMeta?.heading || l.title,
+            blocks: parsedMeta?.blocks,
+            keyTakeaways: parsedMeta?.takeaways,
+            takeawaysItems: parsedMeta?.takeawaysItems,
+            takeawayCards: parsedMeta?.takeawayCards,
+            quizConfig: parsedMeta?.quizConfig,
+            resources: parsedMeta?.resources,
+            videoUrl: parsedMeta?.videoUrl || l.contentUrl,
+            presentationUrl: parsedMeta?.presentationUrl || l.contentUrl,
+            presentationFileName: parsedMeta?.presentationFileName,
+            documentUrl: parsedMeta?.documentUrl || l.contentUrl,
+            documentFileName: parsedMeta?.documentFileName,
+          };
+        }),
       })),
     };
   }
@@ -779,22 +994,69 @@ export class TrainerService {
     }));
   }
 
-  async createMaterial(trainerId: string, data: any) {
-    let course = await this.prisma.course.findFirst({
-      where: { title: data.course },
+  // File upload for Trainer Library materials (Supports up to 500MB without requiring course)
+  async uploadMaterialFile(trainerId: string, file: Express.Multer.File, body: any) {
+    const sizeInBytes = file.size;
+    let formattedSize = `${(sizeInBytes / (1024 * 1024)).toFixed(1)} MB`;
+    if (sizeInBytes < 1024 * 1024) {
+      formattedSize = `${(sizeInBytes / 1024).toFixed(1)} KB`;
+    }
+
+    // Determine normalized file format from extension or body
+    const ext = file.originalname.split('.').pop()?.toUpperCase() || 'FILE';
+    const format = body.format || ext;
+    const title = body.title || file.originalname.replace(/\.[^/.]+$/, '');
+    const category = body.category || 'Manuals & SOPs';
+
+    // File URL accessible via static assets route
+    const fileUrl = `/uploads/materials/${file.filename}`;
+
+    const created = await this.prisma.learningMaterial.create({
+      data: {
+        title,
+        courseId: null, // Uploaded directly into Trainer Library without required course association
+        category,
+        fileFormat: format,
+        fileSize: formattedSize,
+        fileUrl,
+        downloads: 0,
+      },
+      include: { course: true },
     });
-    if (!course) {
-      course = await this.prisma.course.findFirst();
+
+    return {
+      id: created.id,
+      title: created.title,
+      type: category.toLowerCase(),
+      course: 'Trainer Course Library',
+      size: created.fileSize,
+      downloadsCount: 0,
+      uploadDate: created.createdAt.toISOString().split('T')[0],
+      status: 'Active',
+      description: body.description || `${title} - ${category}`,
+      url: created.fileUrl,
+      format,
+      version: body.version || 'v1.0',
+      tags: body.tags ? (typeof body.tags === 'string' ? body.tags.split(',').map((t: string) => t.trim()) : body.tags) : ['Training', 'Library'],
+    };
+  }
+
+  async createMaterial(trainerId: string, data: any) {
+    let course = null;
+    if (data.course && data.course !== 'All' && data.course !== 'Trainer Course Library') {
+      course = await this.prisma.course.findFirst({
+        where: { title: data.course },
+      });
     }
 
     const created = await this.prisma.learningMaterial.create({
       data: {
         title: data.title,
-        courseId: course?.id,
-        category: data.type || 'Manual',
-        fileFormat: 'PDF',
+        courseId: course?.id || null, // Optional, can be null for direct library upload
+        category: data.category || data.type || 'Manual',
+        fileFormat: data.format || 'PDF',
         fileSize: data.size || '3.0 MB',
-        fileUrl: data.url || `https://imd.gov.in/materials/${data.title.toLowerCase().replace(/\s+/g, '-')}`,
+        fileUrl: data.url || `/uploads/materials/${data.title.toLowerCase().replace(/\s+/g, '-')}`,
         downloads: 0,
       },
       include: { course: true },
@@ -804,13 +1066,16 @@ export class TrainerService {
       id: created.id,
       title: created.title,
       type: created.category.toLowerCase(),
-      course: created.course?.title || data.course,
+      course: created.course?.title || 'Trainer Course Library',
       size: created.fileSize,
       downloadsCount: 0,
       uploadDate: created.createdAt.toISOString().split('T')[0],
       status: 'Active',
       description: data.description || '',
       url: created.fileUrl,
+      format: created.fileFormat,
+      version: data.version || 'v1.0',
+      tags: data.tags || ['Library', 'Training'],
     };
   }
 

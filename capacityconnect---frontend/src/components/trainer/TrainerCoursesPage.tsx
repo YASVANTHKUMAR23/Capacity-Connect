@@ -639,17 +639,13 @@ export const TrainerCoursesPage: React.FC<TrainerCoursesPageProps> = ({ showToas
             setViewState('list');
             window.scrollTo({ top: 0, behavior: 'smooth' });
           }}
-          onCourseCreated={(newCourse) => {
-            addCourse(newCourse);
-            setCourseToEdit(null);
-            setViewState('list');
-            window.scrollTo({ top: 0, behavior: 'smooth' });
+          onCourseCreated={async (newCourse) => {
+            const created = await addCourse(newCourse);
+            return created;
           }}
-          onCourseUpdated={(updatedCourse) => {
-            updateCourse(updatedCourse.id, updatedCourse);
-            setCourseToEdit(null);
-            setViewState('list');
-            window.scrollTo({ top: 0, behavior: 'smooth' });
+          onCourseUpdated={async (updatedCourse) => {
+            const updated = await updateCourse(updatedCourse.id, updatedCourse);
+            return updated;
           }}
           showToast={showToast}
         />

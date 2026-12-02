@@ -1,145 +1,100 @@
-import React, { useState } from 'react';
+import React from 'react';
 import {
   Zap,
-  Plus,
   Trash2,
-  Edit2,
-  Check,
   X,
+  Sparkles,
 } from 'lucide-react';
+import { BlockRichEditor, EditorBlock } from './BlockRichEditor';
 
-export interface TakeawayItem {
+export interface TakeawayCard {
   id: string;
-  heading?: string;
-  content: string;
+  heading: string;
+  blocks: EditorBlock[];
 }
 
-interface KeyTakeawaysEditorProps {
-  cardHeading: string;
-  onCardHeadingChange: (heading: string) => void;
-  takeaways: TakeawayItem[];
-  onChange: (items: TakeawayItem[]) => void;
+interface KeyTakeawaysContainerProps {
+  cards: TakeawayCard[];
+  onChange: (cards: TakeawayCard[]) => void;
   showToast: (msg: string) => void;
 }
 
-export const KeyTakeawaysEditor: React.FC<KeyTakeawaysEditorProps> = ({
-  cardHeading,
-  onCardHeadingChange,
-  takeaways,
+export const KeyTakeawaysContainer: React.FC<KeyTakeawaysContainerProps> = ({
+  cards,
   onChange,
   showToast,
 }) => {
-  const [isEditingHeading, setIsEditingHeading] = useState(false);
-  const [tempHeading, setTempHeading] = useState(cardHeading);
-  const [editingId, setEditingId] = useState<string | null>(null);
-
-  const handleAdd = () => {
-    const newItem: TakeawayItem = {
-      id: `tk-${Date.now()}-${Math.random().toString(36).substr(2, 4)}`,
-      heading: 'Key Takeaway Point',
-      content: 'Enter the operational takeaway or core lesson insight here.',
-    };
-    onChange([...takeaways, newItem]);
-    setEditingId(newItem.id);
-    showToast('New takeaway added.');
+  const updateCardHeading = (id: string, newHeading: string) => {
+    onChange(cards.map((c) => (c.id === id ? { ...c, heading: newHeading } : c)));
   };
 
-  const handleRemove = (id: string) => {
-    if (takeaways.length <= 1) {
-      onChange([{ id: `tk-${Date.now()}`, heading: 'Key Takeaway', content: '' }]);
-      return;
-    }
-    onChange(takeaways.filter((t) => t.id !== id));
-    showToast('Takeaway removed.');
+  const updateCardBlocks = (id: string, newBlocks: EditorBlock[]) => {
+    onChange(cards.map((c) => (c.id === id ? { ...c, blocks: newBlocks } : c)));
   };
 
-  const updateItem = (id: string, updates: Partial<TakeawayItem>) => {
-    onChange(takeaways.map((t) => (t.id === id ? { ...t, ...updates } : t)));
+  const removeCard = (id: string) => {
+    const updated = cards.filter((c) => c.id !== id);
+    onChange(updated);
+    showToast('Key Takeaways card removed.');
   };
+
+  if (!cards || cards.length === 0) {
+    return null;
+  }
 
   return (
-    <div className="p-4 bg-blue-50/70 border border-blue-200/90 rounded-2xl space-y-3 font-sans">
-      {/* Header Bar */}
-      <div className="flex items-center justify-between text-blue-900 font-bold text-xs pb-1 border-b border-blue-200/60">
-        <div className="flex items-center gap-1.5 flex-1 mr-2">
-          <Zap className="w-4 h-4 text-blue-600 fill-blue-600 shrink-0" />
-          {isEditingHeading ? (
-            <div className="flex items-center gap-1.5 flex-1">
+    <div className="space-y-4">
+      {cards.map((card, idx) => (
+        <div
+          key={card.id}
+          className="p-5 bg-gradient-to-br from-blue-50/80 via-blue-50/40 to-indigo-50/40 border border-blue-200/90 rounded-2xl space-y-4 shadow-2xs font-sans relative group transition-all"
+        >
+          {/* Card Top Bar with Editable Heading and Remove/Close Button */}
+          <div className="flex items-center justify-between pb-3 border-b border-blue-200/70">
+            <div className="flex items-center gap-2 flex-1 mr-3">
+              <span className="p-1 rounded-lg bg-blue-100 text-blue-700">
+                <Sparkles className="w-4 h-4 text-blue-600" />
+              </span>
               <input
                 type="text"
-                autoFocus
-                value={tempHeading}
-                onChange={(e) => setTempHeading(e.target.value)}
-                className="px-2 py-0.5 bg-white border border-blue-400 rounded text-xs text-blue-950 font-bold flex-1"
+                value={card.heading}
+                onChange={(e) => updateCardHeading(card.id, e.target.value)}
+                placeholder="Key Takeaways Heading..."
+                className="font-bold text-sm text-blue-950 bg-white/80 border border-blue-200/80 rounded-lg px-2.5 py-1 focus:bg-white focus:outline-hidden focus:ring-2 focus:ring-blue-500/20 flex-1 transition-all"
               />
-              <button
-                type="button"
-                onClick={() => {
-                  onCardHeadingChange(tempHeading.trim() || 'Key Takeaways');
-                  setIsEditingHeading(false);
-                  showToast('Heading updated.');
-                }}
-                className="p-1 text-emerald-600 hover:text-emerald-700 cursor-pointer"
-              >
-                <Check className="w-3.5 h-3.5" />
-              </button>
             </div>
-          ) : (
-            <div className="flex items-center gap-1.5 group cursor-pointer" onClick={() => setIsEditingHeading(true)}>
-              <span>{cardHeading}</span>
-              <Edit2 className="w-3 h-3 text-blue-400 opacity-0 group-hover:opacity-100 transition-opacity" />
-            </div>
-          )}
-        </div>
 
-        <button
-          type="button"
-          onClick={handleAdd}
-          className="text-[11px] font-semibold text-blue-700 hover:text-blue-900 bg-white/70 hover:bg-white border border-blue-200/80 px-2.5 py-1 rounded-lg flex items-center gap-1 cursor-pointer transition-colors shadow-2xs shrink-0"
-        >
-          <Plus className="w-3 h-3" />
-          <span>Add Takeaway</span>
-        </button>
-      </div>
-
-      {/* Takeaway Cards list */}
-      <div className="space-y-2">
-        {takeaways.map((item, idx) => {
-          const isEditing = editingId === item.id;
-          return (
-            <div
-              key={item.id}
-              className="p-2.5 bg-white rounded-xl border border-blue-100/90 shadow-2xs space-y-1 relative group"
+            {/* Remove Complete Key Takeaways Box Button */}
+            <button
+              type="button"
+              onClick={() => removeCard(card.id)}
+              className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer shrink-0"
+              title="Remove Key Takeaways card"
             >
-              <div className="flex items-center justify-between text-[11px] text-slate-500 font-semibold">
-                <input
-                  type="text"
-                  value={item.heading || `Point ${idx + 1}`}
-                  onChange={(e) => updateItem(item.id, { heading: e.target.value })}
-                  placeholder={`Point ${idx + 1} Heading...`}
-                  className="font-bold text-xs text-blue-900 border-0 p-0 bg-transparent focus:outline-hidden"
-                />
-                <button
-                  type="button"
-                  onClick={() => handleRemove(item.id)}
-                  className="text-slate-400 hover:text-rose-600 p-0.5 rounded cursor-pointer transition-colors"
-                  title="Remove takeaway"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                </button>
-              </div>
+              <X className="w-4 h-4" />
+            </button>
+          </div>
 
-              <textarea
-                rows={2}
-                value={item.content}
-                onChange={(e) => updateItem(item.id, { content: e.target.value })}
-                placeholder="Enter key operational takeaway description..."
-                className="w-full text-xs text-slate-700 border-0 p-0 bg-transparent focus:outline-hidden resize-none leading-relaxed"
-              />
-            </div>
-          );
-        })}
-      </div>
+          {/* Full Rich Text Block Editor for Takeaway Content */}
+          <div className="bg-white rounded-xl shadow-xs overflow-hidden border border-blue-100">
+            <BlockRichEditor
+              blocks={card.blocks && card.blocks.length > 0 ? card.blocks : [
+                {
+                  id: `tk-blk-${Date.now()}`,
+                  type: 'paragraph',
+                  content: 'Key takeaway operational summary point...',
+                  indent: 0,
+                  align: 'left',
+                  fontSize: '14px',
+                },
+              ]}
+              onChange={(newBlocks) => updateCardBlocks(card.id, newBlocks)}
+              showToast={showToast}
+              placeholder="Enter comprehensive takeaway guidance or points..."
+            />
+          </div>
+        </div>
+      ))}
     </div>
   );
 };

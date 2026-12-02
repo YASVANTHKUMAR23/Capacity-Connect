@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
+  Save,
   Check,
   CheckCircle2,
   Clock,
@@ -38,6 +39,11 @@ import {
   Send,
   AlertCircle,
   Share2,
+  Bookmark,
+  ChevronLeft,
+  Volume2,
+  Tv,
+  Loader2,
 } from 'lucide-react';
 import { TrainerCourse } from '../../types';
 import { BlockRichEditor, EditorBlock } from './editor/BlockRichEditor';
@@ -45,15 +51,16 @@ import { VideoLessonEditor } from './editor/VideoLessonEditor';
 import { PresentationLessonEditor } from './editor/PresentationLessonEditor';
 import { QuizLessonEditor, QuizLessonConfig } from './editor/QuizLessonEditor';
 import { DocumentLessonEditor } from './editor/DocumentLessonEditor';
-import { KeyTakeawaysEditor, TakeawayItem } from './editor/KeyTakeawaysEditor';
+import { KeyTakeawaysContainer, TakeawayCard } from './editor/KeyTakeawaysEditor';
+import { PanelLeftClose, PanelLeftOpen } from 'lucide-react';
 import { LessonResourcesPanel, LessonResourceFile } from './editor/LessonResourcesPanel';
 
 interface TrainerCreateCourseWizardProps {
   onCancel: () => void;
-  onCourseCreated: (course: TrainerCourse) => void;
+  onCourseCreated: (course: TrainerCourse) => Promise<TrainerCourse | void> | void;
   showToast: (msg: string) => void;
   initialCourse?: TrainerCourse | null;
-  onCourseUpdated?: (course: TrainerCourse) => void;
+  onCourseUpdated?: (course: TrainerCourse) => Promise<TrainerCourse | void> | void;
 }
 
 interface ResourceItem {
@@ -74,7 +81,8 @@ interface LessonItem {
   contentHeading?: string;
   contentBody?: string;
   keyTakeaways?: string[];
-  takeawaysItems?: TakeawayItem[];
+  takeawaysItems?: any[];
+  takeawayCards?: TakeawayCard[];
   blocks?: EditorBlock[];
   videoUrl?: string;
   presentationUrl?: string;
@@ -319,8 +327,18 @@ export const TrainerCreateCourseWizard: React.FC<TrainerCreateCourseWizardProps>
     },
   ]);
 
+  // Course Structure Panel Collapse/Expand State
+  const [isStructureCollapsed, setIsStructureCollapsed] = useState<boolean>(false);
+
   const [activeModuleId, setActiveModuleId] = useState<string>('mod-3');
   const [activeLessonId, setActiveLessonId] = useState<string>('l-3-2');
+
+  // Interactive Trainee Course Preview Modal State
+  const [isPreviewOpen, setIsPreviewOpen] = useState(false);
+  const [previewModuleIdx, setPreviewModuleIdx] = useState(0);
+  const [previewLessonIdx, setPreviewLessonIdx] = useState(0);
+  const [previewTab, setPreviewTab] = useState<'materials' | 'notes' | 'discussion'>('materials');
+  const [previewNotes, setPreviewNotes] = useState('My personal study notes for this lesson...');
 
   // Active Lesson Editor State
   const activeModule = modules.find((m) => m.id === activeModuleId) || modules[0];
@@ -359,6 +377,10 @@ export const TrainerCreateCourseWizard: React.FC<TrainerCreateCourseWizardProps>
   const [isAddingResource, setIsAddingResource] = useState(false);
   const [newResourceName, setNewResourceName] = useState('');
   const [newResourceType, setNewResourceType] = useState<'pdf' | 'ppt' | 'xls'>('pdf');
+
+  // Course Save Status State
+  const [saveStatus, setSaveStatus] = useState<'idle' | 'unsaved' | 'saving' | 'saved' | 'failed'>('idle');
+  const [activeCourseId, setActiveCourseId] = useState<string | null>(initialCourse?.id || null);
 
   // New Module prompt
   const [isAddingModule, setIsAddingModule] = useState(false);
@@ -532,15 +554,51 @@ export const TrainerCreateCourseWizard: React.FC<TrainerCreateCourseWizardProps>
     const mod = modules.find((m) => m.id === modId);
     if (!mod) return;
     const lessonIdx = mod.lessons.length + 1;
+    const newLessonTitle = `Lesson ${lessonIdx}: New Topic`;
+    const newLesId = `l-${Date.now()}`;
     const newLes: LessonItem = {
-      id: `l-${Date.now()}`,
+      id: newLesId,
       num: `${mod.code.replace('M', '')}.${lessonIdx}`,
-      title: `Lesson ${lessonIdx}: New Topic`,
+      title: newLessonTitle,
       type: 'text',
       duration: '30 mins',
-      contentHeading: `Lesson ${lessonIdx}: New Topic`,
+      contentHeading: newLessonTitle,
       contentBody: 'Enter comprehensive operational lesson notes here.',
       keyTakeaways: ['Key operational meteorology takeaway.'],
+      takeawaysItems: [
+        {
+          id: `tk-${Date.now()}`,
+          heading: 'Core Objective',
+          content: 'Understand synoptic foundation and operational validation.',
+        },
+      ],
+      blocks: [
+        {
+          id: `blk-${Date.now()}-1`,
+          type: 'h1',
+          content: newLessonTitle,
+        },
+        {
+          id: `blk-${Date.now()}-2`,
+          type: 'paragraph',
+          content: 'Enter comprehensive operational lesson notes here.',
+        },
+      ],
+      takeawayCards: [
+        {
+          id: `tk-card-${Date.now()}`,
+          heading: 'Key Takeaways',
+          blocks: [
+            {
+              id: `tk-blk-${Date.now()}-1`,
+              type: 'bullet',
+              content: 'Key operational meteorology takeaway.',
+              indent: 0,
+              align: 'left',
+            },
+          ],
+        },
+      ],
       resources: [],
     };
 
@@ -637,10 +695,89 @@ export const TrainerCreateCourseWizard: React.FC<TrainerCreateCourseWizardProps>
     }
   };
 
+  // Centralized Save Course Editor Action
+  const handleSaveCourseEditor = async () => {
+    if (saveStatus === 'saving') return;
+    if (!courseTitle.trim()) {
+      showToast('Course title is required.');
+      return;
+    }
+
+    setSaveStatus('saving');
+    try {
+      const courseIdToUse = activeCourseId || initialCourse?.id;
+      const finalCourseObj: TrainerCourse = {
+        id: courseIdToUse || `tc-${Date.now()}`,
+        code: initialCourse?.code || `MET-${Math.floor(100 + Math.random() * 900)}`,
+        title: courseTitle,
+        category: courseCategory,
+        enrolled: initialCourse?.enrolled || 0,
+        completed: initialCourse?.completed || 0,
+        completionRate: initialCourse?.completionRate || 45,
+        rating: initialCourse?.rating || 5.0,
+        status: initialCourse?.status || 'Draft',
+        lastUpdated: 'Just now',
+        description: shortDescription,
+        level: courseLevel,
+        duration: durationHours,
+        modulesCount: modules.length,
+        modules: modules.map((m) => ({
+          id: m.id,
+          title: `${m.code}: ${m.title}`,
+          description: `Comprehensive operational curriculum module covering ${m.title}.`,
+          duration: '4 hrs',
+          status: 'Published',
+          lessons: m.lessons.map((l) => ({
+            id: l.id,
+            title: l.title,
+            type: (l.type === 'presentation' ? 'presentation' : l.type === 'quiz' ? 'quiz' : l.type === 'video' ? 'video' : 'document') as any,
+            duration: l.duration,
+            contentHeading: l.contentHeading || l.title,
+            contentBody: l.contentBody || '',
+            blocks: l.blocks || [],
+            keyTakeaways: l.keyTakeaways || [],
+            takeawaysItems: l.takeawaysItems || [],
+            takeawayCards: l.takeawayCards || [],
+            quizConfig: l.quizConfig,
+            resources: l.resources || [],
+            videoUrl: l.videoUrl,
+            presentationUrl: l.presentationUrl,
+            presentationFileName: l.presentationFileName,
+            documentUrl: l.documentUrl,
+            documentFileName: l.documentFileName,
+          })),
+        })),
+      };
+
+      if (courseIdToUse && onCourseUpdated) {
+        const result = await onCourseUpdated(finalCourseObj);
+        if (result && (result as any).id) {
+          setActiveCourseId((result as any).id);
+        }
+      } else if (onCourseCreated) {
+        const result = await onCourseCreated(finalCourseObj);
+        if (result && (result as any).id) {
+          setActiveCourseId((result as any).id);
+        }
+      }
+
+      setSaveStatus('saved');
+      showToast('All course editor changes saved successfully!');
+      setTimeout(() => {
+        setSaveStatus('idle');
+      }, 3500);
+    } catch (err) {
+      console.error('Failed to save course changes:', err);
+      setSaveStatus('failed');
+      showToast('Failed to save course changes. You can retry.');
+    }
+  };
+
   // Save Final Course
-  const handlePublishCourse = (status: 'Active' | 'Draft') => {
+  const handlePublishCourse = async (status: 'Active' | 'Draft') => {
+    const courseIdToUse = activeCourseId || initialCourse?.id;
     const finalCourseObj: TrainerCourse = {
-      id: initialCourse?.id || `tc-${Date.now()}`,
+      id: courseIdToUse || `tc-${Date.now()}`,
       code: initialCourse?.code || `MET-${Math.floor(100 + Math.random() * 900)}`,
       title: courseTitle,
       category: courseCategory,
@@ -663,16 +800,29 @@ export const TrainerCreateCourseWizard: React.FC<TrainerCreateCourseWizardProps>
         lessons: m.lessons.map((l) => ({
           id: l.id,
           title: l.title,
-          type: l.type === 'presentation' ? 'presentation' : l.type === 'quiz' ? 'quiz' : l.type === 'video' ? 'video' : 'document',
+          type: (l.type === 'presentation' ? 'presentation' : l.type === 'quiz' ? 'quiz' : l.type === 'video' ? 'video' : 'document') as any,
           duration: l.duration,
+          contentHeading: l.contentHeading || l.title,
+          contentBody: l.contentBody || '',
+          blocks: l.blocks || [],
+          keyTakeaways: l.keyTakeaways || [],
+          takeawaysItems: l.takeawaysItems || [],
+          takeawayCards: l.takeawayCards || [],
+          quizConfig: l.quizConfig,
+          resources: l.resources || [],
+          videoUrl: l.videoUrl,
+          presentationUrl: l.presentationUrl,
+          presentationFileName: l.presentationFileName,
+          documentUrl: l.documentUrl,
+          documentFileName: l.documentFileName,
         })),
       })),
     };
 
-    if (initialCourse && onCourseUpdated) {
-      onCourseUpdated(finalCourseObj);
+    if (courseIdToUse && onCourseUpdated) {
+      await onCourseUpdated(finalCourseObj);
     } else {
-      onCourseCreated(finalCourseObj);
+      await onCourseCreated(finalCourseObj);
     }
 
     showToast(
@@ -1235,213 +1385,240 @@ export const TrainerCreateCourseWizard: React.FC<TrainerCreateCourseWizardProps>
       {/* STEP 2: COURSE STRUCTURE (SCREEN 2 in image_19f552a6.png) */}
       {currentStep === 2 && (
         <div className="space-y-6">
-          {/* 2-Column Enhanced Layout (Course Structure on Left, Lesson Details + Resources on Main) */}
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-            {/* Left 4 Cols: Course Structure List */}
-            <div className="lg:col-span-4 bg-white p-5 rounded-2xl border border-slate-200/90 shadow-2xs space-y-4">
-              <div className="flex items-center justify-between pb-2 border-b border-slate-100">
-                <div>
-                  <h2 className="text-sm font-bold text-slate-900 tracking-tight">
-                    Course Structure
-                  </h2>
-                  <p className="text-xs text-slate-400 mt-0.5">
-                    {modules.length} Modules · {modules.reduce((acc, m) => acc + m.lessonsCount, 0)}{' '}
-                    Lessons
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setIsAddingModule(true)}
-                  className="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-semibold flex items-center gap-1 shadow-2xs cursor-pointer transition-colors"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>Add Module</span>
-                </button>
-              </div>
-
-              {/* Add Module Prompt */}
-              {isAddingModule && (
-                <div className="p-3 bg-blue-50/50 border border-blue-200/80 rounded-xl space-y-2">
-                  <span className="text-xs font-semibold text-blue-900 block">
-                    Create New Curriculum Module
-                  </span>
-                  <input
-                    type="text"
-                    autoFocus
-                    value={newModuleTitle}
-                    onChange={(e) => setNewModuleTitle(e.target.value)}
-                    placeholder="e.g. Radar Analysis & Interpretation"
-                    onKeyDown={(e) => e.key === 'Enter' && handleCreateModule()}
-                    className="w-full px-3 py-1.5 bg-white border border-blue-300 rounded-lg text-xs text-slate-900 focus:outline-hidden"
-                  />
-                  <div className="flex items-center justify-end gap-2">
+          {/* 2-Column Dynamic Collapsible Layout (Course Structure on Left, Lesson Details + Resources on Main) */}
+          <div className="flex flex-col lg:flex-row gap-6 items-start transition-all duration-300">
+            {/* Left Column: Course Structure (Collapsible panel with smooth width animation) */}
+            <div
+              className={`transition-all duration-300 ease-in-out shrink-0 ${
+                isStructureCollapsed
+                  ? 'w-full lg:w-16 bg-white p-3 rounded-2xl border border-slate-200/90 shadow-2xs flex lg:flex-col items-center justify-between lg:justify-start gap-4'
+                  : 'w-full lg:w-[360px] xl:w-[400px] bg-white p-5 rounded-2xl border border-slate-200/90 shadow-2xs space-y-4'
+              }`}
+            >
+              {isStructureCollapsed ? (
+                /* Collapsed compact view */
+                <>
+                  <div className="flex lg:flex-col items-center gap-2">
                     <button
                       type="button"
-                      onClick={() => setIsAddingModule(false)}
-                      className="px-2.5 py-1 text-xs text-slate-600 hover:text-slate-800 cursor-pointer"
+                      onClick={() => setIsStructureCollapsed(false)}
+                      className="p-2.5 rounded-xl bg-blue-50 text-blue-600 hover:bg-blue-100 transition-colors cursor-pointer shadow-2xs"
+                      title="Expand Course Structure Panel"
                     >
-                      Cancel
+                      <PanelLeftOpen className="w-5 h-5" />
                     </button>
-                    <button
-                      type="button"
-                      onClick={handleCreateModule}
-                      className="px-3 py-1 bg-blue-600 text-white rounded-lg text-xs font-semibold hover:bg-blue-700 cursor-pointer"
-                    >
-                      Create
-                    </button>
+                    <span className="text-[11px] font-bold text-slate-500 [writing-mode:vertical-lr] hidden lg:block rotate-180 uppercase tracking-wider py-2">
+                      Course Structure
+                    </span>
                   </div>
-                </div>
-              )}
-
-              {/* Module List matching screenshot */}
-              <div className="space-y-2">
-                {modules.map((mod) => {
-                  const isModActive = mod.id === activeModuleId;
-                  const isExpanded = mod.isExpanded;
-
-                  return (
-                    <div
-                      key={mod.id}
-                      className="rounded-xl border border-slate-200/90 overflow-hidden shadow-2xs"
-                    >
-                      {/* Module Header Bar */}
-                      <div
-                        onClick={() => {
-                          setActiveModuleId(mod.id);
-                          handleToggleModule(mod.id);
-                        }}
-                        className={`p-3 flex items-center justify-between gap-2.5 cursor-pointer transition-colors select-none ${
-                          isModActive
-                            ? 'bg-blue-600 text-white'
-                            : 'bg-white hover:bg-slate-50 text-slate-800'
-                        }`}
+                  <div className="text-xs font-semibold text-slate-500 bg-slate-50 px-2.5 py-1 rounded-lg border border-slate-200/80">
+                    {modules.length} M
+                  </div>
+                </>
+              ) : (
+                /* Expanded complete course structure */
+                <>
+                  <div className="flex items-center justify-between pb-2 border-b border-slate-100">
+                    <div>
+                      <h2 className="text-sm font-bold text-slate-900 tracking-tight">
+                        Course Structure
+                      </h2>
+                      <p className="text-xs text-slate-400 mt-0.5">
+                        {modules.length} Modules · {modules.reduce((acc, m) => acc + m.lessonsCount, 0)}{' '}
+                        Lessons
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setIsAddingModule(true)}
+                        className="px-2.5 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-semibold flex items-center gap-1 shadow-2xs cursor-pointer transition-colors"
                       >
-                        <div className="flex items-center gap-2 min-w-0">
-                          <span
-                            className={`p-1 rounded-md transition-colors ${
-                              isModActive ? 'text-white/80 hover:text-white' : 'text-slate-500 hover:text-slate-800'
-                            }`}
-                            title="Drag to reorder"
-                          >
-                            <GripVertical className="w-3.5 h-3.5" />
-                          </span>
-                          <span
-                            className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
-                              isModActive ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-700'
-                            }`}
-                          >
-                            {mod.code}
-                          </span>
-                          <span className="font-semibold text-xs truncate">{mod.title}</span>
-                        </div>
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>Add Module</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setIsStructureCollapsed(true)}
+                        className="p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-lg transition-colors cursor-pointer"
+                        title="Collapse Course Structure Panel"
+                      >
+                        <PanelLeftClose className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
 
-                        <div className="flex items-center gap-2 shrink-0">
-                          <span
-                            className={`text-[11px] font-medium ${
-                              isModActive ? 'text-blue-100' : 'text-slate-400'
-                            }`}
-                          >
-                            {mod.lessonsCount} Lessons
-                          </span>
-
-                          {/* High Visibility Action Buttons */}
-                          <button
-                            type="button"
-                            onClick={(e) => handleAddLessonToModule(mod.id, e)}
-                            className={`px-2 py-1 rounded-md text-xs font-semibold flex items-center gap-1 transition-all shadow-2xs border cursor-pointer ${
-                              isModActive
-                                ? 'bg-white/20 hover:bg-white text-white hover:text-blue-700 border-white/30'
-                                : 'bg-blue-50 hover:bg-blue-600 text-blue-700 hover:text-white border-blue-200'
-                            }`}
-                            title="Add Lesson to Module"
-                          >
-                            <Plus className="w-3.5 h-3.5 stroke-[2.5]" />
-                            <span className="hidden sm:inline text-[11px]">Add Lesson</span>
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={(e) => handleDeleteModule(mod.id, e)}
-                            className={`p-1.5 rounded-md text-xs font-semibold transition-all shadow-2xs border cursor-pointer ${
-                              isModActive
-                                ? 'bg-white/10 hover:bg-rose-600 text-white border-white/20'
-                                : 'bg-slate-50 hover:bg-rose-50 text-slate-500 hover:text-rose-600 border-slate-200'
-                            }`}
-                            title="Delete Module"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-
-                          {/* Dedicated Expand/Collapse Button with smooth rotation */}
-                          <button
-                            type="button"
-                            onClick={(e) => handleToggleModule(mod.id, e)}
-                            className={`p-1.5 rounded-md text-xs font-semibold transition-all shadow-2xs border cursor-pointer ${
-                              isModActive
-                                ? 'bg-white/10 hover:bg-white/30 text-white border-white/20'
-                                : 'bg-slate-50 hover:bg-slate-100 text-slate-600 border-slate-200'
-                            }`}
-                            title={isExpanded ? 'Collapse Module' : 'Expand Module'}
-                          >
-                            <ChevronDown
-                              className={`w-3.5 h-3.5 transition-transform duration-200 ${
-                                isExpanded ? 'rotate-180' : ''
-                              }`}
-                            />
-                          </button>
-                        </div>
+                  {/* Add Module Prompt */}
+                  {isAddingModule && (
+                    <div className="p-3 bg-blue-50/50 border border-blue-200/80 rounded-xl space-y-2">
+                      <span className="text-xs font-semibold text-blue-900 block">
+                        Create New Curriculum Module
+                      </span>
+                      <input
+                        type="text"
+                        autoFocus
+                        value={newModuleTitle}
+                        onChange={(e) => setNewModuleTitle(e.target.value)}
+                        placeholder="e.g. Radar Analysis & Interpretation"
+                        onKeyDown={(e) => e.key === 'Enter' && handleCreateModule()}
+                        className="w-full px-3 py-1.5 bg-white border border-blue-300 rounded-lg text-xs text-slate-900 focus:outline-hidden"
+                      />
+                      <div className="flex items-center justify-end gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setIsAddingModule(false)}
+                          className="px-2.5 py-1 text-xs text-slate-600 hover:text-slate-800 cursor-pointer"
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleCreateModule}
+                          className="px-3 py-1 bg-blue-600 text-white rounded-lg text-xs font-semibold hover:bg-blue-700 cursor-pointer"
+                        >
+                          Create
+                        </button>
                       </div>
+                    </div>
+                  )}
 
-                      {/* Nested Lessons (Expanded) */}
-                      {isExpanded && (
-                        <div className="bg-slate-50/80 p-2 space-y-1.5 border-t border-slate-100">
-                          {mod.lessons.map((les) => {
-                            const isLesActive = les.id === activeLessonId;
-                            return (
-                              <div
-                                key={les.id}
-                                onClick={() => handleSelectLesson(mod.id, les)}
-                                className={`p-2.5 rounded-lg flex items-center justify-between text-xs cursor-pointer transition-all ${
-                                  isLesActive
-                                    ? 'bg-blue-50 border border-blue-200 text-blue-700 font-semibold shadow-2xs'
-                                    : 'bg-white border border-slate-200/80 hover:bg-slate-50 text-slate-700'
+                  {/* Module List */}
+                  <div className="space-y-2 max-h-[calc(100vh-320px)] overflow-y-auto pr-1">
+                    {modules.map((mod) => {
+                      const isModActive = mod.id === activeModuleId;
+                      const isExpanded = mod.isExpanded;
+
+                      return (
+                        <div
+                          key={mod.id}
+                          className="rounded-xl border border-slate-200/90 overflow-hidden shadow-2xs"
+                        >
+                          {/* Module Header Bar */}
+                          <div
+                            onClick={() => {
+                              setActiveModuleId(mod.id);
+                              if (mod.lessons.length > 0) {
+                                handleSelectLesson(mod.id, mod.lessons[0]);
+                              }
+                            }}
+                            className={`px-3 py-2.5 flex items-center justify-between text-xs font-bold transition-all cursor-pointer ${
+                              isModActive
+                                ? 'bg-blue-600 text-white'
+                                : 'bg-white hover:bg-slate-50 text-slate-900'
+                            }`}
+                          >
+                            <div className="flex items-center gap-2 min-w-0">
+                              <GripVertical className="w-3.5 h-3.5 opacity-50 shrink-0" />
+                              <span
+                                className={`px-1.5 py-0.5 rounded text-[11px] font-bold ${
+                                  isModActive ? 'bg-white text-blue-600' : 'bg-slate-100 text-slate-600'
                                 }`}
                               >
-                                <div className="flex items-center gap-2 min-w-0">
-                                  {les.locked ? (
-                                    <Lock className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                                  ) : isLesActive ? (
-                                    <Play className="w-3.5 h-3.5 text-blue-600 fill-blue-600 shrink-0" />
-                                  ) : (
-                                    <FileText className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                                  )}
-                                  <span className="truncate font-medium">
-                                    {les.num} {les.title}
-                                  </span>
-                                </div>
-                                <div className="flex items-center gap-1.5 shrink-0">
-                                  <button
-                                    type="button"
-                                    onClick={(e) => handleDeleteLesson(mod.id, les.id, e)}
-                                    className="p-1 rounded text-slate-400 hover:text-rose-600 transition-colors"
-                                    title="Delete Lesson"
+                                {mod.code}
+                              </span>
+                              <span className="truncate">{mod.title}</span>
+                            </div>
+
+                            <div className="flex items-center gap-1.5 shrink-0 ml-2">
+                              <span
+                                className={`text-[11px] font-medium ${
+                                  isModActive ? 'text-white/80' : 'text-slate-400'
+                                }`}
+                              >
+                                {mod.lessons.length} Lessons
+                              </span>
+
+                              <button
+                                type="button"
+                                onClick={(e) => handleAddLessonToModule(mod.id, e)}
+                                className={`px-1.5 py-0.5 rounded text-[10px] font-semibold flex items-center gap-0.5 transition-colors ${
+                                  isModActive
+                                    ? 'bg-blue-500 text-white hover:bg-blue-400'
+                                    : 'bg-blue-50 text-blue-600 hover:bg-blue-100'
+                                }`}
+                                title="Add Lesson to Module"
+                              >
+                                <Plus className="w-2.5 h-2.5" />
+                                <span>Add</span>
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={(e) => handleDeleteModule(mod.id, e)}
+                                className={`p-1 rounded transition-colors ${
+                                  isModActive
+                                    ? 'text-white/80 hover:text-white hover:bg-blue-700'
+                                    : 'text-slate-400 hover:text-rose-600'
+                                }`}
+                                title="Delete Module"
+                              >
+                                <Trash2 className="w-3 h-3" />
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={(e) => handleToggleModule(mod.id, e)}
+                                className={`p-0.5 rounded transition-transform ${
+                                  isExpanded ? 'rotate-180' : ''
+                                }`}
+                              >
+                                <ChevronDown className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </div>
+
+                          {/* Lessons inside this module */}
+                          {isExpanded && (
+                            <div className="bg-slate-50/80 p-2 space-y-1.5 border-t border-slate-100">
+                              {mod.lessons.map((les) => {
+                                const isLesActive = les.id === activeLessonId;
+                                return (
+                                  <div
+                                    key={les.id}
+                                    onClick={() => handleSelectLesson(mod.id, les)}
+                                    className={`p-2.5 rounded-lg flex items-center justify-between text-xs cursor-pointer transition-all ${
+                                      isLesActive
+                                        ? 'bg-blue-50 border border-blue-200 text-blue-700 font-semibold shadow-2xs'
+                                        : 'bg-white border border-slate-200/80 hover:bg-slate-50 text-slate-700'
+                                    }`}
                                   >
-                                    <Trash2 className="w-3 h-3" />
-                                  </button>
-                                </div>
-                              </div>
-                            );
-                          })}
+                                    <div className="flex items-center gap-2 min-w-0">
+                                      {les.locked ? (
+                                        <Lock className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                                      ) : isLesActive ? (
+                                        <Play className="w-3.5 h-3.5 text-blue-600 fill-blue-600 shrink-0" />
+                                      ) : (
+                                        <FileText className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                                      )}
+                                      <span className="truncate font-medium">
+                                        {les.num} {les.title}
+                                      </span>
+                                    </div>
+                                    <div className="flex items-center gap-1.5 shrink-0">
+                                      <button
+                                        type="button"
+                                        onClick={(e) => handleDeleteLesson(mod.id, les.id, e)}
+                                        className="p-1 rounded text-slate-400 hover:text-rose-600 transition-colors"
+                                        title="Delete Lesson"
+                                      >
+                                        <Trash2 className="w-3 h-3" />
+                                      </button>
+                                    </div>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          )}
                         </div>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
+                      );
+                    })}
+                  </div>
+                </>
+              )}
             </div>
 
-            {/* Main 8 Cols: Lesson Details + Dynamic Type Editor + Key Takeaways + Lesson Resources */}
-            <div className="lg:col-span-8 space-y-6">
+            {/* Main Lesson Details Editor: Automatically occupies the remaining full width */}
+            <div className="flex-1 min-w-0 w-full space-y-6">
               {/* Lesson Details Card */}
               <div className="bg-white p-5 sm:p-6 rounded-2xl border border-slate-200/90 shadow-2xs space-y-5">
                 <div className="flex items-center justify-between pb-3 border-b border-slate-100">
@@ -1458,28 +1635,61 @@ export const TrainerCreateCourseWizard: React.FC<TrainerCreateCourseWizardProps>
                   </span>
                 </div>
 
-                {/* Lesson Title & Type Selectors */}
-                <div className="grid grid-cols-1 sm:grid-cols-12 gap-3.5">
+                {/* 1. Lesson Title and 2. Lesson Type in a 2-column grid */}
+                <div className="grid grid-cols-1 sm:grid-cols-12 gap-4">
+                  {/* Lesson Title */}
                   <div className="sm:col-span-8">
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    <label className="block text-xs font-semibold text-slate-700 mb-1.5">
                       Lesson Title <span className="text-rose-500">*</span>
                     </label>
                     <input
                       type="text"
                       value={lessonTitle}
-                      onChange={(e) => updateActiveLessonData('title', e.target.value)}
-                      className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs sm:text-sm text-slate-900 font-medium focus:outline-hidden focus:border-blue-600 shadow-2xs"
+                      onChange={(e) => {
+                        setLessonTitle(e.target.value);
+                        setModules((prev) =>
+                          prev.map((m) =>
+                            m.id === activeModuleId
+                              ? {
+                                  ...m,
+                                  lessons: m.lessons.map((l) =>
+                                    l.id === activeLessonId ? { ...l, title: e.target.value } : l
+                                  ),
+                                }
+                              : m
+                          )
+                        );
+                      }}
+                      placeholder="e.g. Numerical models for track prediction"
+                      className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-lg text-slate-900 text-sm focus:outline-hidden focus:ring-2 focus:ring-blue-600/30 focus:border-blue-600 transition-all font-medium"
                     />
                   </div>
+
+                  {/* Lesson Type */}
                   <div className="sm:col-span-4">
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    <label className="block text-xs font-semibold text-slate-700 mb-1.5">
                       Lesson Type <span className="text-rose-500">*</span>
                     </label>
                     <div className="relative">
                       <select
                         value={lessonType}
-                        onChange={(e) => updateActiveLessonData('type', e.target.value)}
-                        className="w-full pl-8 pr-7 py-2 bg-white border border-slate-300 rounded-lg text-xs text-slate-900 font-medium focus:outline-hidden focus:border-blue-600 shadow-2xs appearance-none cursor-pointer"
+                        onChange={(e) => {
+                          const val = e.target.value as any;
+                          setLessonType(val);
+                          setModules((prev) =>
+                            prev.map((m) =>
+                              m.id === activeModuleId
+                                ? {
+                                    ...m,
+                                    lessons: m.lessons.map((l) =>
+                                      l.id === activeLessonId ? { ...l, type: val } : l
+                                    ),
+                                  }
+                                : m
+                            )
+                          );
+                        }}
+                        className="w-full pl-8 pr-7 py-2.5 bg-white border border-slate-300 rounded-lg text-slate-900 text-xs font-semibold focus:outline-hidden focus:ring-2 focus:ring-blue-600/30 focus:border-blue-600 appearance-none transition-all cursor-pointer"
                       >
                         <option value="text">Text Lesson</option>
                         <option value="video">Video Lesson</option>
@@ -1493,49 +1703,8 @@ export const TrainerCreateCourseWizard: React.FC<TrainerCreateCourseWizardProps>
                   </div>
                 </div>
 
-                {/* DYNAMIC CONTENT EDITOR BY LESSON TYPE */}
+                {/* 3. TYPE-SPECIFIC MEDIA SECTIONS (Video / Presentation / Document / Quiz) */}
                 <div className="space-y-4 pt-1">
-                  {lessonType === 'text' && (
-                    <div className="space-y-2">
-                      <label className="block text-xs font-semibold text-slate-700">
-                        Content Editor (Word-Style & Notion Blocks)
-                      </label>
-                      <BlockRichEditor
-                        blocks={
-                          activeLesson?.blocks || [
-                            {
-                              id: `blk-${Date.now()}-h`,
-                              type: 'h2',
-                              content: lessonHeading || 'Curriculum Overview & Theory',
-                            },
-                            {
-                              id: `blk-${Date.now()}-p`,
-                              type: 'paragraph',
-                              content:
-                                lessonBody ||
-                                'Numerical Weather Prediction (NWP) models estimate future cyclone tracks by solving governing equations of atmospheric motion.',
-                            },
-                          ]
-                        }
-                        onChange={(newBlocks) => {
-                          setModules((prev) =>
-                            prev.map((m) =>
-                              m.id === activeModuleId
-                                ? {
-                                    ...m,
-                                    lessons: m.lessons.map((l) =>
-                                      l.id === activeLessonId ? { ...l, blocks: newBlocks } : l
-                                    ),
-                                  }
-                                : m
-                            )
-                          );
-                        }}
-                        showToast={showToast}
-                      />
-                    </div>
-                  )}
-
                   {lessonType === 'video' && (
                     <VideoLessonEditor
                       videoUrl={activeLesson?.videoUrl || 'https://www.w3schools.com/html/mov_bbb.mp4'}
@@ -1660,26 +1829,157 @@ export const TrainerCreateCourseWizard: React.FC<TrainerCreateCourseWizardProps>
                   )}
                 </div>
 
-                {/* Key Takeaways Editor */}
-                <div className="pt-2">
-                  <KeyTakeawaysEditor
-                    cardHeading="Key Takeaways"
-                    onCardHeadingChange={(newHdr) => showToast(`Updated header to "${newHdr}"`)}
-                    takeaways={
-                      activeLesson?.takeawaysItems || [
+                {/* 4. SHARED CONTENT EDITOR (Word-Style & Notion Blocks across all lesson types) */}
+                <div className="space-y-2 pt-2 border-t border-slate-100">
+                  <div className="flex items-center justify-between">
+                    <label className="block text-xs font-semibold text-slate-700">
+                      {lessonType === 'text'
+                        ? 'Lesson Content Editor (Word-Style & Notion Blocks)'
+                        : 'Supplementary Lesson Content & Educational Notes'}
+                    </label>
+                    <span className="text-[11px] text-slate-400">
+                      Supports Word shortcuts (Ctrl+B, Ctrl+I, Ctrl+Z) & Draggable Blocks
+                    </span>
+                  </div>
+                  <BlockRichEditor
+                    blocks={
+                      activeLesson?.blocks || [
                         {
-                          id: 'tk-1',
-                          heading: 'Synoptic Integration',
-                          content: 'NWP multi-model consensus prediction beats any single deterministic run.',
+                          id: `blk-${Date.now()}-h`,
+                          type: 'h2',
+                          content: lessonHeading || 'Curriculum Overview & Theory',
                         },
                         {
-                          id: 'tk-2',
-                          heading: 'Radar Velocity Fields',
-                          content: 'DWR Doppler radial velocity provides high-fidelity eyewall kinematics pre-landfall.',
+                          id: `blk-${Date.now()}-p`,
+                          type: 'paragraph',
+                          content:
+                            lessonBody ||
+                            'Numerical Weather Prediction (NWP) models estimate future cyclone tracks by solving governing equations of atmospheric motion.',
                         },
                       ]
                     }
-                    onChange={(newTakeaways) => {
+                    onChange={(newBlocks) => {
+                      setModules((prev) =>
+                        prev.map((m) =>
+                          m.id === activeModuleId
+                            ? {
+                                ...m,
+                                lessons: m.lessons.map((l) =>
+                                  l.id === activeLessonId ? { ...l, blocks: newBlocks } : l
+                                ),
+                              }
+                            : m
+                        )
+                      );
+                    }}
+                    showToast={showToast}
+                  />
+                </div>
+
+                {/* 5. ADD KEY TAKEAWAYS BUTTON & TAKEAWAY CARDS CONTAINER */}
+                <div className="pt-3 border-t border-slate-100 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <h3 className="text-xs font-bold text-slate-800">
+                        Operational Key Takeaways
+                      </h3>
+                      <p className="text-[11px] text-slate-400">
+                        Add comprehensive takeaway cards with full rich-text block formatting.
+                      </p>
+                    </div>
+                    {/* External "+ Add Key Takeaways" button */}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const newCard: TakeawayCard = {
+                          id: `tk-card-${Date.now()}-${Math.random().toString(36).substr(2, 4)}`,
+                          heading: 'Key Takeaways & Operational Rules',
+                          blocks: [
+                            {
+                              id: `tk-blk-${Date.now()}`,
+                              type: 'paragraph',
+                              content: 'Enter the operational rule or core lesson takeaway here.',
+                              indent: 0,
+                              align: 'left',
+                              fontSize: '14px',
+                            },
+                          ],
+                        };
+                        const currentCards: TakeawayCard[] = activeLesson?.takeawayCards || [
+                          {
+                            id: `tk-card-init`,
+                            heading: 'Key Takeaways',
+                            blocks: (activeLesson?.keyTakeaways || [
+                              'NWP multi-model consensus prediction beats any single deterministic run.',
+                              'DWR Doppler radial velocity provides high-fidelity eyewall kinematics pre-landfall.',
+                            ]).map((t, idx) => ({
+                              id: `tk-b-${idx}`,
+                              type: 'bullet' as const,
+                              content: t,
+                              indent: 0,
+                              align: 'left' as const,
+                            })),
+                          },
+                        ];
+                        const nextCards = [...currentCards, newCard];
+                        setModules((prev) =>
+                          prev.map((m) =>
+                            m.id === activeModuleId
+                              ? {
+                                  ...m,
+                                  lessons: m.lessons.map((l) =>
+                                    l.id === activeLessonId
+                                      ? {
+                                          ...l,
+                                          takeawayCards: nextCards,
+                                          keyTakeaways: nextCards.flatMap((c) =>
+                                            c.blocks.map((b) => b.content)
+                                          ),
+                                        }
+                                      : l
+                                  ),
+                                }
+                              : m
+                          )
+                        );
+                        showToast('New Key Takeaways card added.');
+                      }}
+                      className="px-3 py-1.5 bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer shadow-2xs"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>+ Add Key Takeaways</span>
+                    </button>
+                  </div>
+
+                  {/* Render Key Takeaways Cards */}
+                  <KeyTakeawaysContainer
+                    cards={
+                      activeLesson?.takeawayCards || [
+                        {
+                          id: 'tk-card-default',
+                          heading: 'Key Takeaways',
+                          blocks: [
+                            {
+                              id: 'tk-b-1',
+                              type: 'bullet',
+                              content:
+                                'NWP multi-model consensus prediction beats any single deterministic run.',
+                              indent: 0,
+                              align: 'left',
+                            },
+                            {
+                              id: 'tk-b-2',
+                              type: 'bullet',
+                              content:
+                                'DWR Doppler radial velocity provides high-fidelity eyewall kinematics pre-landfall.',
+                              indent: 0,
+                              align: 'left',
+                            },
+                          ],
+                        },
+                      ]
+                    }
+                    onChange={(newCards) => {
                       setModules((prev) =>
                         prev.map((m) =>
                           m.id === activeModuleId
@@ -1689,8 +1989,10 @@ export const TrainerCreateCourseWizard: React.FC<TrainerCreateCourseWizardProps>
                                   l.id === activeLessonId
                                     ? {
                                         ...l,
-                                        takeawaysItems: newTakeaways,
-                                        keyTakeaways: newTakeaways.map((t) => t.content),
+                                        takeawayCards: newCards,
+                                        keyTakeaways: newCards.flatMap((c) =>
+                                          c.blocks.map((b) => b.content)
+                                        ),
                                       }
                                     : l
                                 ),
@@ -1704,7 +2006,7 @@ export const TrainerCreateCourseWizard: React.FC<TrainerCreateCourseWizardProps>
                 </div>
               </div>
 
-              {/* Lesson Resources Panel (Positioned DIRECTLY below Lesson Details as requested) */}
+              {/* 6. Lesson Resources Panel (Positioned DIRECTLY below Lesson Details as requested) */}
               <LessonResourcesPanel
                 resources={
                   (activeLesson?.resources || []).map((r) => ({
@@ -1745,29 +2047,93 @@ export const TrainerCreateCourseWizard: React.FC<TrainerCreateCourseWizardProps>
           </div>
 
           {/* Bottom Action Bar */}
-          <div className="flex items-center justify-end gap-3 pt-4 border-t border-slate-200/80">
-            <button
-              type="button"
-              onClick={() => handlePublishCourse('Draft')}
-              className="px-5 py-2.5 bg-white border border-slate-200/90 hover:bg-slate-50 text-slate-700 rounded-xl text-xs sm:text-sm font-semibold transition-all shadow-xs cursor-pointer"
-            >
-              Save as Draft
-            </button>
+          <div className="flex flex-col sm:flex-row items-center justify-between gap-4 pt-4 border-t border-slate-200/80">
+            {/* Left: Back to Basic Details button */}
             <button
               type="button"
               onClick={() => {
-                if (!courseTitle.trim()) {
-                  showToast('Please provide a course title.');
-                  return;
-                }
-                setCurrentStep(2);
+                setCurrentStep(1);
                 window.scrollTo({ top: 0, behavior: 'smooth' });
               }}
-              className="px-6 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs sm:text-sm font-semibold transition-all shadow-sm flex items-center gap-2 cursor-pointer"
+              className="px-4 py-2.5 bg-white border border-slate-200/90 hover:bg-slate-50 text-slate-700 rounded-xl text-xs sm:text-sm font-semibold transition-all shadow-xs cursor-pointer flex items-center gap-2 self-start sm:self-auto"
             >
-              <span>Next: Course Structure</span>
-              <ArrowRight className="w-4 h-4" />
+              <ArrowLeft className="w-4 h-4 text-slate-500" />
+              <span>Back to Details</span>
             </button>
+
+            {/* Right Group: Save Button + Status Indicator, Preview, Next */}
+            <div className="flex items-center gap-3 self-end sm:self-auto flex-wrap sm:flex-nowrap justify-end">
+              {/* Save Status Notification Badge */}
+              {saveStatus === 'saved' && (
+                <span className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs font-semibold rounded-lg animate-in fade-in">
+                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                  <span>Saved</span>
+                </span>
+              )}
+              {saveStatus === 'failed' && (
+                <span className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold rounded-lg animate-in fade-in">
+                  <AlertCircle className="w-3.5 h-3.5 text-rose-600" />
+                  <span>Save Failed</span>
+                </span>
+              )}
+
+              {/* Dedicated Centralized Save Button */}
+              <button
+                type="button"
+                onClick={handleSaveCourseEditor}
+                disabled={saveStatus === 'saving'}
+                className={`px-4 sm:px-5 py-2.5 rounded-xl text-xs sm:text-sm font-semibold transition-all shadow-xs flex items-center gap-2 cursor-pointer ${
+                  saveStatus === 'saving'
+                    ? 'bg-slate-100 text-slate-400 border border-slate-200 cursor-not-allowed'
+                    : 'bg-white border border-slate-300 hover:border-slate-400 hover:bg-slate-50 text-slate-800'
+                }`}
+                title="Save all basic details, modules, lessons, content blocks, takeaways, and resources to the database"
+              >
+                {saveStatus === 'saving' ? (
+                  <>
+                    <Loader2 className="w-4 h-4 text-blue-600 animate-spin" />
+                    <span>Saving...</span>
+                  </>
+                ) : (
+                  <>
+                    <Save className="w-4 h-4 text-slate-600" />
+                    <span>Save</span>
+                  </>
+                )}
+              </button>
+
+              {/* Preview Button */}
+              <button
+                type="button"
+                onClick={() => {
+                  const mIdx = modules.findIndex((m) => m.id === activeModuleId);
+                  const lIdx =
+                    mIdx !== -1
+                      ? modules[mIdx].lessons.findIndex((l) => l.id === activeLessonId)
+                      : 0;
+                  setPreviewModuleIdx(mIdx !== -1 ? mIdx : 0);
+                  setPreviewLessonIdx(lIdx !== -1 ? lIdx : 0);
+                  setIsPreviewOpen(true);
+                }}
+                className="px-4 sm:px-5 py-2.5 bg-white border border-slate-200/90 hover:bg-slate-50 text-slate-700 rounded-xl text-xs sm:text-sm font-semibold transition-all shadow-xs cursor-pointer flex items-center gap-2"
+              >
+                <Eye className="w-4 h-4 text-slate-500" />
+                <span>Preview</span>
+              </button>
+
+              {/* Next: Review & Publish Button */}
+              <button
+                type="button"
+                onClick={() => {
+                  setCurrentStep(3);
+                  window.scrollTo({ top: 0, behavior: 'smooth' });
+                }}
+                className="px-5 sm:px-6 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs sm:text-sm font-semibold transition-all shadow-sm flex items-center gap-2 cursor-pointer"
+              >
+                <span>Next: Review & Publish</span>
+                <ArrowRight className="w-4 h-4" />
+              </button>
+            </div>
           </div>
         </div>
       )}
@@ -1919,6 +2285,483 @@ export const TrainerCreateCourseWizard: React.FC<TrainerCreateCourseWizardProps>
           </div>
         </div>
       )}
+
+      {/* ======================================================== */}
+      {/* TRAINEE COURSE LEARNING PREVIEW MODAL */}
+      {/* ======================================================== */}
+      {isPreviewOpen && (() => {
+        const previewModule = modules[previewModuleIdx] || modules[0];
+        const previewLesson = previewModule?.lessons[previewLessonIdx] || previewModule?.lessons[0];
+        const totalLessonsCount = modules.reduce((acc, m) => acc + m.lessons.length, 0);
+
+        return (
+          <div className="fixed inset-0 z-50 bg-slate-900/80 backdrop-blur-sm flex flex-col overflow-hidden animate-in fade-in duration-200">
+            {/* Top Bar Banner indicating Trainer Preview Mode */}
+            <div className="bg-slate-900 text-white px-4 py-2.5 flex items-center justify-between border-b border-slate-800 shrink-0">
+              <div className="flex items-center gap-3">
+                <span className="px-2.5 py-0.5 rounded-full bg-blue-600 text-[11px] font-bold tracking-wide uppercase text-white shadow-xs">
+                  Trainee Learning View
+                </span>
+                <span className="text-xs text-slate-300 font-medium hidden sm:inline">
+                  Interactive preview of how enrolled trainees will experience this course
+                </span>
+              </div>
+              <div className="flex items-center gap-3">
+                <span className="text-xs text-slate-400 font-medium hidden md:inline">
+                  {previewModule?.code} · {previewLesson?.title}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setIsPreviewOpen(false)}
+                  className="px-3 py-1 bg-white/10 hover:bg-white/20 text-white text-xs font-semibold rounded-lg transition-colors flex items-center gap-1.5 cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                  <span>Exit Preview</span>
+                </button>
+              </div>
+            </div>
+
+            {/* Trainee Course Player Container */}
+            <div className="flex-1 overflow-y-auto bg-[#f8fafc] p-3 sm:p-5 lg:p-6">
+              <div className="max-w-[1500px] mx-auto space-y-4">
+                {/* Course Header Bar */}
+                <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 pb-3 border-b border-slate-200/80 bg-white p-4 rounded-2xl border shadow-2xs">
+                  <div>
+                    <div className="flex items-center gap-1.5 text-xs text-slate-500 mb-1">
+                      <span className="font-semibold text-blue-600 flex items-center gap-1">
+                        <ArrowLeft className="w-3.5 h-3.5" />
+                        <span>My Courses</span>
+                      </span>
+                      <span>›</span>
+                      <span className="truncate max-w-xs sm:max-w-md font-medium text-slate-700">
+                        {courseTitle || 'Cyclone Track Analysis & Dvorak Technique'}
+                      </span>
+                    </div>
+                    <h1 className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight">
+                      {courseTitle || 'Cyclone Track Analysis & Dvorak Technique'}
+                    </h1>
+                    <p className="text-xs text-slate-500 mt-0.5 font-medium">
+                      {previewModule?.code} · {previewModule?.title}
+                    </p>
+                  </div>
+
+                  <div className="flex items-center gap-4 shrink-0 flex-wrap">
+                    <div className="flex items-center gap-2 pl-3 border-l border-slate-200">
+                      <span className="text-xs font-bold text-slate-800">
+                        {Math.round(((previewLessonIdx + 1) / (previewModule?.lessons.length || 1)) * 100)}% Complete
+                      </span>
+                      <div className="w-24 sm:w-28 h-2 bg-slate-100 rounded-full overflow-hidden">
+                        <div
+                          className="h-2 bg-blue-600 rounded-full transition-all duration-300"
+                          style={{
+                            width: `${Math.round(((previewLessonIdx + 1) / (previewModule?.lessons.length || 1)) * 100)}%`,
+                          }}
+                        />
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                {/* 3-Column Trainee Grid */}
+                <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+                  {/* Left Column: Course Modules & Lessons Navigation (3 cols) */}
+                  <div className="lg:col-span-3 bg-white rounded-2xl border border-slate-200/90 shadow-2xs p-3.5 space-y-3">
+                    <div className="flex items-center justify-between pb-2 border-b border-slate-100">
+                      <div>
+                        <h2 className="text-sm font-bold text-slate-900">Course Content</h2>
+                        <p className="text-[11px] text-slate-500 mt-0.5">
+                          {modules.length} Modules · {totalLessonsCount} Lessons
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="space-y-2 max-h-[calc(100vh-280px)] overflow-y-auto pr-1">
+                      {modules.map((mod, mIdx) => {
+                        const isModActive = mIdx === previewModuleIdx;
+                        return (
+                          <div
+                            key={mod.id}
+                            className="rounded-xl border border-slate-200/80 overflow-hidden"
+                          >
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setPreviewModuleIdx(mIdx);
+                                setPreviewLessonIdx(0);
+                              }}
+                              className={`w-full px-3 py-2.5 flex items-center justify-between text-left text-xs font-bold transition-colors cursor-pointer ${
+                                isModActive
+                                  ? 'bg-blue-600 text-white'
+                                  : 'bg-white hover:bg-slate-50 text-slate-800'
+                              }`}
+                            >
+                              <div className="flex items-center gap-2 min-w-0">
+                                <span
+                                  className={`px-1.5 py-0.5 rounded-md text-[10.5px] font-bold ${
+                                    isModActive
+                                      ? 'bg-white text-blue-600'
+                                      : 'bg-blue-50 text-blue-600'
+                                  }`}
+                                >
+                                  {mod.code}
+                                </span>
+                                <span className="truncate">{mod.title}</span>
+                              </div>
+                              <span
+                                className={`text-[11px] font-semibold shrink-0 ml-1.5 ${
+                                  isModActive ? 'text-white/90' : 'text-slate-400'
+                                }`}
+                              >
+                                {mod.lessons.length}
+                              </span>
+                            </button>
+
+                            {isModActive && (
+                              <div className="bg-slate-50/80 p-1.5 space-y-1 border-t border-slate-100">
+                                {mod.lessons.map((lesson, lIdx) => {
+                                  const isLessonActive = lIdx === previewLessonIdx;
+                                  return (
+                                    <button
+                                      key={lesson.id}
+                                      type="button"
+                                      onClick={() => setPreviewLessonIdx(lIdx)}
+                                      className={`w-full px-2.5 py-2 rounded-lg flex items-center justify-between text-left text-xs transition-colors cursor-pointer ${
+                                        isLessonActive
+                                          ? 'bg-blue-100/90 text-blue-700 font-bold shadow-2xs'
+                                          : 'text-slate-700 hover:bg-white hover:text-slate-900'
+                                      }`}
+                                    >
+                                      <div className="flex items-center gap-2 min-w-0 pr-2">
+                                        <span
+                                          className={`w-4 h-4 rounded-full grid place-items-center text-[10px] shrink-0 font-bold ${
+                                            isLessonActive
+                                              ? 'bg-blue-600 text-white'
+                                              : 'bg-blue-50 text-blue-600'
+                                          }`}
+                                        >
+                                          {isLessonActive ? (
+                                            <Play className="w-2 h-2 fill-white" />
+                                          ) : (
+                                            '•'
+                                          )}
+                                        </span>
+                                        <span className="truncate">
+                                          {lesson.num || `${mIdx + 1}.${lIdx + 1}`} {lesson.title}
+                                        </span>
+                                      </div>
+                                      <span className="text-[10px] font-medium text-slate-400 shrink-0">
+                                        {lesson.duration || '30 mins'}
+                                      </span>
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Center Column: Main Lesson Player Stage (6 cols) */}
+                  <div className="lg:col-span-6 bg-white rounded-2xl border border-slate-200/90 shadow-2xs p-4 sm:p-6 space-y-5">
+                    {/* Lesson Header Badges */}
+                    <div className="flex items-center gap-2 flex-wrap text-xs">
+                      <span className="px-2.5 py-1 rounded-md bg-blue-50 text-blue-600 font-bold text-[11px] flex items-center gap-1.5">
+                        {previewLesson?.type === 'video' ? (
+                          <>
+                            <Video className="w-3.5 h-3.5" />
+                            <span>Video Lecture</span>
+                          </>
+                        ) : previewLesson?.type === 'quiz' ? (
+                          <>
+                            <HelpCircle className="w-3.5 h-3.5" />
+                            <span>Quiz Assessment</span>
+                          </>
+                        ) : previewLesson?.type === 'presentation' ? (
+                          <>
+                            <Presentation className="w-3.5 h-3.5" />
+                            <span>Presentation Deck</span>
+                          </>
+                        ) : (
+                          <>
+                            <BookOpen className="w-3.5 h-3.5" />
+                            <span>Text Lesson</span>
+                          </>
+                        )}
+                      </span>
+                      <span className="text-slate-400 text-[11px] flex items-center gap-1">
+                        <span>·</span>
+                        <span>{previewLesson?.duration || '30 mins'}</span>
+                      </span>
+                      <span className="px-2.5 py-1 rounded-md bg-slate-100 text-slate-700 font-semibold text-[11px] flex items-center gap-1">
+                        <Eye className="w-3.5 h-3.5 text-slate-500" />
+                        <span>Interactive Trainee Experience</span>
+                      </span>
+                    </div>
+
+                    {/* Lesson Title & Heading */}
+                    <div>
+                      <h2 className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight">
+                        {previewLesson?.title || 'Numerical models for track prediction'}
+                      </h2>
+                      {previewLesson?.contentHeading && (
+                        <h3 className="text-sm font-semibold text-blue-600 mt-1">
+                          {previewLesson.contentHeading}
+                        </h3>
+                      )}
+                    </div>
+
+                    {/* Content View Based on Type */}
+                    {previewLesson?.type === 'video' ? (
+                      <div className="space-y-3">
+                        <div className="w-full aspect-video rounded-2xl bg-slate-950 flex flex-col items-center justify-center text-white p-6 shadow-md border border-slate-800">
+                          <div className="w-16 h-16 rounded-full bg-blue-600/90 hover:bg-blue-600 text-white flex items-center justify-center shadow-lg transition-transform hover:scale-105 cursor-pointer mb-3">
+                            <Play className="w-7 h-7 fill-white translate-x-0.5" />
+                          </div>
+                          <p className="text-sm font-semibold text-slate-200">
+                            Video Lecture Player
+                          </p>
+                          <p className="text-xs text-slate-400 mt-1">
+                            {previewLesson?.title} · {previewLesson?.duration || '15 mins'}
+                          </p>
+                        </div>
+                      </div>
+                    ) : previewLesson?.type === 'presentation' ? (
+                      <div className="w-full aspect-video rounded-2xl bg-slate-900 flex flex-col items-center justify-center text-white p-6 border border-slate-800">
+                        <Presentation className="w-12 h-12 text-blue-400 mb-2" />
+                        <p className="text-sm font-bold text-slate-200">Interactive Slide Viewer</p>
+                        <p className="text-xs text-slate-400 mt-1">
+                          Slide Deck: {previewLesson?.title}.pptx
+                        </p>
+                      </div>
+                    ) : previewLesson?.type === 'quiz' ? (
+                      <div className="p-5 rounded-2xl bg-amber-50/60 border border-amber-200 space-y-3">
+                        <div className="flex items-center gap-2 text-amber-800 font-bold text-sm">
+                          <HelpCircle className="w-5 h-5 text-amber-600" />
+                          <span>Interactive Trainee Quiz Module</span>
+                        </div>
+                        <p className="text-xs text-amber-900 leading-relaxed">
+                          Trainees will be presented with the configured multiple choice and scenario questions. Answers will be graded automatically upon completion.
+                        </p>
+                      </div>
+                    ) : (
+                      /* Rich Text Reading Layout */
+                      <div className="prose prose-sm max-w-none text-slate-700 leading-relaxed space-y-3 pt-2 border-t border-slate-100">
+                        <p className="whitespace-pre-line text-sm sm:text-base leading-relaxed text-slate-700">
+                          {previewLesson?.contentBody ||
+                            'Numerical Weather Prediction (NWP) models are used to estimate the future track of a tropical cyclone by solving the governing equations of atmospheric motion. These models assimilate observational data and generate forecast guidance at different lead times.'}
+                        </p>
+                      </div>
+                    )}
+
+                    {/* Key Takeaways Card */}
+                    {previewLesson?.keyTakeaways && previewLesson.keyTakeaways.length > 0 && (
+                      <div className="p-4 sm:p-5 rounded-2xl bg-blue-50/70 border border-blue-200/80 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+                        <div className="flex-1 space-y-2">
+                          <div className="flex items-center gap-1.5 text-xs font-bold text-blue-700">
+                            <Sparkles className="w-4 h-4 text-blue-600" />
+                            <span>Key takeaways</span>
+                          </div>
+                          <ul className="space-y-1 text-xs text-slate-700 list-disc pl-5">
+                            {previewLesson.keyTakeaways.map((point, idx) => (
+                              <li key={idx} className="leading-relaxed">
+                                {point}
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+                        <div className="w-28 h-20 rounded-xl bg-gradient-to-br from-blue-100 to-blue-200/80 grid place-items-center shrink-0 border border-blue-200 shadow-2xs">
+                          <Sparkles className="w-8 h-8 text-blue-600" />
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Trainee Lesson Navigation Footer */}
+                    <div className="flex items-center justify-between gap-3 pt-4 border-t border-slate-100">
+                      <button
+                        type="button"
+                        disabled={previewModuleIdx === 0 && previewLessonIdx === 0}
+                        onClick={() => {
+                          if (previewLessonIdx > 0) {
+                            setPreviewLessonIdx(previewLessonIdx - 1);
+                          } else if (previewModuleIdx > 0) {
+                            const prevMod = modules[previewModuleIdx - 1];
+                            setPreviewModuleIdx(previewModuleIdx - 1);
+                            setPreviewLessonIdx(prevMod.lessons.length - 1);
+                          }
+                        }}
+                        className={`px-4 py-2 rounded-xl text-xs font-semibold border transition-colors flex items-center gap-1 ${
+                          previewModuleIdx === 0 && previewLessonIdx === 0
+                            ? 'border-slate-200 text-slate-300 cursor-not-allowed bg-slate-50'
+                            : 'border-slate-200 text-slate-700 hover:bg-slate-50 cursor-pointer'
+                        }`}
+                      >
+                        <ChevronLeft className="w-3.5 h-3.5" />
+                        <span>Previous lesson</span>
+                      </button>
+
+                      <span className="text-xs text-slate-500 font-medium hidden sm:inline">
+                        Lesson {previewLessonIdx + 1} of {previewModule?.lessons.length || 1}
+                      </span>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (previewLessonIdx < (previewModule?.lessons.length || 1) - 1) {
+                            setPreviewLessonIdx(previewLessonIdx + 1);
+                          } else if (previewModuleIdx < modules.length - 1) {
+                            setPreviewModuleIdx(previewModuleIdx + 1);
+                            setPreviewLessonIdx(0);
+                          } else {
+                            showToast('Preview: Reached end of the course curriculum.');
+                          }
+                        }}
+                        className="px-5 py-2 rounded-xl text-xs font-semibold bg-blue-600 hover:bg-blue-700 text-white transition-all cursor-pointer flex items-center gap-1 shadow-xs"
+                      >
+                        <span>
+                          {previewModuleIdx === modules.length - 1 &&
+                          previewLessonIdx === (previewModule?.lessons.length || 1) - 1
+                            ? 'Completed ✓'
+                            : 'Next lesson'}
+                        </span>
+                        <ChevronRight className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Right Column: Collapsible Trainee Resource Panel (3 cols) */}
+                  <div className="lg:col-span-3 bg-white rounded-2xl border border-slate-200/90 shadow-2xs overflow-hidden flex flex-col">
+                    {/* Tabs */}
+                    <div className="flex items-center border-b border-slate-200 bg-white">
+                      <button
+                        type="button"
+                        onClick={() => setPreviewTab('materials')}
+                        className={`flex-1 py-3 text-xs font-bold border-b-2 transition-colors cursor-pointer text-center ${
+                          previewTab === 'materials'
+                            ? 'border-blue-600 text-blue-600'
+                            : 'border-transparent text-slate-500 hover:text-slate-800'
+                        }`}
+                      >
+                        Materials
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setPreviewTab('notes')}
+                        className={`flex-1 py-3 text-xs font-bold border-b-2 transition-colors cursor-pointer text-center ${
+                          previewTab === 'notes'
+                            ? 'border-blue-600 text-blue-600'
+                            : 'border-transparent text-slate-500 hover:text-slate-800'
+                        }`}
+                      >
+                        Notes
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setPreviewTab('discussion')}
+                        className={`flex-1 py-3 text-xs font-bold border-b-2 transition-colors cursor-pointer text-center ${
+                          previewTab === 'discussion'
+                            ? 'border-blue-600 text-blue-600'
+                            : 'border-transparent text-slate-500 hover:text-slate-800'
+                        }`}
+                      >
+                        Discussion
+                      </button>
+                    </div>
+
+                    <div className="p-4 space-y-4 text-xs">
+                      {previewTab === 'materials' && (
+                        <div className="space-y-3">
+                          <h3 className="font-bold text-slate-900 text-xs">Lesson Materials</h3>
+                          <p className="text-[11px] text-slate-500">
+                            Downloadable files and reference documents provided by the trainer.
+                          </p>
+                          {previewLesson?.resources && previewLesson.resources.length > 0 ? (
+                            <div className="space-y-2">
+                              {previewLesson.resources.map((res, rIdx) => (
+                                <div
+                                  key={res.id || rIdx}
+                                  className="p-2.5 rounded-xl border border-slate-100 hover:border-slate-200 bg-slate-50 flex items-center justify-between gap-2.5 transition-colors"
+                                >
+                                  <div className="flex items-center gap-2.5 min-w-0">
+                                    <span
+                                      className={`px-1.5 py-0.5 rounded text-[10px] font-bold shrink-0 ${
+                                        res.type === 'pdf'
+                                          ? 'bg-rose-100 text-rose-700'
+                                          : res.type === 'ppt'
+                                          ? 'bg-amber-100 text-amber-700'
+                                          : 'bg-emerald-100 text-emerald-700'
+                                      }`}
+                                    >
+                                      {res.type.toUpperCase()}
+                                    </span>
+                                    <div className="min-w-0">
+                                      <p className="font-semibold text-slate-800 truncate">
+                                        {res.name}
+                                      </p>
+                                      <p className="text-[10px] text-slate-400">{res.size}</p>
+                                    </div>
+                                  </div>
+                                  <button
+                                    type="button"
+                                    onClick={() => showToast(`Preview: Simulated download of ${res.name}`)}
+                                    className="p-1 rounded-md text-slate-400 hover:text-blue-600 hover:bg-white cursor-pointer"
+                                    title="Download file"
+                                  >
+                                    <Download className="w-3.5 h-3.5" />
+                                  </button>
+                                </div>
+                              ))}
+                            </div>
+                          ) : (
+                            <div className="py-6 text-center text-slate-400 text-xs italic">
+                              No attached resources for this lesson.
+                            </div>
+                          )}
+                        </div>
+                      )}
+
+                      {previewTab === 'notes' && (
+                        <div className="space-y-3">
+                          <h3 className="font-bold text-slate-900 text-xs">Personal Trainee Notes</h3>
+                          <textarea
+                            value={previewNotes}
+                            onChange={(e) => setPreviewNotes(e.target.value)}
+                            placeholder="Type notes during lesson study..."
+                            className="w-full h-36 p-2.5 rounded-xl border border-slate-200 text-xs text-slate-800 focus:outline-hidden focus:ring-2 focus:ring-blue-500/20 resize-none font-sans"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => showToast('Notes saved to your study journal.')}
+                            className="w-full py-2 bg-blue-600 hover:bg-blue-700 text-white font-semibold rounded-xl text-xs transition-colors cursor-pointer"
+                          >
+                            Save Note
+                          </button>
+                        </div>
+                      )}
+
+                      {previewTab === 'discussion' && (
+                        <div className="space-y-3">
+                          <h3 className="font-bold text-slate-900 text-xs">Course Discussion</h3>
+                          <div className="p-3 bg-slate-50 rounded-xl text-xs text-slate-600 border border-slate-100">
+                            <p className="font-semibold text-slate-900">Dr. Ravi Menon (Trainer)</p>
+                            <p className="mt-1 text-[11px] leading-relaxed">
+                              Compare multiple ensemble model runs rather than relying exclusively on a single deterministic forecast track.
+                            </p>
+                          </div>
+                          <p className="text-[11px] text-slate-400 italic">
+                            Trainees can ask questions and discuss modules here.
+                          </p>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 };

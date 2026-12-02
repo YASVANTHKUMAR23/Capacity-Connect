@@ -7,7 +7,14 @@ import {
   Body,
   Param,
   UseGuards,
+  UseInterceptors,
+  UploadedFile,
+  BadRequestException,
 } from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
+import { diskStorage } from 'multer';
+import { extname, join } from 'path';
+import { existsSync, mkdirSync } from 'fs';
 import { TrainerService } from './trainer.service';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../../common/guards/roles.guard';
@@ -15,6 +22,26 @@ import { Roles } from '../../common/decorators/roles.decorator';
 import { Role } from '../../common/interfaces/auth.interface';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 
+
+const uploadsDir = join(process.cwd(), 'uploads', 'materials');
+if (!existsSync(uploadsDir)) {
+  mkdirSync(uploadsDir, { recursive: true });
+}
+
+const materialStorage = diskStorage({
+  destination: (req, file, cb) => {
+    cb(null, uploadsDir);
+  },
+  filename: (req, file, cb) => {
+    const uniqueSuffix = `${Date.now()}-${Math.round(Math.random() * 1e9)}`;
+    const ext = extname(file.originalname).toLowerCase();
+    cb(null, `mat-${uniqueSuffix}${ext}`);
+  },
+});
+
+const allowedMimeRegex = /^(application\/pdf|application\/msword|application\/vnd\.openxmlformats-officedocument\.wordprocessingml\.document|application\/vnd\.ms-powerpoint|application\/vnd\.openxmlformats-officedocument\.presentationml\.presentation|application\/vnd\.ms-excel|application\/vnd\.openxmlformats-officedocument\.spreadsheetml\.sheet|video\/mp4|video\/webm|image\/png|image\/jpeg|image\/jpg|application\/zip|application\/x-zip-compressed)$/i;
+
+const allowedExtRegex = /\.(pdf|doc|docx|ppt|pptx|xls|xlsx|mp4|webm|png|jpg|jpeg|zip)$/i;
 @Controller('trainer')
 @UseGuards(JwtAuthGuard, RolesGuard)
 @Roles(Role.TRAINER, Role.ADMIN)
@@ -181,6 +208,39 @@ export class TrainerController {
   @Get('materials')
   async getMaterials(@CurrentUser('userId') trainerId: string) {
     return { success: true, data: await this.trainerService.getMaterials(trainerId) };
+  }
+
+  @Post('materials/upload')
+  @UseInterceptors(
+    FileInterceptor('file', {
+      storage: materialStorage,
+      limits: { fileSize: 500 * 1024 * 1024 }, // 500 MB limit
+      fileFilter: (req, file, cb) => {
+        const ext = extname(file.originalname).toLowerCase();
+        if (!allowedExtRegex.test(ext)) {
+          return cb(
+            new BadRequestException(
+              `Incompatible file extension "${ext}". Allowed: .pdf, .doc, .docx, .ppt, .pptx, .xls, .xlsx, .mp4, .webm, .png, .jpg, .jpeg`,
+            ),
+            false,
+          );
+        }
+        cb(null, true);
+      },
+    }),
+  )
+  async uploadMaterial(
+    @CurrentUser('userId') trainerId: string,
+    @UploadedFile() file: Express.Multer.File,
+    @Body() body: any,
+  ) {
+    if (!file) {
+      throw new BadRequestException('A valid material file is required.');
+    }
+    return {
+      success: true,
+      data: await this.trainerService.uploadMaterialFile(trainerId, file, body),
+    };
   }
 
   @Post('materials')
