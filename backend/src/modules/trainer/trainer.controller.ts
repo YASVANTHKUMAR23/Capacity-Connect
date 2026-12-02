@@ -15,7 +15,8 @@ import {
 } from '@nestjs/common';
 import { Response } from 'express';
 import { FileInterceptor } from '@nestjs/platform-express';
-import { diskStorage } from 'multer';
+import { diskStorage, memoryStorage } from 'multer';
+import { R2StorageService } from '../../storage/r2-storage.service';
 import { extname, join } from 'path';
 import { existsSync, mkdirSync } from 'fs';
 import { TrainerService } from './trainer.service';
@@ -56,7 +57,10 @@ const allowedExtRegex = /\.(pdf|doc|docx|ppt|pptx|xls|xlsx|mp4|mp3|webm|png|jpg|
 @UseGuards(JwtAuthGuard, RolesGuard)
 @Roles(Role.TRAINER, Role.ADMIN)
 export class TrainerController {
-  constructor(private readonly trainerService: TrainerService) {}
+  constructor(
+    private readonly trainerService: TrainerService,
+    private readonly r2Storage: R2StorageService,
+  ) {}
 
   // 1. Dashboard Metrics
   @Get('dashboard')
@@ -309,10 +313,65 @@ export class TrainerController {
     };
   }
 
+  @Post('storage/stage')
+  @UseInterceptors(
+    FileInterceptor('file', {
+      storage: memoryStorage(),
+      limits: { fileSize: 500 * 1024 * 1024 },
+      fileFilter: (req, file, cb) => {
+        const ext = extname(file.originalname).toLowerCase();
+        if (!allowedExtRegex.test(ext)) {
+          return cb(new BadRequestException(`Unsupported file extension: ${ext}`), false);
+        }
+        cb(null, true);
+      },
+    }),
+  )
+  async stageFile(
+    @CurrentUser('id') trainerId: string,
+    @UploadedFile() file: Express.Multer.File,
+  ) {
+    if (!file) throw new BadRequestException('No file provided');
+    const staged = await this.r2Storage.stageUpload(
+      file.buffer,
+      file.originalname,
+      file.mimetype,
+      trainerId,
+    );
+    return {
+      success: true,
+      data: {
+        ...staged,
+        originalName: file.originalname,
+        mimeType: file.mimetype,
+        previewUrl: `/api/v1/trainer/storage/object?key=${encodeURIComponent(staged.stagingKey)}`,
+      },
+    };
+  }
+
+  @Get('storage/object')
+  async getStorageObject(
+    @Query('key') key: string,
+    @Res() res: any,
+  ) {
+    if (!key || key.includes('..')) {
+      throw new BadRequestException('Invalid storage key');
+    }
+    const signed = await this.r2Storage.getSignedDownloadUrl(key, 300);
+    if (signed) {
+      return res.redirect(signed);
+    }
+    const stream = await this.r2Storage.getObjectStream(key);
+    if (!stream) {
+      throw new BadRequestException('Object not found');
+    }
+    stream.pipe(res);
+  }
+
   @Post('library/upload')
   @UseInterceptors(
     FileInterceptor('file', {
-      storage: materialStorage,
+      storage: memoryStorage(),
       limits: { fileSize: 500 * 1024 * 1024 }, // 500 MB limit
       fileFilter: (req, file, cb) => {
         const ext = extname(file.originalname).toLowerCase();
@@ -359,7 +418,7 @@ export class TrainerController {
   @Patch('library/:id/replace')
   @UseInterceptors(
     FileInterceptor('file', {
-      storage: materialStorage,
+      storage: memoryStorage(),
       limits: { fileSize: 500 * 1024 * 1024 },
       fileFilter: (req, file, cb) => {
         const ext = extname(file.originalname).toLowerCase();
@@ -404,8 +463,13 @@ export class TrainerController {
     @Param('id') id: string,
     @Res() res: Response,
   ) {
-    const fileInfo = await this.trainerService.getLibraryFileForDownload(trainerId, role, id);
-    res.download(fileInfo.filePath, fileInfo.fileName);
+    const fileInfo: any = await this.trainerService.getLibraryFileForDownload(trainerId, role, id);
+    if (fileInfo.stream) {
+      res.setHeader('Content-Disposition', `attachment; filename="${encodeURIComponent(fileInfo.fileName)}"`);
+      if (fileInfo.mimeType) res.setHeader('Content-Type', fileInfo.mimeType);
+      return fileInfo.stream.pipe(res);
+    }
+    return res.download(fileInfo.filePath, fileInfo.fileName);
   }
 
   @Post('library/:id/view')

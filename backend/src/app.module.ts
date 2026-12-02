@@ -5,6 +5,7 @@ import { APP_GUARD, APP_FILTER } from '@nestjs/core';
 
 import { configuration } from './config/configuration';
 import { DatabaseModule } from './database/database.module';
+import { StorageModule } from './storage/storage.module';
 import { AuthModule } from './modules/auth/auth.module';
 import { UsersModule } from './modules/users/users.module';
 import { RolesModule } from './modules/roles/roles.module';
@@ -24,6 +25,7 @@ import { HttpLoggerMiddleware } from './common/middleware/http-logger.middleware
       isGlobal: true,
       load: [configuration],
     }),
+    StorageModule,
     ThrottlerModule.forRoot([
       {
         ttl: 60000,

@@ -245,6 +245,28 @@ export const trainerApi = {
     return res.data!;
   },
 
+  async stageFile(file: File): Promise<{ stagingKey: string; previewUrl: string; sha256: string; size: number }> {
+    const baseUrl = import.meta.env.VITE_API_BASE_URL || 'http://localhost:3000/api/v1';
+    const token = getAccessToken();
+    const formData = new FormData();
+    formData.append('file', file);
+    const res = await fetch(`${baseUrl}/trainer/storage/stage`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+      body: formData,
+    });
+    const json = await res.json();
+    if (!res.ok || !json?.data?.previewUrl) {
+      throw new Error(json?.message || 'File staging upload failed');
+    }
+    const apiOrigin = baseUrl.replace(/\/api(\/v1)?\/?$/, '');
+    return {
+      ...json.data,
+      previewUrl: `${apiOrigin}${json.data.previewUrl}`,
+    };
+  },
+
   uploadLibraryWithProgress(
     formData: FormData,
     onProgress?: (pct: number) => void,

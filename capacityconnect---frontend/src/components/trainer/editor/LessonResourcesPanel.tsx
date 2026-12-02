@@ -9,6 +9,8 @@ import {
   FileSpreadsheet,
   FileCheck,
 } from 'lucide-react';
+import { trainerApi } from '../../../services/trainerApi';
+import { getAccessToken } from '../../../services/authApi';
 
 export interface LessonResourceFile {
   id: string;
@@ -22,6 +24,9 @@ export interface LessonResourceFile {
 interface LessonResourcesPanelProps {
   resources: LessonResourceFile[];
   lessonType: string;
+  courseId?: string | null;
+  moduleId?: string | null;
+  lessonTitle?: string;
   onChange: (resources: LessonResourceFile[]) => void;
   showToast: (msg: string) => void;
 }
@@ -29,6 +34,9 @@ interface LessonResourcesPanelProps {
 export const LessonResourcesPanel: React.FC<LessonResourcesPanelProps> = ({
   resources,
   lessonType,
+  courseId,
+  moduleId,
+  lessonTitle,
   onChange,
   showToast,
 }) => {
@@ -53,57 +61,110 @@ export const LessonResourcesPanel: React.FC<LessonResourcesPanelProps> = ({
     }
   };
 
-  const handleNativeFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleNativeFileSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
 
     // Validate size (max 50MB)
     if (file.size > 50 * 1024 * 1024) {
       showToast('File size exceeds 50MB limit.');
+      if (fileInputRef.current) fileInputRef.current.value = '';
+      return;
+    }
+
+    if (!courseId) {
+      showToast('Please save the course as a draft first before uploading course book files.');
+      if (fileInputRef.current) fileInputRef.current.value = '';
       return;
     }
 
     const ext = file.name.split('.').pop()?.toLowerCase() || 'pdf';
     let fileType: LessonResourceFile['type'] = 'pdf';
-    if (ext === 'ppt' || ext === 'pptx') fileType = 'ppt';
-    else if (ext === 'xls' || ext === 'xlsx') fileType = 'xls';
-    else if (ext === 'mp4' || ext === 'webm') fileType = 'mp4';
-    else if (ext === 'doc' || ext === 'docx') fileType = 'doc';
+    let formatLabel = 'PDF Document';
+    if (ext === 'ppt' || ext === 'pptx') {
+      fileType = 'ppt';
+      formatLabel = 'PowerPoint Presentation';
+    } else if (ext === 'xls' || ext === 'xlsx') {
+      fileType = 'xls';
+      formatLabel = 'Excel Spreadsheet';
+    } else if (ext === 'mp4' || ext === 'webm') {
+      fileType = 'mp4';
+      formatLabel = 'Video';
+    } else if (ext === 'doc' || ext === 'docx') {
+      fileType = 'doc';
+      formatLabel = 'Word Document';
+    }
 
-    setUploadProgress(15);
-    const interval = setInterval(() => {
-      setUploadProgress((prev) => {
-        if (prev === null) return null;
-        if (prev >= 100) {
-          clearInterval(interval);
-          const objectUrl = URL.createObjectURL(file);
-          const newRes: LessonResourceFile = {
-            id: `res-${Date.now()}-${Math.random().toString(36).substr(2, 4)}`,
-            name: file.name,
-            type: fileType,
-            size: `${(file.size / (1024 * 1024)).toFixed(1)} MB`,
-            url: objectUrl,
-            uploadedAt: 'Today',
-          };
-          onChange([...resources, newRes]);
-          showToast(`Attached "${file.name}" to lesson.`);
-          return null;
-        }
-        return prev + 35;
+    setUploadProgress(5);
+    try {
+      const formData = new FormData();
+      formData.append('file', file);
+      formData.append('title', file.name.replace(/\.[^/.]+$/, ''));
+      formData.append('collection', 'COURSE_BOOK');
+      formData.append('courseId', courseId);
+      if (moduleId) formData.append('moduleId', moduleId);
+      if (lessonTitle) formData.append('topicTitle', lessonTitle);
+      formData.append('format', formatLabel);
+      formData.append('category', 'Course Book');
+
+      const uploaded = await trainerApi.uploadLibraryWithProgress(formData, (pct) => {
+        setUploadProgress(pct);
       });
-    }, 120);
 
-    // Reset input
-    if (fileInputRef.current) fileInputRef.current.value = '';
+      const newRes: LessonResourceFile = {
+        id: uploaded.id,
+        name: uploaded.fileName || file.name,
+        type: fileType,
+        size: uploaded.size || `${(file.size / (1024 * 1024)).toFixed(1)} MB`,
+        url: uploaded.url,
+        uploadedAt: 'Today',
+      };
+      onChange([...resources, newRes]);
+      showToast(`Uploaded "${file.name}" to Course Book.`);
+    } catch (err: any) {
+      showToast(err?.message || `Failed to upload "${file.name}".`);
+    } finally {
+      setUploadProgress(null);
+      if (fileInputRef.current) fileInputRef.current.value = '';
+    }
   };
 
-  const handleDelete = (id: string, name: string) => {
-    onChange(resources.filter((r) => r.id !== id));
-    showToast(`Removed "${name}".`);
+  const handleDelete = async (id: string, name: string) => {
+    try {
+      if (!id.startsWith('res-')) {
+        await trainerApi.deleteLibraryItem(id);
+      }
+      onChange(resources.filter((r) => r.id !== id));
+      showToast(`Removed "${name}".`);
+    } catch (err: any) {
+      showToast(err?.message || `Failed to remove "${name}".`);
+    }
   };
 
   const handleDownload = (res: LessonResourceFile) => {
     showToast(`Downloading certified file "${res.name}"...`);
+    const token = getAccessToken();
+    if (!res.id.startsWith('res-')) {
+      const baseUrl = import.meta.env.VITE_API_BASE_URL || 'http://localhost:3000/api/v1';
+      fetch(`${baseUrl}/trainer/library/${res.id}/download`, {
+        credentials: 'include',
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      })
+        .then((r) => {
+          if (!r.ok) throw new Error('Download failed');
+          return r.blob();
+        })
+        .then((blob) => {
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = res.name;
+          a.click();
+          URL.revokeObjectURL(url);
+        })
+        .catch(() => showToast(`Failed to download "${res.name}".`));
+      return;
+    }
     if (res.url) {
       const a = document.createElement('a');
       a.href = res.url;

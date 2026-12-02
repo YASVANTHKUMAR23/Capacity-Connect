@@ -103,40 +103,50 @@ export const DocumentLessonEditor: React.FC<DocumentLessonEditorProps> = ({
       )}
 
       {/* Document Card Preview */}
-      <div className="p-5 bg-white border border-slate-200/90 rounded-xl shadow-2xs space-y-4">
-        <div className="flex items-start justify-between">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-rose-50 border border-rose-200 text-rose-600 flex items-center justify-center font-bold text-xs uppercase">
-              PDF
+      {documentName || documentUrl ? (
+        <div className="p-5 bg-white border border-slate-200/90 rounded-xl shadow-2xs space-y-4">
+          <div className="flex items-start justify-between">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-xl bg-rose-50 border border-rose-200 text-rose-600 flex items-center justify-center font-bold text-xs uppercase">
+                PDF
+              </div>
+              <div>
+                <h4 className="text-sm font-bold text-slate-900">{documentName}</h4>
+                <p className="text-xs text-slate-400">
+                  {fileSize} · Ministry of Earth Sciences Official Document
+                </p>
+              </div>
             </div>
-            <div>
-              <h4 className="text-sm font-bold text-slate-900">{documentName}</h4>
-              <p className="text-xs text-slate-400">
-                {fileSize} · Ministry of Earth Sciences Official Document
-              </p>
-            </div>
+            <button
+              type="button"
+              onClick={() => showToast(`Downloading ${documentName}...`)}
+              className="px-3 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 text-xs font-semibold text-slate-700 flex items-center gap-1.5 cursor-pointer shadow-2xs"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>Download Original</span>
+            </button>
           </div>
-          <button
-            type="button"
-            onClick={() => showToast(`Downloading ${documentName}...`)}
-            className="px-3 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 text-xs font-semibold text-slate-700 flex items-center gap-1.5 cursor-pointer shadow-2xs"
-          >
-            <Download className="w-3.5 h-3.5" />
-            <span>Download Original</span>
-          </button>
-        </div>
 
-        {/* Embedded document preview frame / reader */}
-        <div className="h-64 rounded-xl bg-slate-100 border border-slate-200/80 p-6 flex flex-col justify-center items-center text-center space-y-2">
-          <FileCheck className="w-10 h-10 text-emerald-600" />
-          <h5 className="text-xs font-bold text-slate-800">
-            Verified Document Embedded
-          </h5>
-          <p className="text-[11px] text-slate-500 max-w-sm">
-            Trainees will be able to view and scroll through this standard operating procedure within the integrated course viewer.
+          {/* Embedded document preview frame / reader */}
+          <div className="h-64 rounded-xl bg-slate-100 border border-slate-200/80 p-6 flex flex-col justify-center items-center text-center space-y-2">
+            <FileCheck className="w-10 h-10 text-emerald-600" />
+            <h5 className="text-xs font-bold text-slate-800">
+              Verified Document Embedded
+            </h5>
+            <p className="text-[11px] text-slate-500 max-w-sm">
+              Trainees will be able to view and scroll through this standard operating procedure within the integrated course viewer.
+            </p>
+          </div>
+        </div>
+      ) : (
+        <div className="p-8 bg-white border border-dashed border-slate-200 rounded-xl flex flex-col items-center justify-center text-center space-y-2">
+          <FileText className="w-8 h-8 text-slate-300" />
+          <h5 className="text-xs font-semibold text-slate-700">No document uploaded yet</h5>
+          <p className="text-[11px] text-slate-400 max-w-sm">
+            Click &quot;Upload PDF / DOC&quot; above to attach an official document to this lesson.
           </p>
         </div>
-      </div>
+      )}
     </div>
   );
 };

@@ -9,6 +9,7 @@ import { createHash } from 'crypto';
 import { createReadStream, promises as fsPromises } from 'fs';
 import { join } from 'path';
 import { PrismaService } from '../../database/prisma.service';
+import { R2StorageService } from '../../storage/r2-storage.service';
 import {
   AssessmentStatus,
   AssessmentType,
@@ -28,7 +29,10 @@ import { LibraryQueryDto, UpdateLibraryItemDto } from './dto/library.dto';
 
 @Injectable()
 export class TrainerService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly r2Storage: R2StorageService,
+  ) {}
 
   // Resolve trainer's courses or all courses if trainer has no specific courses yet
   private async getTrainerCourseIds(trainerId: string): Promise<string[]> {
@@ -152,6 +156,14 @@ export class TrainerService {
       orderBy: { updatedAt: 'desc' },
     });
 
+    const courseMaterials = await this.prisma.learningMaterial.findMany({
+      where: {
+        courseId: { in: courseIds },
+        collection: MaterialCollection.COURSE_BOOK,
+      },
+      orderBy: { createdAt: 'asc' },
+    });
+
     return courses.map((c) => {
       const enrolled = c.enrollments.length;
       const completed = c.enrollments.filter((e) => e.status === 'COMPLETED').length;
@@ -159,7 +171,7 @@ export class TrainerService {
       const avgRating =
         c.reviews.length > 0
           ? Number((c.reviews.reduce((s, r) => s + r.rating, 0) / c.reviews.length).toFixed(1))
-          : 4.8;
+          : 0;
 
       return {
         id: c.id,
@@ -173,6 +185,8 @@ export class TrainerService {
         status: c.status === CourseStatus.ACTIVE ? 'Active' : c.status === CourseStatus.ARCHIVED ? 'Archived' : 'Draft',
         lastUpdated: c.updatedAt.toISOString().split('T')[0],
         description: c.description || '',
+        thumbnailUrl: c.imageUrl || null,
+        imageUrl: c.imageUrl || null,
         level: c.level || 'Intermediate',
         duration: c.duration || '4 Weeks',
         modulesCount: c.modules.length,
@@ -192,7 +206,7 @@ export class TrainerService {
               title: l.title,
               type: l.contentType ? l.contentType.toLowerCase() : 'video',
               duration: `${l.durationMinutes || 30} mins`,
-              completedCount: Math.floor(enrolled * 0.85),
+              completedCount: completed,
               contentBody: parsedMeta ? parsedMeta.text : l.description || '',
               contentHeading: parsedMeta?.heading || l.title,
               blocks: parsedMeta?.blocks,
@@ -200,7 +214,24 @@ export class TrainerService {
               takeawaysItems: parsedMeta?.takeawaysItems,
               takeawayCards: parsedMeta?.takeawayCards,
               quizConfig: parsedMeta?.quizConfig,
-              resources: parsedMeta?.resources,
+              resources: (() => {
+                const dbMats = courseMaterials.filter(
+                  (mat) =>
+                    mat.courseId === c.id &&
+                    mat.moduleId === m.id &&
+                    (!mat.topicTitle || mat.topicTitle === l.title || l.sequenceNumber === 1),
+                );
+                return dbMats.map((mat) => {
+                  const fmt = (mat.fileFormat || 'pdf').toLowerCase();
+                  return {
+                    id: mat.id,
+                    name: mat.fileName || mat.title,
+                    type: fmt.includes('ppt') ? 'ppt' : fmt.includes('xls') ? 'xls' : fmt.includes('mp4') || fmt.includes('video') ? 'mp4' : fmt.includes('doc') ? 'doc' : 'pdf',
+                    size: mat.fileSize || '0 KB',
+                    url: mat.fileUrl,
+                  };
+                });
+              })(),
               videoUrl: parsedMeta?.videoUrl || l.contentUrl,
               presentationUrl: parsedMeta?.presentationUrl || l.contentUrl,
               presentationFileName: parsedMeta?.presentationFileName,
@@ -282,11 +313,16 @@ export class TrainerService {
       }
     }
 
+    const generatedCode =
+      data.code ||
+      `MET-${Math.floor(100 + Math.random() * 900)}-${Date.now().toString(36).slice(-4).toUpperCase()}`;
+
     const course = await this.prisma.course.create({
       data: {
-        code: data.code || `MET-${Math.floor(100 + Math.random() * 900)}`,
+        code: generatedCode,
         title: data.title,
         description: data.description || '',
+        imageUrl: data.imageUrl || data.thumbnailUrl || null,
         categoryId: category.id,
         level:
           data.level && data.level.toUpperCase() === 'BEGINNER'
@@ -388,7 +424,9 @@ export class TrainerService {
           ? CourseLevel.ADVANCED
           : CourseLevel.INTERMEDIATE;
     }
-    if (updates.imageUrl !== undefined) dataToUpdate.imageUrl = updates.imageUrl;
+    if (updates.imageUrl !== undefined || updates.thumbnailUrl !== undefined) {
+      dataToUpdate.imageUrl = updates.imageUrl ?? updates.thumbnailUrl;
+    }
     if (updates.status) {
       dataToUpdate.status = updates.status === 'Active' ? CourseStatus.ACTIVE : updates.status === 'Archived' ? CourseStatus.ARCHIVED : CourseStatus.DRAFT;
     }
@@ -406,80 +444,128 @@ export class TrainerService {
       dataToUpdate.categoryId = cat.id;
     }
 
-    // Sync modules and lessons if supplied in updates
+    // Safe ID-based reconciliation for modules and lessons (preserves LessonProgress & Assessment links)
     if (updates.modules && Array.isArray(updates.modules)) {
-      // Find existing modules to delete
-      const existingMods = await this.prisma.courseModule.findMany({ where: { courseId: id }, select: { id: true } });
-      if (existingMods.length > 0) {
-        const modIds = existingMods.map((m) => m.id);
+      const existingMods = await this.prisma.courseModule.findMany({
+        where: { courseId: id },
+        include: { lessons: { select: { id: true } } },
+      });
+      const existingModIds = new Set(existingMods.map((m) => m.id));
+      const incomingModIds = new Set(
+        updates.modules.map((m: any) => m.id).filter((mid: any) => mid && existingModIds.has(mid)),
+      );
+
+      // Delete only modules that were explicitly removed
+      const modIdsToDelete = existingMods.filter((m) => !incomingModIds.has(m.id)).map((m) => m.id);
+      if (modIdsToDelete.length > 0) {
         await this.prisma.lessonProgress.deleteMany({
-          where: { lesson: { moduleId: { in: modIds } } },
+          where: { lesson: { moduleId: { in: modIdsToDelete } } },
         });
         await this.prisma.courseLesson.deleteMany({
-          where: { moduleId: { in: modIds } },
+          where: { moduleId: { in: modIdsToDelete } },
         });
         await this.prisma.courseModule.deleteMany({
-          where: { id: { in: modIds } },
+          where: { id: { in: modIdsToDelete } },
         });
       }
 
-      // Prepare modules and lessons to create in batches or nested
-      const modulesCreate: any[] = [];
-      for (let mIdx = 0; mIdx < updates.modules.length; mIdx++) {
-        const modData = updates.modules[mIdx];
-        const lessonsCreate: any[] = [];
-
-        if (modData.lessons && Array.isArray(modData.lessons)) {
-          for (let lIdx = 0; lIdx < modData.lessons.length; lIdx++) {
-            const lesData = modData.lessons[lIdx];
-            let descPayload = lesData.description || lesData.contentBody || '';
-            if (lesData.blocks || lesData.takeawaysItems || lesData.takeawayCards || lesData.quizConfig || lesData.resources) {
-              try {
-                descPayload = JSON.stringify({
-                  text: lesData.description || lesData.contentBody || '',
-                  heading: lesData.contentHeading || lesData.heading || '',
-                  blocks: lesData.blocks,
-                  takeaways: lesData.keyTakeaways || lesData.takeaways,
-                  takeawaysItems: lesData.takeawaysItems,
-                  takeawayCards: lesData.takeawayCards,
-                  quizConfig: lesData.quizConfig,
-                  resources: lesData.resources,
-                  videoUrl: lesData.videoUrl,
-                  presentationUrl: lesData.presentationUrl,
-                  presentationFileName: lesData.presentationFileName,
-                  documentUrl: lesData.documentUrl,
-                  documentFileName: lesData.documentFileName,
-                });
-              } catch (e) {
-                descPayload = lesData.description || lesData.contentBody || '';
-              }
-            }
-
-            lessonsCreate.push({
-              title: lesData.title || `Lesson ${lIdx + 1}`,
-              description: descPayload,
-              contentType: (lesData.type || 'DOCUMENT').toUpperCase(),
-              contentUrl: lesData.videoUrl || lesData.presentationUrl || lesData.documentUrl || null,
-              durationMinutes: parseInt(lesData.duration) || 30,
-              sequenceNumber: lIdx + 1,
+      const buildLessonPayload = (lesData: any, lIdx: number) => {
+        let descPayload = lesData.description || lesData.contentBody || '';
+        if (lesData.blocks || lesData.takeawaysItems || lesData.takeawayCards || lesData.quizConfig || lesData.resources) {
+          try {
+            descPayload = JSON.stringify({
+              text: lesData.description || lesData.contentBody || '',
+              heading: lesData.contentHeading || lesData.heading || '',
+              blocks: lesData.blocks,
+              takeaways: lesData.keyTakeaways || lesData.takeaways,
+              takeawaysItems: lesData.takeawaysItems,
+              takeawayCards: lesData.takeawayCards,
+              quizConfig: lesData.quizConfig,
+              resources: lesData.resources,
+              videoUrl: lesData.videoUrl,
+              presentationUrl: lesData.presentationUrl,
+              presentationFileName: lesData.presentationFileName,
+              documentUrl: lesData.documentUrl,
+              documentFileName: lesData.documentFileName,
             });
+          } catch (e) {
+            descPayload = lesData.description || lesData.contentBody || '';
           }
         }
-
-        modulesCreate.push({
-          title: modData.title || `Module ${mIdx + 1}`,
-          description: modData.description || '',
-          sequenceNumber: mIdx + 1,
-          durationMinutes: 120,
-          lessons: {
-            create: lessonsCreate,
-          },
-        });
-      }
-
-      dataToUpdate.modules = {
-        create: modulesCreate,
+        return {
+          title: lesData.title || `Lesson ${lIdx + 1}`,
+          description: descPayload,
+          contentType: (lesData.type || 'DOCUMENT').toUpperCase(),
+          contentUrl: lesData.videoUrl || lesData.presentationUrl || lesData.documentUrl || null,
+          durationMinutes: parseInt(lesData.duration) || 30,
+          sequenceNumber: lIdx + 1,
+        };
       };
+
+      for (let mIdx = 0; mIdx < updates.modules.length; mIdx++) {
+        const modData = updates.modules[mIdx];
+        const incomingLessons = Array.isArray(modData.lessons) ? modData.lessons : [];
+
+        if (modData.id && existingModIds.has(modData.id)) {
+          await this.prisma.courseModule.update({
+            where: { id: modData.id },
+            data: {
+              title: modData.title || `Module ${mIdx + 1}`,
+              description: modData.description || '',
+              sequenceNumber: mIdx + 1,
+            },
+          });
+
+          const existingMod = existingMods.find((m) => m.id === modData.id);
+          const existingLessonIds = new Set((existingMod?.lessons || []).map((l) => l.id));
+          const incomingLessonIds = new Set(
+            incomingLessons.map((l: any) => l.id).filter((lid: any) => lid && existingLessonIds.has(lid)),
+          );
+          const lessonIdsToDelete = (existingMod?.lessons || [])
+            .filter((l) => !incomingLessonIds.has(l.id))
+            .map((l) => l.id);
+
+          if (lessonIdsToDelete.length > 0) {
+            await this.prisma.lessonProgress.deleteMany({
+              where: { lessonId: { in: lessonIdsToDelete } },
+            });
+            await this.prisma.courseLesson.deleteMany({
+              where: { id: { in: lessonIdsToDelete } },
+            });
+          }
+
+          for (let lIdx = 0; lIdx < incomingLessons.length; lIdx++) {
+            const lesData = incomingLessons[lIdx];
+            const payload = buildLessonPayload(lesData, lIdx);
+            if (lesData.id && existingLessonIds.has(lesData.id)) {
+              await this.prisma.courseLesson.update({
+                where: { id: lesData.id },
+                data: payload,
+              });
+            } else {
+              await this.prisma.courseLesson.create({
+                data: {
+                  ...payload,
+                  moduleId: modData.id,
+                },
+              });
+            }
+          }
+        } else {
+          await this.prisma.courseModule.create({
+            data: {
+              courseId: id,
+              title: modData.title || `Module ${mIdx + 1}`,
+              description: modData.description || '',
+              sequenceNumber: mIdx + 1,
+              durationMinutes: 120,
+              lessons: {
+                create: incomingLessons.map((lesData: any, lIdx: number) => buildLessonPayload(lesData, lIdx)),
+              },
+            },
+          });
+        }
+      }
     }
 
     const updated = await this.prisma.course.update({
@@ -548,18 +634,9 @@ export class TrainerService {
     const existingModulesCount = await this.prisma.courseModule.count({ where: { courseId } });
     const moduleSequence = existingModulesCount + 1;
 
-    // Automatically ensure the first lesson is created if lessons are empty or not provided
+    // Do not auto-create placeholder lessons when creating an empty module
     const lessonsToCreate =
-      moduleData.lessons && moduleData.lessons.length > 0
-        ? moduleData.lessons
-        : [
-            {
-              title: `${moduleData.title || `Module ${moduleSequence}`} - Overview & Core Concepts`,
-              type: 'text',
-              duration: '30 mins',
-              contentBody: 'Enter comprehensive operational lesson notes here.',
-            },
-          ];
+      moduleData.lessons && moduleData.lessons.length > 0 ? moduleData.lessons : [];
 
     const createdModule = await this.prisma.courseModule.create({
       data: {
@@ -2025,7 +2102,9 @@ export class TrainerService {
       }
     }
 
-    const fileHash = await this.computeFileSha256(file.path);
+    const fileHash = file.buffer
+      ? createHash('sha256').update(file.buffer).digest('hex')
+      : await this.computeFileSha256(file.path);
 
     // Scoped SHA-256 duplicate check: only within the same courseId + collection
     const duplicate = await this.prisma.learningMaterial.findFirst({
@@ -2036,7 +2115,7 @@ export class TrainerService {
       },
     });
     if (duplicate) {
-      await this.safeUnlink(file.path);
+      if (file.path) await this.safeUnlink(file.path);
       const colLabel = collection === MaterialCollection.COURSE_BOOK ? 'Course Book' : 'Trainer Library';
       throw new ConflictException(
         `Duplicate file detected: identical file content already exists as "${duplicate.title}" in this course's ${colLabel}.`,
@@ -2060,7 +2139,14 @@ export class TrainerService {
             .filter(Boolean)
       : [];
 
-    const fileUrl = `/uploads/materials/${file.filename}`;
+    const safeName = this.r2Storage.sanitizeFilename(file.originalname);
+    const objectKey = `library/${courseId}/${Date.now()}-${safeName}`;
+    if (file.buffer) {
+      await this.r2Storage.uploadBuffer(objectKey, file.buffer, file.mimetype || 'application/octet-stream');
+    } else {
+      throw new BadRequestException('File buffer missing; Neon Object Storage upload requires memory buffer.');
+    }
+    const fileUrl = `neon://${objectKey}`;
 
     try {
       const created = await this.prisma.learningMaterial.create({
@@ -2245,6 +2331,19 @@ export class TrainerService {
       where: { id },
       data: { downloads: { increment: 1 } },
     });
+
+    if (material.fileUrl.startsWith('neon://')) {
+      const key = material.fileUrl.replace('neon://', '');
+      const stream = await this.r2Storage.getObjectStream(key);
+      if (!stream) {
+        throw new NotFoundException(`Object ${key} not found in Neon Object Storage`);
+      }
+      return {
+        stream,
+        fileName: material.fileName || `${material.title}.${material.fileFormat.toLowerCase()}`,
+        mimeType: material.mimeType || 'application/octet-stream',
+      };
+    }
 
     const filename = material.fileUrl.replace('/uploads/materials/', '');
     const filePath = join(process.cwd(), 'uploads', 'materials', filename);

@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { trainerApi } from '../../services/trainerApi';
 import {
   ArrowLeft,
   ArrowRight,
@@ -117,7 +118,7 @@ export const TrainerCreateCourseWizard: React.FC<TrainerCreateCourseWizardProps>
 
   // STEP 1 STATE: Basic Details
   const [courseTitle, setCourseTitle] = useState(
-    initialCourse?.title || 'Cyclone Track Analysis & Dvorak Technique'
+    initialCourse?.title || ''
   );
   const [courseCategory, setCourseCategory] = useState(
     initialCourse?.category || 'Meteorology'
@@ -127,213 +128,59 @@ export const TrainerCreateCourseWizard: React.FC<TrainerCreateCourseWizardProps>
   );
   const [courseLanguage, setCourseLanguage] = useState('English');
   const [shortDescription, setShortDescription] = useState(
-    initialCourse?.description ||
-      'A hands-on training course on cyclone tracking, intensity estimation and the Dvorak technique using satellite and observational data.'
+    initialCourse?.description || ''
   );
-  const [learningObjectives, setLearningObjectives] = useState<string[]>([
-    'Understand the structure and evolution of tropical cyclones.',
-    'Apply the Dvorak technique for intensity estimation.',
-    'Analyze satellite and model data for track forecasting.',
-  ]);
+  const [learningObjectives, setLearningObjectives] = useState<string[]>([]);
   const [newObjective, setNewObjective] = useState('');
   const [isAddingObjective, setIsAddingObjective] = useState(false);
 
   // Thumbnail & Details
   const [thumbnailUrl, setThumbnailUrl] = useState<string>(
-    '/assets/aistudio/Screenshot_2026-10-19_204608_6bbe42ed.png'
+    initialCourse?.thumbnailUrl || (initialCourse as any)?.imageUrl || ''
   );
-  const [durationHours, setDurationHours] = useState(initialCourse?.duration || '24 Hours');
-  const [modulesCount, setModulesCount] = useState(initialCourse?.modulesCount || 6);
+  const [durationHours, setDurationHours] = useState(initialCourse?.duration || '');
+  const [modulesCount, setModulesCount] = useState(initialCourse?.modulesCount || 0);
   const [estimatedLessons, setEstimatedLessons] = useState(
-    initialCourse ? initialCourse.modulesCount * 4 : 24
+    initialCourse?.modules
+      ? initialCourse.modules.reduce((acc: number, m: any) => acc + (m.lessons?.length || 0), 0)
+      : 0
   );
-  const [tags, setTags] = useState<string[]>(['Cyclone', 'Dvorak', 'Satellite', 'Forecasting']);
+  const [tags, setTags] = useState<string[]>([]);
   const [newTagInput, setNewTagInput] = useState('');
   const [isAddingTag, setIsAddingTag] = useState(false);
 
   // STEP 2 STATE: Course Structure & Content
-  const [modules, setModules] = useState<ModuleItem[]>([
-    {
-      id: 'mod-1',
-      code: 'M1',
-      title: 'Introduction to Cyclones',
-      lessonsCount: 4,
-      completed: true,
-      isExpanded: false,
-      lessons: [
-        {
-          id: 'l-1-1',
-          num: '1.1',
-          title: 'Thermodynamics of Tropical Cyclones',
-          type: 'text',
-          duration: '35 mins',
-          completed: true,
-          contentHeading: 'Thermodynamics of Tropical Cyclones',
-          contentBody: 'Examines energy flux from warm sea surfaces and boundary layer convergence fueling cyclogenesis.',
-          keyTakeaways: ['SST > 26.5°C is essential', 'Latent heat release fuels the vortex'],
-          resources: [{ id: 'r-1', name: 'Thermo_Basics.pdf', type: 'pdf', size: '2.1 MB' }],
-        },
-      ],
-    },
-    {
-      id: 'mod-2',
-      code: 'M2',
-      title: 'Meteorological Observations',
-      lessonsCount: 4,
-      completed: true,
-      isExpanded: false,
-      lessons: [
-        {
-          id: 'l-2-1',
-          num: '2.1',
-          title: 'Surface and Buoy Observations in North Indian Ocean',
-          type: 'text',
-          duration: '45 mins',
-          completed: true,
-          contentHeading: 'Surface & Marine Observational Arrays',
-          contentBody: 'Real-time observation integration with RAMA buoys, coastal AWS and ship reports.',
-          keyTakeaways: ['High temporal cadence surface pressure falls indicate vortex proximity.'],
-          resources: [{ id: 'r-2', name: 'Observational_SOP.pdf', type: 'pdf', size: '1.8 MB' }],
-        },
-      ],
-    },
-    {
-      id: 'mod-3',
-      code: 'M3',
-      title: 'Track Forecasting',
-      lessonsCount: 4,
-      completed: false,
-      isExpanded: true,
-      lessons: [
-        {
-          id: 'l-3-1',
-          num: '3.1',
-          title: 'Track forecasting - Overview',
-          type: 'text',
-          duration: '30 mins',
-          completed: true,
-          contentHeading: 'Synoptic Steering & Environmental Flows',
-          contentBody: 'Subtropical ridges and mid-tropospheric steering currents controlling storm transit vectors.',
-          keyTakeaways: ['500 hPa geopotential height contours govern deep-layer steering.'],
-          resources: [{ id: 'r-3-1', name: 'Steering_Flow_Guide.pdf', type: 'pdf', size: '2.4 MB' }],
-        },
-        {
-          id: 'l-3-2',
-          num: '3.2',
-          title: 'Numerical models for track prediction',
-          type: 'text',
-          duration: '45 mins',
+  const [modules, setModules] = useState<ModuleItem[]>(() => {
+    if (initialCourse?.modules && Array.isArray(initialCourse.modules)) {
+      return initialCourse.modules.map((m, idx) => ({
+        id: m.id,
+        code: m.code || 'M' + (idx + 1),
+        title: m.title || 'Module ' + (idx + 1),
+        lessonsCount: m.lessons?.length || 0,
+        completed: false,
+        isExpanded: idx === 0,
+        lessons: (m.lessons || []).map((l, lIdx) => ({
+          id: l.id,
+          num: l.num || (idx + 1) + '.' + (lIdx + 1),
+          title: l.title || 'Untitled Lesson',
+          type: (l.type || 'text').toLowerCase(),
+          duration: l.duration || '15 mins',
           completed: false,
-          contentHeading: 'Numerical models for track prediction',
-          contentBody:
-            'Numerical Weather Prediction (NWP) models are used to estimate the future track of a tropical cyclone by solving the governing equations of atmospheric motion. These models assimilate observational data and generate forecast guidance at different lead times.',
-          keyTakeaways: [
-            'NWP models predict cyclone track, intensity and structure.',
-            'Common models: GFS, ECMWF, HWRF and IMD-GFS.',
-            'Ensemble forecasting helps to quantify uncertainty.',
-          ],
-          resources: [
-            { id: 'r-3-2-a', name: 'NWP_Models_Overview.pdf', type: 'pdf', size: '3.4 MB' },
-            { id: 'r-3-2-b', name: 'Model_Comparison.pptx', type: 'ppt', size: '5.8 MB' },
-            { id: 'r-3-2-c', name: 'Track_Forecast_Data.xlsx', type: 'xls', size: '1.2 MB' },
-          ],
-        },
-        {
-          id: 'l-3-3',
-          num: '3.3',
-          title: 'Ensemble forecasting & uncertainty',
-          type: 'video',
-          duration: '40 mins',
-          locked: true,
-          contentHeading: 'Ensemble Prediction Systems (EPS)',
-          contentBody: 'Probabilistic track cones and strike probability maps derived from GEFS and ECMWF-EPS.',
-          keyTakeaways: ['Ensemble spread indicates forecast confidence horizon.'],
-          resources: [],
-        },
-        {
-          id: 'l-3-4',
-          num: '3.4',
-          title: 'Case study - Recent cyclone',
-          type: 'presentation',
-          duration: '50 mins',
-          locked: true,
-          contentHeading: 'Post-Event Verification of Very Severe Cyclonic Storm',
-          contentBody: 'Operational case breakdown comparing track error envelopes and landfall point verification.',
-          keyTakeaways: ['Multi-model consensus beats single deterministic runs.'],
-          resources: [],
-        },
-      ],
-    },
-    {
-      id: 'mod-4',
-      code: 'M4',
-      title: 'Dvorak Technique',
-      lessonsCount: 4,
-      completed: false,
-      isExpanded: false,
-      lessons: [
-        {
-          id: 'l-4-1',
-          num: '4.1',
-          title: 'Enhanced Infrared (EIR) & T-Number Assignment',
-          type: 'text',
-          duration: '45 mins',
-          contentHeading: 'Dvorak EIR Curve Analysis',
-          contentBody: 'Classification of CDO, curved band, and eye patterns using standardized temperature scales.',
-          keyTakeaways: ['T-number correlates with central pressure and sustained surface winds.'],
-          resources: [{ id: 'r-4-1', name: 'Dvorak_Manual_WMO.pdf', type: 'pdf', size: '4.2 MB' }],
-        },
-      ],
-    },
-    {
-      id: 'mod-5',
-      code: 'M5',
-      title: 'Data Analysis & Interpretation',
-      lessonsCount: 3,
-      completed: false,
-      isExpanded: false,
-      lessons: [
-        {
-          id: 'l-5-1',
-          num: '5.1',
-          title: 'Doppler Radar Radial Velocity & Reflectivity Products',
-          type: 'text',
-          duration: '40 mins',
-          contentHeading: 'Radar Eyewall Structure Interpretation',
-          contentBody: 'Deciphering mesocyclone signatures, velocity doublets, and spiral band rainfall rates.',
-          keyTakeaways: ['DWR provides critical velocity signatures during 24h pre-landfall.'],
-          resources: [],
-        },
-      ],
-    },
-    {
-      id: 'mod-6',
-      code: 'M6',
-      title: 'Assessment & Final Quiz',
-      lessonsCount: 2,
-      completed: false,
-      isExpanded: false,
-      lessons: [
-        {
-          id: 'l-6-1',
-          num: '6.1',
-          title: 'Operational Track Forecast Simulation Test',
-          type: 'quiz',
-          duration: '60 mins',
-          contentHeading: 'Operational Evaluation Assessment',
-          contentBody: 'Comprehensive simulation test requiring trainees to issue track bulletins from raw data.',
-          keyTakeaways: ['Minimum 70% passing score required for competency certification.'],
-          resources: [],
-        },
-      ],
-    },
-  ]);
+          contentHeading: l.contentHeading || l.title || '',
+          contentBody: l.contentBody || '',
+          keyTakeaways: Array.isArray(l.keyTakeaways) ? l.keyTakeaways : [],
+          resources: Array.isArray(l.resources) ? l.resources : [],
+        })),
+      }));
+    }
+    return [];
+  });
 
   // Course Structure Panel Collapse/Expand State
   const [isStructureCollapsed, setIsStructureCollapsed] = useState<boolean>(false);
 
-  const [activeModuleId, setActiveModuleId] = useState<string>('mod-3');
-  const [activeLessonId, setActiveLessonId] = useState<string>('l-3-2');
+  const [activeModuleId, setActiveModuleId] = useState<string>(() => initialCourse?.modules?.[0]?.id || '');
+  const [activeLessonId, setActiveLessonId] = useState<string>(() => initialCourse?.modules?.[0]?.lessons?.[0]?.id || '');
 
   // Interactive Trainee Course Preview Modal State
   const [isPreviewOpen, setIsPreviewOpen] = useState(false);
@@ -727,6 +574,7 @@ export const TrainerCreateCourseWizard: React.FC<TrainerCreateCourseWizardProps>
       id: courseIdToUse || `tc-${Date.now()}`,
       code: initialCourse?.code || `MET-${Math.floor(100 + Math.random() * 900)}`,
       title: courseTitle,
+      imageUrl: thumbnailUrl || null,
       category: courseCategory,
       enrolled: initialCourse?.enrolled || 0,
       completed: initialCourse?.completed || 0,
@@ -1193,13 +1041,22 @@ export const TrainerCreateCourseWizard: React.FC<TrainerCreateCourseWizardProps>
                 </h2>
 
                 {/* Thumbnail Preview Banner */}
-                <div className="relative w-full aspect-16/9 rounded-xl overflow-hidden bg-slate-900 border border-slate-200/90 shadow-2xs group">
-                  <img
-                    src={thumbnailUrl}
-                    alt="Course Thumbnail"
-                    className="w-full h-full object-cover group-hover:scale-102 transition-transform duration-500"
-                  />
-                  <div className="absolute inset-0 bg-gradient-to-t from-slate-900/40 via-transparent to-transparent pointer-events-none" />
+                <div className="relative w-full aspect-16/9 rounded-xl overflow-hidden bg-slate-100 border border-slate-200/90 shadow-2xs group flex items-center justify-center">
+                  {thumbnailUrl ? (
+                    <>
+                      <img
+                        src={thumbnailUrl}
+                        alt="Course Thumbnail"
+                        className="w-full h-full object-cover group-hover:scale-102 transition-transform duration-500"
+                      />
+                      <div className="absolute inset-0 bg-gradient-to-t from-slate-900/40 via-transparent to-transparent pointer-events-none" />
+                    </>
+                  ) : (
+                    <div className="flex flex-col items-center justify-center text-slate-400 text-xs gap-1.5">
+                      <Upload className="w-6 h-6 text-slate-300" />
+                      <span>No thumbnail uploaded</span>
+                    </div>
+                  )}
                 </div>
 
                 {/* Upload & Remove buttons */}
@@ -1211,11 +1068,23 @@ export const TrainerCreateCourseWizard: React.FC<TrainerCreateCourseWizardProps>
                       type="file"
                       accept="image/*"
                       className="hidden"
-                      onChange={(e) => {
-                        if (e.target.files && e.target.files[0]) {
-                          const url = URL.createObjectURL(e.target.files[0]);
-                          setThumbnailUrl(url);
-                          showToast('Thumbnail artwork updated.');
+                      onChange={async (e) => {
+                        const file = e.target.files?.[0];
+                        if (!file) return;
+                        if (!/\.(jpg|jpeg|png)$/i.test(file.name)) {
+                          showToast('Please select a JPG, JPEG, or PNG image.');
+                          return;
+                        }
+                        if (file.size > 5 * 1024 * 1024) {
+                          showToast('Thumbnail image must be under 5 MB.');
+                          return;
+                        }
+                        try {
+                          const staged = await trainerApi.stageFile(file);
+                          setThumbnailUrl(staged.previewUrl);
+                          showToast('Thumbnail uploaded to Neon Object Storage.');
+                        } catch (err: any) {
+                          showToast(err?.message || 'Failed to upload thumbnail.');
                         }
                       }}
                     />
@@ -1223,7 +1092,7 @@ export const TrainerCreateCourseWizard: React.FC<TrainerCreateCourseWizardProps>
                   <button
                     type="button"
                     onClick={() => {
-                      setThumbnailUrl('/assets/aistudio/Screenshot_2026-10-19_204608_6bbe42ed.png');
+                      setThumbnailUrl('');
                       showToast('Thumbnail reset to default.');
                     }}
                     className="py-2.5 px-4 bg-white border border-slate-200/90 hover:bg-rose-50 hover:text-rose-600 text-slate-700 rounded-xl text-xs font-semibold transition-colors flex items-center justify-center gap-2 cursor-pointer shadow-2xs"
@@ -1781,30 +1650,7 @@ export const TrainerCreateCourseWizard: React.FC<TrainerCreateCourseWizardProps>
                     />
                   )}
 
-                  {lessonType === 'document' && (
-                    <DocumentLessonEditor
-                      documentName={activeLesson?.documentFileName || 'Standard_Operating_Procedure.pdf'}
-                      documentUrl={activeLesson?.documentUrl}
-                      fileSize="3.2 MB"
-                      onDocumentChange={(fileName, url, size) => {
-                        setModules((prev) =>
-                          prev.map((m) =>
-                            m.id === activeModuleId
-                              ? {
-                                  ...m,
-                                  lessons: m.lessons.map((l) =>
-                                    l.id === activeLessonId
-                                      ? { ...l, documentFileName: fileName, documentUrl: url }
-                                      : l
-                                  ),
-                                }
-                              : m
-                          )
-                        );
-                      }}
-                      showToast={showToast}
-                    />
-                  )}
+                  
 
                   {lessonType === 'quiz' && (
                     <QuizLessonEditor
@@ -2041,9 +1887,13 @@ export const TrainerCreateCourseWizard: React.FC<TrainerCreateCourseWizardProps>
                     name: r.name,
                     type: r.type as any,
                     size: r.size,
+                    url: (r as any).url,
                   }))
                 }
                 lessonType={lessonType}
+                courseId={activeCourseId || initialCourse?.id}
+                moduleId={activeModuleId}
+                lessonTitle={lessonTitle}
                 onChange={(newRes) => {
                   setModules((prev) =>
                     prev.map((m) =>

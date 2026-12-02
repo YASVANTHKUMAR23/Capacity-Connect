@@ -17,11 +17,59 @@ import { Roles } from '../../common/decorators/roles.decorator';
 import { Role } from '../../common/interfaces/auth.interface';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 
+import { R2StorageService, R2_FREE_TIER_BYTES } from '../../storage/r2-storage.service';
+import { PrismaService } from '../../database/prisma.service';
+
 @Controller('admin')
 @UseGuards(JwtAuthGuard, RolesGuard)
 @Roles(Role.ADMIN)
 export class AdminController {
-  constructor(private readonly adminService: AdminService) {}
+  constructor(
+    private readonly adminService: AdminService,
+    private readonly r2Storage: R2StorageService,
+    private readonly prisma: PrismaService,
+  ) {}
+
+  @Get('storage/usage')
+  async getStorageUsage() {
+    const materials = await this.prisma.learningMaterial.findMany({
+      select: { fileSize: true },
+    });
+    const totalFiles = materials.length;
+    const usedBytes = materials.reduce((sum, m) => {
+      const str = (m.fileSize || '').trim().toUpperCase();
+      const num = parseFloat(str);
+      if (isNaN(num)) return sum;
+      if (str.includes('GB')) return sum + num * 1024 * 1024 * 1024;
+      if (str.includes('MB')) return sum + num * 1024 * 1024;
+      if (str.includes('KB')) return sum + num * 1024;
+      return sum + num;
+    }, 0);
+    const freeAllowanceBytes = R2_FREE_TIER_BYTES;
+    const remainingBytes = Math.max(0, freeAllowanceBytes - usedBytes);
+    const usagePercent = Number(((usedBytes / freeAllowanceBytes) * 100).toFixed(2));
+    const status =
+      usagePercent >= 100
+        ? 'EXHAUSTED'
+        : usagePercent >= 90
+        ? 'CRITICAL'
+        : usagePercent >= 80
+        ? 'WARNING'
+        : 'OK';
+
+    return {
+      success: true,
+      data: {
+        provider: this.r2Storage.getProviderName(),
+        usedBytes,
+        totalFiles,
+        freeAllowanceBytes,
+        remainingBytes,
+        usagePercent,
+        status,
+      },
+    };
+  }
 
   // 1. Announcements
   @Get('announcements')
