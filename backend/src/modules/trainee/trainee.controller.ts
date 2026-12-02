@@ -1,4 +1,6 @@
-import { Body, Controller, Get, Param, Post, Query, Res, UseGuards } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Get, Param, Patch, Post, Put, Query, Res, UploadedFile, UseGuards, UseInterceptors } from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
+import { memoryStorage } from 'multer';
 import { Response } from 'express';
 import { TraineeService } from './trainee.service';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
@@ -14,6 +16,154 @@ import { SubmitAssessmentDto } from './dto/trainee-assessment.dto';
 export class TraineeController {
   constructor(private readonly traineeService: TraineeService) {}
 
+  @Get('onboarding')
+  @Roles(Role.TRAINEE)
+  async getOnboardingState(@CurrentUser('userId') userId: string) {
+    return { success: true, data: await this.traineeService.getOnboardingState(userId) };
+  }
+
+  @Patch('onboarding/step')
+  @Roles(Role.TRAINEE)
+  async saveOnboardingStep(@CurrentUser('userId') userId: string, @Body() body: { step: number }) {
+    return { success: true, data: await this.traineeService.saveOnboardingStep(userId, body.step) };
+  }
+
+  @Put('onboarding/profile')
+  @Roles(Role.TRAINEE)
+  async saveOnboardingProfile(@CurrentUser('userId') userId: string, @Body() body: any) {
+    return { success: true, data: await this.traineeService.saveOnboardingProfile(userId, body) };
+  }
+
+  @Get('onboarding/preassessment')
+  @Roles(Role.TRAINEE)
+  async getOnboardingPreassessment(@CurrentUser('userId') userId: string) {
+    return { success: true, data: await this.traineeService.getOnboardingPreassessment(userId) };
+  }
+
+  @Post('onboarding/preassessment/start')
+  @Roles(Role.TRAINEE)
+  async startOnboardingPreassessment(@CurrentUser('userId') userId: string) {
+    return { success: true, data: await this.traineeService.startOnboardingPreassessment(userId) };
+  }
+
+  @Put('onboarding/preassessment/answers')
+  @Roles(Role.TRAINEE)
+  async saveOnboardingAnswer(@CurrentUser('userId') userId: string, @Body() body: { questionId: string; optionId: string }) {
+    return { success: true, data: await this.traineeService.saveOnboardingAnswer(userId, body) };
+  }
+
+  @Post('onboarding/preassessment/submit')
+  @Roles(Role.TRAINEE)
+  async submitOnboardingPreassessment(@CurrentUser('userId') userId: string, @Body() body: { timeTakenSec: number }) {
+    return { success: true, data: await this.traineeService.submitOnboardingPreassessment(userId, body.timeTakenSec) };
+  }
+
+  @Post('onboarding/complete')
+  @Roles(Role.TRAINEE)
+  async completeOnboarding(@CurrentUser('userId') userId: string) {
+    return { success: true, data: await this.traineeService.completeOnboarding(userId) };
+  }
+
+  @Get('profile')
+  async getProfile(@CurrentUser('userId') userId: string) {
+    return { success: true, data: await this.traineeService.getProfile(userId) };
+  }
+
+  @Put('profile')
+  async updateProfile(@CurrentUser('userId') userId: string, @Body() body: any) {
+    return { success: true, data: await this.traineeService.updateProfile(userId, body) };
+  }
+
+  @Get('certificates')
+  async getCertificates(@CurrentUser('userId') userId: string) {
+    return { success: true, data: await this.traineeService.getCertificates(userId) };
+  }
+
+  @Get('certificates/:id/download')
+  async downloadCertificate(@CurrentUser('userId') userId: string, @Param('id') id: string, @Res() res: Response) {
+    const signedUrl = await this.traineeService.getCertificateDownload(userId, id);
+    return res.redirect(signedUrl);
+  }
+
+  @Post('evidence/upload')
+  @Roles(Role.TRAINEE)
+  @UseInterceptors(FileInterceptor('file', {
+    storage: memoryStorage(),
+    limits: { fileSize: 10 * 1024 * 1024 },
+    fileFilter: (_request, file, callback) => {
+      if (!['application/pdf', 'image/png', 'image/jpeg'].includes(file.mimetype)) {
+        return callback(new BadRequestException('Only PDF, PNG, and JPEG evidence files are accepted.'), false);
+      }
+      callback(null, true);
+    },
+  }))
+  async uploadEvidence(
+    @CurrentUser('userId') userId: string,
+    @UploadedFile() file: Express.Multer.File,
+    @Body() body: { provider?: string; year?: string },
+  ) {
+    return { success: true, data: await this.traineeService.uploadEvidence(userId, body, file) };
+  }
+
+  @Get('evidence/:id/download')
+  async downloadEvidence(@CurrentUser('userId') userId: string, @Param('id') id: string, @Res() res: Response) {
+    const signedUrl = await this.traineeService.getEvidenceDownload(userId, id);
+    return res.redirect(signedUrl);
+  }
+
+  @Get('notifications')
+  async getNotifications(@CurrentUser('userId') userId: string) {
+    return { success: true, data: await this.traineeService.getNotifications(userId) };
+  }
+
+  @Get('competencies')
+  async getCompetencies(@CurrentUser('userId') userId: string) {
+    return { success: true, data: await this.traineeService.getCompetencies(userId) };
+  }
+
+  @Get('study-activity')
+  async getStudyActivity(@CurrentUser('userId') userId: string) {
+    return { success: true, data: await this.traineeService.getStudyActivity(userId) };
+  }
+
+  @Post('study-activity')
+  @Roles(Role.TRAINEE)
+  async recordStudyActivity(
+    @CurrentUser('userId') userId: string,
+    @Body() body: { day: string; hours: number; topic: string },
+  ) {
+    return { success: true, data: await this.traineeService.recordStudyActivity(userId, body) };
+  }
+
+  @Get('mentors')
+  async getMentors() {
+    return { success: true, data: await this.traineeService.getMentors() };
+  }
+
+  @Get('mentor-requests')
+  async getMentorRequests(@CurrentUser('userId') userId: string) {
+    return { success: true, data: await this.traineeService.getMentorRequests(userId) };
+  }
+
+  @Post('mentor-requests')
+  @Roles(Role.TRAINEE)
+  async requestMentorSession(
+    @CurrentUser('userId') userId: string,
+    @Body() body: { mentorId: string; topic: string; notes?: string },
+  ) {
+    return { success: true, data: await this.traineeService.requestMentorSession(userId, body) };
+  }
+
+  @Patch('notifications/read-all')
+  async markAllNotificationsRead(@CurrentUser('userId') userId: string) {
+    return { success: true, data: await this.traineeService.markAllNotificationsRead(userId) };
+  }
+
+  @Patch('notifications/:id/read')
+  async markNotificationRead(@CurrentUser('userId') userId: string, @Param('id') id: string) {
+    return { success: true, data: await this.traineeService.markNotificationRead(userId, id) };
+  }
+
   @Get('courses')
   async getCourses(@CurrentUser('userId') userId: string) {
     return {
@@ -22,7 +172,19 @@ export class TraineeController {
     };
   }
 
+  @Get('courses/:id')
+  async getCourseDetails(
+    @CurrentUser('userId') userId: string,
+    @Param('id') courseId: string,
+  ) {
+    return {
+      success: true,
+      data: await this.traineeService.getCourseDetails(userId, courseId),
+    };
+  }
+
   @Post('courses/:id/enroll')
+  @Roles(Role.TRAINEE)
   async enrollCourse(
     @CurrentUser('userId') userId: string,
     @Param('id') courseId: string,
@@ -30,6 +192,29 @@ export class TraineeController {
     return {
       success: true,
       data: await this.traineeService.enrollCourse(userId, courseId),
+    };
+  }
+
+  @Post('courses/:id/feedback')
+  @Roles(Role.TRAINEE)
+  async submitCourseFeedback(
+    @CurrentUser('userId') userId: string,
+    @Param('id') courseId: string,
+    @Body() body: { rating: number; metrics?: Record<string, number>; comment?: string },
+  ) {
+    return { success: true, data: await this.traineeService.submitCourseFeedback(userId, courseId, body) };
+  }
+
+  @Put('lessons/:id/progress')
+  @Roles(Role.TRAINEE)
+  async updateLessonProgress(
+    @CurrentUser('userId') userId: string,
+    @Param('id') lessonId: string,
+    @Body() body: { isCompleted?: boolean; positionSec?: number },
+  ) {
+    return {
+      success: true,
+      data: await this.traineeService.updateLessonProgress(userId, lessonId, body),
     };
   }
 
@@ -95,8 +280,13 @@ export class TraineeController {
     @Param('id') id: string,
     @Res() res: Response,
   ) {
-    const fileInfo = await this.traineeService.downloadLibraryItem(userId, role, id);
-    res.download(fileInfo.filePath, fileInfo.fileName);
+    const fileInfo: any = await this.traineeService.downloadLibraryItem(userId, role, id);
+    if (fileInfo.stream) {
+      res.setHeader('Content-Disposition', `attachment; filename="${encodeURIComponent(fileInfo.fileName)}"`);
+      if (fileInfo.mimeType) res.setHeader('Content-Type', fileInfo.mimeType);
+      return fileInfo.stream.pipe(res);
+    }
+    return res.download(fileInfo.filePath, fileInfo.fileName);
   }
 
   @Post('library/:id/view')

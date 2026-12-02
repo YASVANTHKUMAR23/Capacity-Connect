@@ -1,7 +1,7 @@
 import { Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
 import { PrismaService } from '../../database/prisma.service';
 import { AuditService } from '../audit/audit.service';
-import { Role, AccountStatus, CourseStatus, CourseLevel, AnnouncementStatus } from '@prisma/client';
+import { Role, AccountStatus, CourseStatus, CourseLevel, AnnouncementStatus, CertificateReviewStatus } from '@prisma/client';
 import { AuditEventType } from '../../common/interfaces/auth.interface';
 
 @Injectable()
@@ -30,6 +30,32 @@ export class AdminService {
       isPinned: a.isPinned,
       imageUrl: a.imageUrl || undefined,
     }));
+  }
+
+  async getPendingTraineeEvidence() {
+    return this.prisma.profileEvidence.findMany({
+      where: { verificationStatus: CertificateReviewStatus.PENDING },
+      include: { user: { select: { id: true, fullName: true, email: true } } },
+      orderBy: { createdAt: 'asc' },
+    });
+  }
+
+  async getTraineeEvidenceFile(evidenceId: string) {
+    const evidence = await this.prisma.profileEvidence.findUnique({
+      where: { id: evidenceId }, select: { id: true, fileName: true, fileUrl: true },
+    });
+    if (!evidence?.fileUrl) throw new NotFoundException('Trainee evidence file not found.');
+    return evidence;
+  }
+
+  async reviewTraineeEvidence(evidenceId: string, status: 'VERIFIED' | 'REJECTED') {
+    const evidence = await this.prisma.profileEvidence.findUnique({ where: { id: evidenceId } });
+    if (!evidence) throw new NotFoundException('Trainee evidence not found.');
+    const updated = await this.prisma.profileEvidence.update({
+      where: { id: evidenceId },
+      data: { verificationStatus: status, isVerified: status === CertificateReviewStatus.VERIFIED },
+    });
+    return { id: updated.id, verificationStatus: updated.verificationStatus };
   }
 
   async createAnnouncement(authorId: string, data: any) {

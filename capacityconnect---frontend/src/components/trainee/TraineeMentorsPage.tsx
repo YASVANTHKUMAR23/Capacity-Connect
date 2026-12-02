@@ -32,14 +32,14 @@ export const TraineeMentorsPage: React.FC<TraineeMentorsPageProps> = ({
   onSelectTab,
   showToast,
 }) => {
-  const { mentors, sessionRequests, requestMentorSession, isLoading } = useTraineeData();
+  const { mentors, sessionRequests, requestMentorSession, competencies, profile, isLoading } = useTraineeData();
   const [selectedDomain, setSelectedDomain] = useState('All');
   const [searchQuery, setSearchQuery] = useState('');
 
   // Booking modal state
   const [selectedMentor, setSelectedMentor] = useState<TraineeMentorItem | null>(null);
   const [topic, setTopic] = useState('');
-  const [sessionTimeSlot, setSessionTimeSlot] = useState('Tomorrow 15:30 IST');
+  const [sessionTimeSlot, setSessionTimeSlot] = useState('');
   const [sessionType, setSessionType] = useState<'video' | 'chat'>('video');
   const [doubtNotes, setDoubtNotes] = useState('');
   const [requestModalOpen, setRequestModalOpen] = useState(false);
@@ -70,16 +70,20 @@ export const TraineeMentorsPage: React.FC<TraineeMentorsPageProps> = ({
   const handleOpenRequest = (mentor: TraineeMentorItem) => {
     setSelectedMentor(mentor);
     setTopic(`${mentor.gapMatched || 'Competency'} Guidance & Doubt Clearing`);
-    setSessionTimeSlot(mentor.availableSlot || 'Tomorrow 15:30 IST');
+    setSessionTimeSlot(mentor.availableSlot || '');
     setRequestModalOpen(true);
   };
 
-  const handleSubmitRequest = (e: React.FormEvent) => {
+  const handleSubmitRequest = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedMentor || !topic.trim()) return;
-    requestMentorSession(selectedMentor.name, topic.trim());
-    setRequestModalOpen(false);
-    showToast(`1-on-1 mentorship session requested with ${selectedMentor.name} for ${sessionTimeSlot}!`);
+    try {
+      await requestMentorSession(selectedMentor.id, topic.trim(), [doubtNotes, sessionTimeSlot, sessionType].filter(Boolean).join(' · '));
+      setRequestModalOpen(false);
+      showToast(`Mentor session request sent to ${selectedMentor.name}.`);
+    } catch (error: any) {
+      showToast(error?.message || 'Unable to send mentor session request.');
+    }
   };
 
   if (isLoading) {
@@ -114,21 +118,21 @@ export const TraineeMentorsPage: React.FC<TraineeMentorsPageProps> = ({
               Personalized Mentor Recommendations
             </h1>
             <p className="text-xs sm:text-sm text-slate-300 mt-2 leading-relaxed">
-              We analyzed your pre-assessment results and priority competency gaps (Cyclone Tracking: <strong>49%</strong>, Radar Analysis: <strong>58%</strong>). You have been paired with Senior IMD Scientists and Division Heads whose direct niche matches your current learning trajectory.
+              Browse mentors whose expertise is managed by the training team. Your competency results will appear here when they are available.
             </p>
           </div>
 
           <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 text-center shrink-0">
             <div className="p-3.5 rounded-xl bg-white/10 backdrop-blur-xs border border-white/10">
-              <span className="text-2xl font-bold text-white block">6</span>
+              <span className="text-2xl font-bold text-white block">{mentors.length}</span>
               <span className="text-[11px] text-slate-300 font-medium">Mapped Mentors</span>
             </div>
             <div className="p-3.5 rounded-xl bg-white/10 backdrop-blur-xs border border-white/10">
-              <span className="text-2xl font-bold text-emerald-400 block">98%</span>
-              <span className="text-[11px] text-slate-300 font-medium">Peak Niche Match</span>
+              <span className="text-2xl font-bold text-emerald-400 block">{mentors.some((mentor) => mentor.matchScore != null) ? `${Math.max(...mentors.map((mentor) => mentor.matchScore || 0))}%` : '—'}</span>
+              <span className="text-[11px] text-slate-300 font-medium">Match score</span>
             </div>
             <div className="p-3.5 rounded-xl bg-white/10 backdrop-blur-xs border border-white/10 col-span-2 sm:col-span-1">
-              <span className="text-2xl font-bold text-blue-300 block">2</span>
+              <span className="text-2xl font-bold text-blue-300 block">{competencies.filter((competency) => competency.status === 'Gap').length}</span>
               <span className="text-[11px] text-slate-300 font-medium">Priority Skill Gaps</span>
             </div>
           </div>
@@ -139,32 +143,28 @@ export const TraineeMentorsPage: React.FC<TraineeMentorsPageProps> = ({
       <div className="p-4 sm:p-5 rounded-2xl bg-white border border-[#e6e9f2] shadow-2xs flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div className="flex items-center gap-3.5">
           <div className="w-11 h-11 rounded-xl bg-blue-50 text-[#1f5eff] font-bold text-sm grid place-items-center shrink-0 border border-blue-200">
-            AV
+            {profile.name.split(' ').map((part) => part[0]).join('').slice(0, 2).toUpperCase() || 'TR'}
           </div>
           <div>
             <div className="flex items-center gap-2">
-              <h3 className="text-sm font-bold text-[#1c2333]">Asha Verma</h3>
+              <h3 className="text-sm font-bold text-[#1c2333]">{profile.name || 'Trainee'}</h3>
               <span className="text-[11px] font-semibold text-slate-500 bg-slate-100 px-2 py-0.5 rounded-full">
-                Trainee Officer · New Delhi
+                {profile.role}{profile.location ? ` · ${profile.location}` : ''}
               </span>
             </div>
             <p className="text-xs text-[#5b6478] mt-0.5">
-              Active Focus: <strong>Tropical Cyclone Tracking & Nowcasting Readiness</strong>
+              {profile.skills.length ? <>Active focus: <strong>{profile.skills.slice(0, 3).join(', ')}</strong></> : 'Add skills to your profile to personalize mentor matching.'}
             </p>
           </div>
         </div>
 
         <div className="flex items-center gap-2 flex-wrap">
-          <span className="text-xs text-slate-500 font-medium">Matching Gaps:</span>
-          <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-red-50 text-red-700 border border-red-200/60">
-            Cyclone Tracking (49%)
-          </span>
-          <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-amber-50 text-amber-700 border border-amber-200/60">
-            Radar Analysis (58%)
-          </span>
-          <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200/60">
-            Instrumentation (81% - Mastered)
-          </span>
+          {competencies.length > 0 && <span className="text-xs text-slate-500 font-medium">Competency gaps:</span>}
+          {competencies.filter((competency) => competency.status === 'Gap').map((competency) => (
+            <span key={competency.subject} className="text-xs font-semibold px-2.5 py-1 rounded-full bg-amber-50 text-amber-700 border border-amber-200/60">
+              {competency.subject} ({Math.round(competency.currentScore)}%)
+            </span>
+          ))}
         </div>
       </div>
 
@@ -235,10 +235,10 @@ export const TraineeMentorsPage: React.FC<TraineeMentorsPageProps> = ({
                     <BadgeCheck className="w-4 h-4 text-blue-600 shrink-0" />
                   </div>
                   <p className="text-xs text-blue-700 font-medium truncate">
-                    {mentor.designation || 'Senior Scientist'}
+                  {mentor.designation || 'Mentor'}
                   </p>
                   <p className="text-[11px] text-[#5b6478] truncate">
-                    {mentor.division || 'IMD Directorate'}
+                    {mentor.division || '—'}
                   </p>
                 </div>
               </div>
@@ -247,11 +247,11 @@ export const TraineeMentorsPage: React.FC<TraineeMentorsPageProps> = ({
               <div className="text-right shrink-0">
                 <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
                   <Sparkles className="w-3 h-3 text-emerald-600" />
-                  <span>{mentor.matchScore || 92}% Match</span>
+                  <span>{mentor.matchScore != null ? `${mentor.matchScore}% Match` : 'Match score unavailable'}</span>
                 </span>
                 <div className="flex items-center justify-end gap-1 text-[11px] font-bold text-amber-600 mt-1">
                   <Star className="w-3 h-3 fill-amber-500 text-amber-500" />
-                  <span>{mentor.rating || 4.9}</span>
+                  <span>{mentor.rating != null ? mentor.rating : 'No ratings'}</span>
                 </div>
               </div>
             </div>
@@ -262,8 +262,7 @@ export const TraineeMentorsPage: React.FC<TraineeMentorsPageProps> = ({
                 Why Recommended for You:
               </span>
               <p className="text-slate-700 leading-relaxed text-[11.5px]">
-                {mentor.matchRationale ||
-                  `Directly matches your ${mentor.gapMatched} competency gap. Experienced faculty at National Meteorological Training Institute.`}
+                {mentor.matchRationale || 'Mentor recommendations are managed by your training team.'}
               </p>
             </div>
 
@@ -276,7 +275,7 @@ export const TraineeMentorsPage: React.FC<TraineeMentorsPageProps> = ({
               <div className="flex items-center justify-between text-[#5b6478]">
                 <span>Next Opening:</span>
                 <span className="text-emerald-700 font-bold bg-emerald-50 px-2 py-0.5 rounded text-[11px]">
-                  {mentor.availableSlot || 'Tomorrow, 3:30 PM'}
+                  {mentor.availableSlot || 'Contact mentor for availability'}
                 </span>
               </div>
               <div className="flex items-center justify-between text-[#5b6478]">
@@ -374,7 +373,7 @@ export const TraineeMentorsPage: React.FC<TraineeMentorsPageProps> = ({
                           : 'bg-[#e8efff] text-[#1d4ed8]'
                       }`}
                     >
-                      {sr.status === 'Pending' ? 'Confirmed · Tomorrow' : sr.status}
+                      {sr.status === 'Pending' ? 'Awaiting mentor response' : sr.status}
                     </span>
                   </td>
                 </tr>
@@ -436,16 +435,13 @@ export const TraineeMentorsPage: React.FC<TraineeMentorsPageProps> = ({
                   <label className="block font-semibold text-[#1c2333] mb-1">
                     Available Time Slot
                   </label>
-                  <select
+                  <input
+                    type="text"
                     value={sessionTimeSlot}
                     onChange={(e) => setSessionTimeSlot(e.target.value)}
+                    placeholder="Your preferred date and time (optional)"
                     className="w-full p-2.5 rounded-xl border border-slate-200 text-xs text-[#1c2333] focus:outline-hidden"
-                  >
-                    <option value="Tomorrow 15:30 IST">Tomorrow, 15:30 IST</option>
-                    <option value="Thursday 11:00 IST">Thursday, 11:00 IST</option>
-                    <option value="Friday 14:00 IST">Friday, 14:00 IST</option>
-                    <option value="Next Monday 16:00 IST">Next Monday, 16:00 IST</option>
-                  </select>
+                  />
                 </div>
 
                 <div>

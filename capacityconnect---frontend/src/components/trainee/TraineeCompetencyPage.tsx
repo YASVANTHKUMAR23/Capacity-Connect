@@ -13,15 +13,11 @@ export const TraineeCompetencyPage: React.FC<TraineeCompetencyPageProps> = ({
   onSelectTab,
   showToast,
 }) => {
-  const { competencies, isLoading } = useTraineeData();
-
-  const subjects = [
-    { name: 'Forecasting', score: 72, target: 70 },
-    { name: 'Radar analysis', score: 58, target: 70 },
-    { name: 'Climate data', score: 66, target: 70 },
-    { name: 'Cyclone tracking', score: 49, target: 70 },
-    { name: 'Instrumentation', score: 81, target: 70 },
-  ];
+  const { competencies, onboardingResults, isLoading, setSelectedCourseId } = useTraineeData();
+  const subjects = competencies.map((item) => ({ name: item.subject, score: item.currentScore, target: item.targetScore }));
+  const overallScore = competencies.length ? Math.round(competencies.reduce((sum, item) => sum + item.currentScore, 0) / competencies.length) : null;
+  const gaps = competencies.filter((item) => item.currentScore < item.targetScore);
+  const recommendations = onboardingResults?.recommendations || [];
 
   if (isLoading) {
     return (
@@ -62,10 +58,10 @@ export const TraineeCompetencyPage: React.FC<TraineeCompetencyPageProps> = ({
         <div className="p-5 rounded-[14px] bg-white border border-[#e6e9f2] shadow-2xs">
           <span className="text-xs font-medium text-[#5b6478] block">Overall level</span>
           <span className="text-2xl sm:text-3xl font-bold text-[#1c2333] mt-1 block">
-            66%
+            {overallScore == null ? '—' : `${overallScore}%`}
           </span>
           <span className="text-xs font-semibold text-[#15803d] mt-1 block">
-            ↗ 5.2% vs last 30 days
+            {competencies.length ? `${competencies.length} competency areas recorded` : 'Diagnostic baseline not available'}
           </span>
         </div>
 
@@ -73,10 +69,10 @@ export const TraineeCompetencyPage: React.FC<TraineeCompetencyPageProps> = ({
         <div className="p-5 rounded-[14px] bg-white border border-[#e6e9f2] shadow-2xs">
           <span className="text-xs font-medium text-[#5b6478] block">Skill gaps</span>
           <span className="text-2xl sm:text-3xl font-bold text-[#1c2333] mt-1 block">
-            2
+            {gaps.length}
           </span>
           <span className="text-xs font-semibold text-[#b91c1c] mt-1 block">
-            Cyclone tracking, Radar
+            {gaps.length ? gaps.slice(0, 2).map((item) => item.subject).join(', ') : 'No recorded gaps'}
           </span>
         </div>
 
@@ -84,18 +80,18 @@ export const TraineeCompetencyPage: React.FC<TraineeCompetencyPageProps> = ({
         <div className="p-5 rounded-[14px] bg-white border border-[#e6e9f2] shadow-2xs">
           <span className="text-xs font-medium text-[#5b6478] block">Meets target</span>
           <span className="text-2xl sm:text-3xl font-bold text-[#1c2333] mt-1 block">
-            3
+            {competencies.length - gaps.length}
           </span>
-          <span className="text-xs text-[#5b6478] mt-1 block">of 5 subjects</span>
+          <span className="text-xs text-[#5b6478] mt-1 block">of {competencies.length} subjects</span>
         </div>
 
         {/* Pre-assessment */}
         <div className="p-5 rounded-[14px] bg-white border border-[#e6e9f2] shadow-2xs">
           <span className="text-xs font-medium text-[#5b6478] block">Pre-assessment</span>
           <span className="text-2xl sm:text-3xl font-bold text-[#1c2333] mt-1 block">
-            66%
+            {onboardingResults ? `${onboardingResults.percentage}%` : '—'}
           </span>
-          <span className="text-xs text-[#5b6478] mt-1 block">taken 12 Sep</span>
+          <span className="text-xs text-[#5b6478] mt-1 block">{onboardingResults?.submittedAt ? `submitted ${new Date(onboardingResults.submittedAt).toLocaleDateString()}` : 'Not yet completed'}</span>
         </div>
       </div>
 
@@ -137,6 +133,7 @@ export const TraineeCompetencyPage: React.FC<TraineeCompetencyPageProps> = ({
               </div>
             ))}
           </div>
+          {!subjects.length && <p className="text-sm text-slate-500">Competency scores will appear after the diagnostic assessment is submitted.</p>}
         </div>
 
         {/* Right Card: AI recommendations matching 14-my-competency */}
@@ -150,53 +147,13 @@ export const TraineeCompetencyPage: React.FC<TraineeCompetencyPageProps> = ({
             </div>
 
             <div className="space-y-3 pt-1">
-              {/* Cyclone Track Analysis */}
-              <div
-                onClick={() => onSelectTab('course-player')}
-                className="p-3.5 rounded-xl border border-[#e6e9f2] hover:border-blue-300 transition-all cursor-pointer flex items-center justify-between group"
-              >
-                <div>
-                  <h4 className="text-xs sm:text-sm font-bold text-[#1c2333] group-hover:text-blue-600 transition-colors">
-                    Cyclone Track Analysis
-                  </h4>
-                  <p className="text-[11px] text-[#5b6478]">Cyclone tracking</p>
-                </div>
-                <span className="px-2.5 py-1 rounded-full text-[11px] font-semibold bg-[#fde8ea] text-[#b91c1c]">
-                  Major
-                </span>
-              </div>
-
-              {/* Radar Data Quality */}
-              <div
-                onClick={() => onSelectTab('course-player')}
-                className="p-3.5 rounded-xl border border-[#e6e9f2] hover:border-blue-300 transition-all cursor-pointer flex items-center justify-between group"
-              >
-                <div>
-                  <h4 className="text-xs sm:text-sm font-bold text-[#1c2333] group-hover:text-blue-600 transition-colors">
-                    Radar Data Quality
-                  </h4>
-                  <p className="text-[11px] text-[#5b6478]">Radar analysis</p>
-                </div>
-                <span className="px-2.5 py-1 rounded-full text-[11px] font-semibold bg-[#fff1e0] text-[#b45309]">
-                  Minor
-                </span>
-              </div>
-
-              {/* Numerical Weather Models */}
-              <div
-                onClick={() => onSelectTab('course-catalog')}
-                className="p-3.5 rounded-xl border border-[#e6e9f2] hover:border-blue-300 transition-all cursor-pointer flex items-center justify-between group"
-              >
-                <div>
-                  <h4 className="text-xs sm:text-sm font-bold text-[#1c2333] group-hover:text-blue-600 transition-colors">
-                    Numerical Weather Models
-                  </h4>
-                  <p className="text-[11px] text-[#5b6478]">Forecasting</p>
-                </div>
-                <span className="px-2.5 py-1 rounded-full text-[11px] font-semibold bg-[#fff1e0] text-[#b45309]">
-                  Minor
-                </span>
-              </div>
+              {recommendations.map((course) => (
+                <button key={course.id} type="button" onClick={() => { setSelectedCourseId(course.id); onSelectTab('course-detail'); }} className="w-full text-left p-3.5 rounded-xl border border-[#e6e9f2] hover:border-blue-300 transition-all flex items-center justify-between group">
+                  <span><strong className="block text-xs sm:text-sm text-[#1c2333] group-hover:text-blue-600">{course.title}</strong><span className="text-[11px] text-[#5b6478]">{course.subject} · {course.trainer}</span></span>
+                  <ArrowRight className="w-4 h-4 text-blue-600 shrink-0" />
+                </button>
+              ))}
+              {!recommendations.length && <p className="text-xs text-slate-500">No published courses currently match your diagnostic gaps.</p>}
             </div>
 
             <div className="pt-2">

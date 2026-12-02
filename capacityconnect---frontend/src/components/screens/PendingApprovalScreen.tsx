@@ -1,48 +1,40 @@
 import React from 'react';
 import { Clock, CheckCircle2, ArrowRight } from 'lucide-react';
 import { Screen, UserAccount } from '../../types';
-import { useUnifiedData } from '../../context/UnifiedDataContext';
+import { authApi } from '../../services/authApi';
+import { traineeApi } from '../../services/traineeApi';
 
 interface PendingApprovalScreenProps {
   onNavigate: (screen: Screen) => void;
   currentUser: UserAccount | null;
-  setCurrentUser: (user: UserAccount | null) => void;
   showToast: (msg: string) => void;
 }
 
 export const PendingApprovalScreen: React.FC<PendingApprovalScreenProps> = ({
   onNavigate,
   currentUser,
-  setCurrentUser,
   showToast,
 }) => {
-  const unified = useUnifiedData();
-  const email = currentUser?.email || 'asha.verma@imd.gov.in';
-  const liveRecord = unified.getUserByEmail(email);
-  const isApproved = liveRecord ? liveRecord.status === 'approved' : currentUser?.status === 'approved';
-
-  const name = currentUser 
-    ? `${currentUser.firstName} ${currentUser.lastName}`.trim() || 'Asha Verma' 
-    : (liveRecord ? `${liveRecord.firstName} ${liveRecord.lastName}`.trim() : 'Asha Verma');
-  
-  const role = currentUser?.role || liveRecord?.role || 'trainee';
+  const isApproved = currentUser?.status === 'approved';
+  const name = `${currentUser?.firstName || ''} ${currentUser?.lastName || ''}`.trim() || 'Account holder';
+  const role = currentUser?.role || 'trainee';
   const roleDisplay = role ? (role.charAt(0).toUpperCase() + role.slice(1)) : 'Trainee';
 
-  const submittedDate = currentUser?.submittedDate || liveRecord?.submittedDate || '19 Oct 2026';
+  const submittedDate = currentUser?.submittedDate || '—';
 
-  const handleSignOut = () => {
+  const handleSignOut = async () => {
+    await authApi.logout();
     showToast('Signed out successfully.');
     onNavigate('login');
   };
 
-  const handleEnterDashboard = () => {
+  const handleEnterDashboard = async () => {
     if (role === 'trainer') {
       showToast(`Welcome to Trainer Portal, ${name}!`);
       onNavigate('trainer-portal');
     } else {
-      // Trainee: Check if onboarding has already been completed
-      const hasOnboarded = localStorage.getItem(`cc_onboarding_completed_${email}`) === 'true';
-      if (hasOnboarded) {
+      const onboarding = await traineeApi.getOnboardingState();
+      if (onboarding.completed) {
         showToast(`Welcome to Trainee Portal, ${name}!`);
         onNavigate('trainee-portal');
       } else {
@@ -50,27 +42,6 @@ export const PendingApprovalScreen: React.FC<PendingApprovalScreenProps> = ({
         onNavigate('trainee-setup');
       }
     }
-  };
-
-  const handleSimulateApproval = () => {
-    unified.approveProfileRequest(email);
-    if (currentUser) {
-      setCurrentUser({
-        ...currentUser,
-        status: 'approved',
-      });
-    } else {
-      setCurrentUser({
-        firstName: liveRecord?.firstName || 'Asha',
-        lastName: liveRecord?.lastName || 'Verma',
-        email,
-        organization: liveRecord?.organization || 'Regional Meteorological Centre',
-        role,
-        status: 'approved',
-        submittedDate,
-      });
-    }
-    showToast(`Account approved by Administrator! You can now enter your ${roleDisplay} dashboard.`);
   };
 
   return (

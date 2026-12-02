@@ -17,7 +17,6 @@ import {
   ChevronDown,
   ChevronsLeft,
   ChevronsRight,
-  Compass,
   Sparkles,
   ArrowRight,
 } from 'lucide-react';
@@ -117,9 +116,7 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
           {/* Tailgrids-styled Sidebar Header */}
           <div className="p-4 pb-4 border-b border-slate-100 flex items-center justify-between">
             <div className="flex items-center gap-3 min-w-0">
-              <span className="flex aspect-square size-10 h-[40px] w-[40px] items-center justify-center rounded-xl bg-gradient-to-r from-cyan-500 to-blue-500 text-white shadow-xs shrink-0">
-                <Compass className="w-5.5 h-5.5 text-white" />
-              </span>
+              <img src="/Capacity_connect_Logo.png" alt="Capacity Connect" className="h-10 w-10 object-contain shrink-0" />
               <div className="min-w-0">
                 <span className="font-bold text-slate-900 text-sm tracking-tight block truncate">
                   Capacity Connect

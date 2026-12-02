@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useTraineeData } from '../../context/TraineeDataContext';
 import { TraineeTab } from '../../types';
+import { traineeApi, TraineeCourseDetails } from '../../services/traineeApi';
 import { HeroVideoDialog } from '../magicui/hero-video-dialog';
 import {
   ArrowLeft,
@@ -48,7 +49,8 @@ interface LessonItem {
   title: string;
   duration: number; // in minutes
   type: 'video' | 'text';
-  youtubeId?: string;
+  contentUrl?: string | null;
+  completed?: boolean;
   videoTime?: string;
   readingBadge?: string;
   description: string;
@@ -66,6 +68,7 @@ interface LessonItem {
     caption?: string;
   }[];
   materials: {
+    id: string;
     type: 'PDF' | 'PPT' | 'XLS' | 'link' | 'video' | 'ZIP';
     name: string;
     sizeOrDuration: string;
@@ -85,513 +88,67 @@ interface CourseCurriculum {
   modules: ModuleItem[];
 }
 
-// Complete rich course curriculum database for meteorological courses
-const CURRICULUM_DATA: Record<string, CourseCurriculum> = {
-  'course-1': {
-    id: 'course-1',
-    title: 'Cyclone Track Analysis & Dvorak Technique',
-    modules: [
-      {
-        code: 'M1',
-        title: 'Introduction to Cyclones',
-        completedCount: 3,
-        lessons: [
-          {
-            id: 'l1-1',
-            title: 'Cyclone formation and structure',
-            duration: 12,
-            type: 'video',
-            youtubeId: 'S2q_85BOGxY',
-            videoTime: '12:00 / 12:00',
-            description:
-              'Fundamentals of cyclogenesis in the North Indian Ocean basin, thermodynamic atmospheric triggers, low-level vorticity convergence, and core temperature anomalies.',
-            takeaways: [
-              'Role of Sea Surface Temperatures (> 26.5°C) in providing latent heat energy',
-              'Coriolis force requirements (minimum 5° latitude away from equator)',
-              'Low vertical wind shear (< 10 m/s between 850 hPa and 200 hPa)',
-              'Warm-core tropospheric anomaly identification on microwave sensors',
-            ],
-            materials: [
-              { type: 'PDF', name: 'Cyclogenesis Principles – Guide.pdf', sizeOrDuration: '2.8 MB' },
-              { type: 'PPT', name: 'Basin Overview (Bay of Bengal & Arabian Sea).pptx', sizeOrDuration: '4.2 MB' },
-            ],
-          },
-          {
-            id: 'l1-2',
-            title: 'Tropical cyclone life cycle',
-            duration: 18,
-            type: 'video',
-            youtubeId: 'oM4T2Fh5P60',
-            videoTime: '18:00 / 18:00',
-            description:
-              'Stages of cyclonic development from Low Pressure Area (LPA), Well Marked Low (WML), Depression (D), Deep Depression (DD), Cyclonic Storm (CS), to Super Cyclonic Storm (SuCS).',
-            takeaways: [
-              'IMD 3-minute sustained wind threshold classification scale',
-              'Central pressure deficit criteria vs. maximum sustained surface winds',
-              'Recurvature physics governed by mid-tropospheric subtropical ridges',
-              'Landfall dissipation mechanisms and frictional decay constants',
-            ],
-            materials: [
-              { type: 'PDF', name: 'IMD Wind Scale Classification Standards.pdf', sizeOrDuration: '1.9 MB' },
-              { type: 'XLS', name: 'Cyclone Stage Pressure vs Wind Matrix.xlsx', sizeOrDuration: '940 KB' },
-            ],
-          },
-          {
-            id: 'l1-3',
-            title: 'Global cyclone basins & Indian Ocean dynamics',
-            duration: 15,
-            type: 'text',
-            readingBadge: '15 min read',
-            description:
-              'Comparative dynamics of North Indian Ocean cyclogenesis during pre-monsoon (April-May) and post-monsoon (October-December) transition seasons.',
-            takeaways: [
-              'Bimodal annual distribution of North Indian Ocean cyclones',
-              'Madden-Julian Oscillation (MJO) phase influence on storm genesis',
-              'Indian Ocean Dipole (IOD) positive phase correlation with Arabian Sea events',
-              'Bay of Bengal shallow bathymetry and catastrophic storm surge risks',
-            ],
-            hasSatelliteBox: true,
-            satelliteName: 'INSAT-3D/3DR Multispectral Imaging',
-            satelliteDesc:
-              'High-frequency thermal infrared channels (TIR-1, TIR-2) provide continuous hourly tracking of convection bands over the Bay of Bengal.',
-            satelliteImage:
-              'https://images.unsplash.com/photo-1451187580459-43490279c0fa?w=600&auto=format&fit=crop&q=80',
-            materials: [
-              { type: 'PDF', name: 'North Indian Ocean Climatology (1990-2025).pdf', sizeOrDuration: '5.1 MB' },
-              { type: 'link', name: 'Additional reading: RSMC New Delhi Annual Reports', sizeOrDuration: 'External resource' },
-            ],
-          },
-        ],
-      },
-      {
-        code: 'M2',
-        title: 'Meteorological Observations',
-        completedCount: 2,
-        lessons: [
-          {
-            id: 'l2-1',
-            title: 'Observing tropical systems',
-            duration: 10,
-            type: 'text',
-            readingBadge: '10 min read',
-            description:
-              'Tropical systems are identified and monitored using a combination of satellite imagery, surface observations, and numerical guidance. Early identification helps in timely analysis and forecasting.',
-            takeaways: [
-              'Use multiple data sources to detect and monitor tropical systems',
-              'Look for persistent organized convection and cyclonic rotation',
-              'Early identification improves forecast lead time and preparedness',
-            ],
-            materials: [
-              { type: 'PDF', name: 'Observational Checklist.pdf', sizeOrDuration: '1.4 MB' },
-            ],
-          },
-          {
-            id: 'l2-2',
-            title: 'Satellite and surface data',
-            duration: 18,
-            type: 'text',
-            readingBadge: '18 min read',
-            description:
-              'Satellite and surface observations provide complementary information for identifying, monitoring and analyzing tropical cyclones. Satellite data offers a broad, near-real-time view of cloud structure and evolution, while surface observations capture the actual weather conditions at specific locations, such as wind, pressure and rainfall.',
-            contentSections: [
-              {
-                heading: '1. Satellite observations',
-                text: 'Meteorological satellites, especially geostationary and polar-orbiting satellites, are essential for continuous monitoring of tropical systems. They help in:',
-                bullets: [
-                  'Detecting areas of organized convection.',
-                  'Monitoring cloud pattern, banding and central dense overcast (CDO).',
-                  'Estimating the location of the cyclone center.',
-                  'Assessing intensity changes over time.',
-                ],
-                image:
-                  'https://images.unsplash.com/photo-1527482797697-8795b05a13fe?w=600&auto=format&fit=crop&q=80',
-                caption: 'INSAT-3DR Enhanced Infrared Cloud Spiral View',
-              },
-            ],
-            takeaways: [
-              'Satellite data provides continuous, wide-area monitoring of cyclone structure',
-              'Surface data gives ground truth on wind, pressure and rainfall',
-              'Using both improves the accuracy of cyclone analysis and intensity estimation',
-            ],
-            hasSatelliteBox: true,
-            satelliteName: 'INSAT-3D/3DR',
-            satelliteDesc:
-              "India's primary meteorological satellite for real-time monitoring of tropical cyclones, providing visible, infrared and water vapour imagery.",
-            satelliteImage:
-              'https://images.unsplash.com/photo-1541185933-ef5d8ed016c2?w=600&auto=format&fit=crop&q=80',
-            materials: [
-              { type: 'PDF', name: 'Satellite Data – Notes.pdf', sizeOrDuration: '3.4 MB' },
-              { type: 'PPT', name: 'INSAT-3D Overview.pptx', sizeOrDuration: '5.8 MB' },
-              { type: 'XLS', name: 'Observation Log (Sample).xlsx', sizeOrDuration: '1.2 MB' },
-              { type: 'video', name: 'INSAT-3D Animation', sizeOrDuration: 'Video · 06 min' },
-              { type: 'ZIP', name: 'Sample Surface Data (ZIP)', sizeOrDuration: 'ZIP · 15.6 MB' },
-            ],
-          },
-          {
-            id: 'l2-3',
-            title: 'Scatterometer & soundings',
-            duration: 16,
-            type: 'text',
-            readingBadge: '16 min read',
-            description:
-              'Ocean surface wind vectors retrieved via ASCAT and SCATSAT scatterometer passes, coupled with coastal GPS radiosonde atmospheric soundings.',
-            takeaways: [
-              'Scatterometer wind vector ambiguity removal techniques',
-              'Identifying Radius of Maximum Wind (RMW) from scatterometer swaths',
-              'Thermodynamic CAPE and CIN calculations from coastal sounding ascents',
-            ],
-            materials: [
-              { type: 'PDF', name: 'Scatterometer Wind Vector Analysis.pdf', sizeOrDuration: '2.1 MB' },
-            ],
-          },
-          {
-            id: 'l2-4',
-            title: 'Environmental analysis',
-            duration: 20,
-            type: 'text',
-            readingBadge: '20 min read',
-            description:
-              'The surrounding environment plays a crucial role in the development, intensification and movement of tropical cyclones. Key environmental factors include sea surface temperature (SST), vertical wind shear, upper-level divergence and mid-level humidity.',
-            contentSections: [
-              {
-                heading: '1. Sea surface temperature (SST)',
-                text: 'Warm ocean waters (≥ 26.5°C) provide the necessary heat and moisture to sustain cyclone development. Higher SSTs generally favour stronger and more persistent systems.',
-                image:
-                  'https://images.unsplash.com/photo-1507499739999-097706ad8914?w=800&auto=format&fit=crop&q=80',
-                caption: 'Tropical Cyclone Ocean Thermal Energy Matrix (TCOTE)',
-              },
-            ],
-            takeaways: [
-              'SST thermal reservoirs sustain continuous latent heat release',
-              'Environmental vertical wind shear determines storm vertical tilt',
-              'Dry air intrusion from continental India rapidly chokes convective eyewalls',
-            ],
-            hasSstMap: true,
-            materials: [
-              { type: 'PDF', name: 'Environmental Factors in Tropical Cyclones.pdf', sizeOrDuration: '4.1 MB' },
-            ],
-          },
-        ],
-      },
-      {
-        code: 'M3',
-        title: 'Track Forecasting',
-        completedCount: 1,
-        lessons: [
-          {
-            id: 'l3-1',
-            title: 'Track forecasting – Overview',
-            duration: 12,
-            type: 'video',
-            youtubeId: 'bV3Uv-9jD4U',
-            videoTime: '12:00 / 12:00',
-            description:
-              'Understand the principles of cyclone track forecasting, forecast guidance, operational workflow, and environmental steering currents.',
-            takeaways: [
-              'Steering flow concept (deep layer mean between 850 hPa and 200 hPa)',
-              'Interaction between cyclones and subtropical anticyclone ridges',
-              'Beta drift and planetary vorticity gradient deviations',
-            ],
-            materials: [
-              { type: 'PDF', name: 'Track Forecasting Workflow.pdf', sizeOrDuration: '3.1 MB' },
-              { type: 'PPT', name: 'Steering Currents & Ridge Interactions.pptx', sizeOrDuration: '4.9 MB' },
-            ],
-          },
-          {
-            id: 'l3-2',
-            title: 'Numerical models for track prediction',
-            duration: 24,
-            type: 'video',
-            youtubeId: 'Z9q_1x-F77Q',
-            videoTime: '08:24 / 24:15',
-            description:
-              'In this lesson, we explore how numerical weather prediction (NWP) models are used to estimate the future track of a tropical cyclone. We will cover model types, input data, ensemble approaches and key factors affecting track accuracy.',
-            takeaways: [
-              'Role of NWP models in cyclone track forecasting',
-              'Common models (GFS, ECMWF, HWRF, UM)',
-              'Ensemble forecasting and uncertainty range',
-              'Factors that influence track prediction accuracy',
-            ],
-            materials: [
-              { type: 'PDF', name: 'Track Forecasting – Notes.pdf', sizeOrDuration: '3.4 MB' },
-              { type: 'PPT', name: 'NWP Models Overview.pptx', sizeOrDuration: '5.8 MB' },
-              { type: 'XLS', name: 'Model Comparison (GFS vs ECMWF).xlsx', sizeOrDuration: '1.2 MB' },
-              { type: 'link', name: 'Additional reading: WMO Guide', sizeOrDuration: 'External resource' },
-              { type: 'video', name: 'Model Run Demonstration', sizeOrDuration: 'Video · 10 min' },
-              { type: 'ZIP', name: 'Dataset (Sample)', sizeOrDuration: 'ZIP · 15.6 MB' },
-            ],
-          },
-          {
-            id: 'l3-3',
-            title: 'Ensemble forecasting & uncertainty',
-            duration: 18,
-            type: 'video',
-            youtubeId: '4-X8GZtKk0g',
-            videoTime: '00:00 / 18:30',
-            description:
-              'Learn how ensemble prediction systems (EPS) communicate forecast spread, cone of uncertainty, and probability envelopes for disaster managers.',
-            takeaways: [
-              'Perturbed initial conditions and physics perturbation schemes',
-              'Calculation of track spread vs. ensemble mean position',
-              'Drawing the official IMD cone of uncertainty (70% probability envelope)',
-            ],
-            materials: [
-              { type: 'PDF', name: 'Ensemble Spread & Cone Guidelines.pdf', sizeOrDuration: '2.5 MB' },
-            ],
-          },
-          {
-            id: 'l3-4',
-            title: 'Case study – Recent cyclone',
-            duration: 20,
-            type: 'text',
-            readingBadge: '20 min read',
-            description:
-              'Step-by-step reconstruction of Extremely Severe Cyclonic Storm Biparjoy and Cyclone Michaung, evaluating multi-model forecast consensus against actual observed tracks.',
-            takeaways: [
-              'Comparing forecast tracks with observed radar/satellite positions',
-              'Identifying root causes of forecast track error at 48h and 72h lead times',
-              'Summarizing operational lessons for regional forecasting centers',
-            ],
-            materials: [
-              { type: 'PDF', name: 'Cyclone Biparjoy Forecast Verification Report.pdf', sizeOrDuration: '6.4 MB' },
-            ],
-          },
-        ],
-      },
-      {
-        code: 'M4',
-        title: 'Dvorak Technique',
-        completedCount: 0,
-        lessons: [
-          {
-            id: 'l4-1',
-            title: 'Dvorak technique – Background',
-            duration: 16,
-            type: 'text',
-            readingBadge: '16 min read',
-            description:
-              'The Dvorak technique is a satellite-based method used to estimate the intensity of tropical cyclones from their cloud patterns. It remains a widely used and reliable approach, especially over oceanic regions where in-situ observations are limited.',
-            takeaways: [
-              'Principles of Dvorak subjective pattern recognition',
-              'Definition of Tropical Number (T-number) and Current Intensity (CI-number)',
-              'Rules for rapid intensification and constraint rules in Dvorak analysis',
-            ],
-            hasSatelliteBox: true,
-            satelliteName: 'Himawari-9',
-            satelliteDesc:
-              'A geostationary meteorological satellite providing high-resolution, multi-channel imagery for continuous cyclone monitoring in the Asia-Pacific region.',
-            satelliteImage:
-              'https://images.unsplash.com/photo-1614728894747-a83421e2b9c9?w=600&auto=format&fit=crop&q=80',
-            materials: [
-              { type: 'PDF', name: 'WMO Dvorak Workbook 2026.pdf', sizeOrDuration: '8.2 MB' },
-            ],
-          },
-          {
-            id: 'l4-2',
-            title: 'Cloud pattern classification',
-            duration: 22,
-            type: 'video',
-            youtubeId: 'bV3Uv-9jD4U',
-            videoTime: '00:00 / 22:00',
-            description:
-              'Categorizing cloud systems into Curved Band Pattern, Shear Pattern, Central Dense Overcast (CDO) Pattern, and Eye Pattern.',
-            takeaways: [
-              'Logarithmic spiral overlay application on infrared curved bands',
-              'Shear pattern distance measurement from cyclone center to convective cloud edge',
-              'Eye pattern embedded distance (BD curve gray shades)',
-            ],
-            materials: [
-              { type: 'PDF', name: 'Dvorak BD Enhancement Gray Shade Scale.pdf', sizeOrDuration: '2.4 MB' },
-            ],
-          },
-          {
-            id: 'l4-3',
-            title: 'T-number and CI-number estimation',
-            duration: 25,
-            type: 'text',
-            readingBadge: '25 min read',
-            description:
-              'Step-by-step calculation of Data T-number (DT), Pattern T-number (PT), Model Expected T-number (MET), and assignment of final CI-number with pressure conversion.',
-            takeaways: [
-              'Weighting between DT, PT and MET under ambiguous patterns',
-              'Knaff-Zehr-Courtney (KZC) pressure-wind empirical formulations',
-              'Applying 24-hour intensity change constraints (max 1.5 T-numbers)',
-            ],
-            materials: [
-              { type: 'PDF', name: 'T-Number to Central Pressure Table.pdf', sizeOrDuration: '1.1 MB' },
-            ],
-          },
-          {
-            id: 'l4-4',
-            title: 'Intensity analysis case study',
-            duration: 20,
-            type: 'video',
-            youtubeId: 'S2q_85BOGxY',
-            videoTime: '00:00 / 20:00',
-            description:
-              'Real-world operational analysis session evaluating an unclassified vortex in the Arabian Sea with hourly INSAT-3DR TIR enhancement.',
-            takeaways: [
-              'Handling diurnal convective pulsing without artificially altering CI numbers',
-              'Correlating microwave eye warm core with infrared Dvorak estimates',
-            ],
-            materials: [
-              { type: 'PDF', name: 'Interactive Dvorak Practice Sheet.pdf', sizeOrDuration: '3.6 MB' },
-            ],
-          },
-        ],
-      },
-      {
-        code: 'M5',
-        title: 'Data Analysis & Interpretation',
-        completedCount: 0,
-        lessons: [
-          {
-            id: 'l5-1',
-            title: 'Data sources and validation',
-            duration: 14,
-            type: 'text',
-            readingBadge: '14 min read',
-            description:
-              'Quality control and cross-validation between Coastal Doppler Weather Radars (DWR), Automatic Weather Stations (AWS), ship reports, and atmospheric buoys.',
-            takeaways: [
-              'Validating radar radial velocities against synoptic anemometer gusts',
-              'Correcting barometer sea-level conversions on drifting buoys',
-            ],
-            materials: [
-              { type: 'PDF', name: 'In-Situ Calibration Handbook.pdf', sizeOrDuration: '2.9 MB' },
-            ],
-          },
-          {
-            id: 'l5-2',
-            title: 'Track error analysis',
-            duration: 18,
-            type: 'video',
-            youtubeId: 'Z9q_1x-F77Q',
-            videoTime: '00:00 / 18:00',
-            description:
-              'Statistical breakdown of along-track (speed bias) and cross-track (direction bias) errors at 12h, 24h, 48h, 72h lead times over the last decade.',
-            takeaways: [
-              'Systematic southward bias during recurvature in global models',
-              'Impact of high-frequency satellite data assimilation on 24h errors',
-            ],
-            materials: [
-              { type: 'XLS', name: 'Historical Error Statistics Matrix.xlsx', sizeOrDuration: '1.8 MB' },
-            ],
-          },
-          {
-            id: 'l5-3',
-            title: 'Forecast verification',
-            duration: 16,
-            type: 'text',
-            readingBadge: '16 min read',
-            description:
-              'Official WMO-recommended verification metrics: Brier score, Critical Success Index (CSI), False Alarm Ratio (FAR), and Relative Operating Characteristic (ROC).',
-            takeaways: [
-              'Calculating track displacement error from best track archives',
-              'Skill score assessment against CLIPER (Climatology and Persistence) baseline',
-            ],
-            materials: [
-              { type: 'PDF', name: 'Forecast Verification Protocols.pdf', sizeOrDuration: '2.2 MB' },
-            ],
-          },
-        ],
-      },
-      {
-        code: 'M6',
-        title: 'Assessment & Final Quiz',
-        completedCount: 0,
-        lessons: [
-          {
-            id: 'l6-1',
-            title: 'Module assessment',
-            duration: 30,
-            type: 'text',
-            readingBadge: '30 min evaluation',
-            description:
-              'Comprehensive intermediate assessment evaluating satellite pattern classification, steering current analysis, and warning issuance scenarios.',
-            takeaways: [
-              'Demonstrate proficiency in assigning Dvorak T-numbers',
-              'Interpret multi-model ensemble plume diagrams accurately',
-              'Draft an operational cyclone warning bulletin for local port authorities',
-            ],
-            materials: [
-              { type: 'PDF', name: 'Assessment Instructions & Grading Rubric.pdf', sizeOrDuration: '800 KB' },
-            ],
-          },
-          {
-            id: 'l6-2',
-            title: 'Final course examination',
-            duration: 45,
-            type: 'text',
-            readingBadge: '45 min exam',
-            description:
-              'Final summative evaluation for Gazetted Officer Competency Certification in Tropical Cyclone Operations, authorized by IMD Training Directorate.',
-            takeaways: [
-              'Complete all 30 scenario-based operational forecasting questions',
-              'Achieve minimum 75% score for automatic certificate issuance',
-            ],
-            materials: [
-              { type: 'PDF', name: 'Examination Candidate Guidelines.pdf', sizeOrDuration: '650 KB' },
-            ],
-          },
-        ],
-      },
-    ],
-  },
-  'course-2': {
-    id: 'course-2',
-    title: 'Climate Data Handling & NetCDF Workflows',
-    modules: [
-      {
-        code: 'M1',
-        title: 'Introduction to NetCDF & Scientific Formats',
-        completedCount: 4,
-        lessons: [
-          {
-            id: 'c2-l1',
-            title: 'Climate data models & dimensions',
-            duration: 15,
-            type: 'video',
-            youtubeId: 'bV3Uv-9jD4U',
-            videoTime: '15:00 / 15:00',
-            description:
-              'Understanding self-describing multidimensional climate data formats (NetCDF4, HDF5, GRIB2) with CF metadata conventions.',
-            takeaways: [
-              'Coordinate variables: latitude, longitude, pressure level, time',
-              'Chunking and compression strategies for multi-decadal reanalysis sets',
-            ],
-            materials: [{ type: 'PDF', name: 'NetCDF CF Conventions Guide.pdf', sizeOrDuration: '3.2 MB' }],
-          },
-        ],
-      },
-    ],
-  },
-};
-
 export const TraineeCoursePlayerPage: React.FC<TraineeCoursePlayerPageProps> = ({
   onSelectTab,
   showToast,
 }) => {
   const {
     courses,
+    profile,
     selectedCourseId,
     setSelectedCourseId,
     savedCourseIds,
     toggleSaveCourse,
-    updateCourseProgress,
     notifications,
+    refreshTraineeData,
   } = useTraineeData();
 
-  // Find active course metadata or default to course-1
-  const currentCourse =
-    courses.find((c) => c.id === selectedCourseId) || courses[0];
+  const currentCourse = courses.find((c) => c.id === selectedCourseId);
+  const [courseDetails, setCourseDetails] = useState<TraineeCourseDetails | null>(null);
+  const [courseLoadError, setCourseLoadError] = useState('');
 
-  const curriculum =
-    CURRICULUM_DATA[selectedCourseId] || CURRICULUM_DATA['course-1'];
+  useEffect(() => {
+    let active = true;
+    setCourseDetails(null);
+    setCourseLoadError('');
+    if (!currentCourse?.enrolled) return () => { active = false; };
+    traineeApi.getCourseDetails(currentCourse.id).then((details) => {
+      if (active) setCourseDetails(details);
+    }).catch((error) => {
+      if (active) setCourseLoadError(error?.message || 'Unable to load course content.');
+    });
+    return () => { active = false; };
+  }, [currentCourse?.id, currentCourse?.enrolled]);
+
+  const curriculum: CourseCurriculum = {
+    id: courseDetails?.id || '',
+    title: courseDetails?.title || '',
+    modules: (courseDetails?.modules || []).map((module) => ({
+      code: `M${module.sequenceNumber}`,
+      title: module.title,
+      completedCount: module.lessons.filter((lesson) => lesson.completed).length,
+      lessons: module.lessons.map((lesson) => ({
+        id: lesson.id,
+        title: lesson.title,
+        duration: lesson.durationMinutes,
+        type: (lesson.type.toUpperCase() === 'VIDEO' ? 'video' : 'text') as 'video' | 'text',
+        contentUrl: lesson.contentUrl,
+        completed: lesson.completed,
+        description: lesson.description || '',
+        takeaways: [],
+        materials: (courseDetails?.materials || []).filter((material) => !material.moduleId || material.moduleId === module.id).map((material) => ({
+          id: material.id,
+          type: (material.fileFormat.toUpperCase().includes('PPT') ? 'PPT' : material.fileFormat.toUpperCase().includes('XLS') ? 'XLS' : 'PDF') as 'PDF' | 'PPT' | 'XLS',
+          name: material.title,
+          sizeOrDuration: material.fileSize,
+        })),
+      })),
+    })),
+  };
 
   // Active module & lesson indices
-  const [activeModuleIdx, setActiveModuleIdx] = useState<number>(2); // Default M3 (Track Forecasting) matching mockup
-  const [activeLessonIdx, setActiveLessonIdx] = useState<number>(1); // Default L3.2 (Numerical models) matching mockup
+  const [activeModuleIdx, setActiveModuleIdx] = useState<number>(0);
+  const [activeLessonIdx, setActiveLessonIdx] = useState<number>(0);
 
   // Player controls state
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
@@ -605,37 +162,67 @@ export const TraineeCoursePlayerPage: React.FC<TraineeCoursePlayerPageProps> = (
   const [isModuleSidebarCollapsed, setIsModuleSidebarCollapsed] = useState<boolean>(false);
 
   // Notes state for this course/lesson
-  const [userNotes, setUserNotes] = useState<string>(
-    'NWP model guidance: When comparing GFS and ECMWF for Arabian Sea tracks, always inspect 500 hPa subtropical ridge position. GFS tends to have a slight eastward bias during post-monsoon recurvature.'
-  );
+  const [userNotes, setUserNotes] = useState<string>('');
 
   // Discussion comments
-  const [comments, setComments] = useState<{ id: string; author: string; role: string; time: string; text: string }[]>([
-    {
-      id: 'c1',
-      author: 'Dr. Ravi Menon',
-      role: 'Senior Scientist & Instructor, IMD',
-      time: '2 hours ago',
-      text: 'Always compare multiple ensemble model runs (ECMWF EPS + GFS GEFS) rather than relying exclusively on a single deterministic forecast track.',
-    },
-    {
-      id: 'c2',
-      author: 'Vikram Joshi',
-      role: 'Forecasting Officer, RMC Chennai',
-      time: 'Yesterday',
-      text: 'Notice how the HWRF model resolves the inner eyewall vortex wind structure with significantly better fidelity compared to coarse global grids.',
-    },
-  ]);
+  const [comments, setComments] = useState<{ id: string; author: string; role: string; time: string; text: string }[]>([]);
   const [newCommentText, setNewCommentText] = useState('');
 
-  const currentModule = curriculum.modules[activeModuleIdx] || curriculum.modules[0];
-  const currentLesson = currentModule.lessons[activeLessonIdx] || currentModule.lessons[0];
+  const currentModule = curriculum.modules[activeModuleIdx];
+  const currentLesson = currentModule?.lessons[activeLessonIdx];
 
   // Calculate overall course progress percentage
   const totalLessons = curriculum.modules.reduce((sum, m) => sum + m.lessons.length, 0);
-  const currentProgress = currentCourse.progress ?? 38;
+  const currentProgress = currentCourse?.progress ?? 0;
 
-  const isSaved = savedCourseIds.includes(currentCourse.id);
+  const isSaved = currentCourse ? savedCourseIds.includes(currentCourse.id) : false;
+
+  const handleDownloadMaterial = async (material: LessonItem['materials'][number]) => {
+    try {
+      const blob = await traineeApi.downloadLibraryItem(material.id);
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement('a');
+      anchor.href = url;
+      anchor.download = material.name;
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      URL.revokeObjectURL(url);
+    } catch (error: any) {
+      showToast(error?.message || 'Unable to download this resource.');
+    }
+  };
+
+  if (!currentCourse || !currentCourse.enrolled) {
+    return (
+      <div className="min-h-[60vh] flex flex-col items-center justify-center gap-4 text-center">
+        <BookOpen className="h-10 w-10 text-slate-400" />
+        <h2 className="text-xl font-semibold text-slate-900">Enrolled course required</h2>
+        <p className="max-w-md text-sm text-slate-600">Choose one of your enrolled courses to view its published lessons.</p>
+        <button onClick={() => onSelectTab('my-courses')} className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white">View my courses</button>
+      </div>
+    );
+  }
+
+  if (!courseDetails) {
+    return (
+      <div className="min-h-[60vh] flex flex-col items-center justify-center gap-4 text-center">
+        <BookOpen className="h-10 w-10 text-slate-400" />
+        <h2 className="text-xl font-semibold text-slate-900">{courseLoadError ? 'Course content unavailable' : 'Loading course content…'}</h2>
+        {courseLoadError && <p className="max-w-md text-sm text-red-600">{courseLoadError}</p>}
+      </div>
+    );
+  }
+
+  if (!currentModule || !currentLesson) {
+    return (
+      <div className="min-h-[60vh] flex flex-col items-center justify-center gap-4 text-center">
+        <BookOpen className="h-10 w-10 text-slate-400" />
+        <h2 className="text-xl font-semibold text-slate-900">No lessons published yet</h2>
+        <p className="max-w-md text-sm text-slate-600">The course trainer has not published any lessons for this course.</p>
+      </div>
+    );
+  }
 
   // Handle lesson navigation
   const handleSelectLesson = (mIdx: number, lIdx: number) => {
@@ -644,7 +231,14 @@ export const TraineeCoursePlayerPage: React.FC<TraineeCoursePlayerPageProps> = (
     setIsPlaying(false);
   };
 
-  const handleNextLesson = () => {
+  const handleNextLesson = async () => {
+    try {
+      await traineeApi.updateLessonProgress(currentLesson.id, { isCompleted: true });
+      await refreshTraineeData();
+    } catch (error: any) {
+      showToast(error?.message || 'Unable to save lesson progress.');
+      return;
+    }
     if (activeLessonIdx < currentModule.lessons.length - 1) {
       setActiveLessonIdx(activeLessonIdx + 1);
       setIsPlaying(false);
@@ -654,7 +248,6 @@ export const TraineeCoursePlayerPage: React.FC<TraineeCoursePlayerPageProps> = (
       setIsPlaying(false);
     } else {
       // Course completed
-      updateCourseProgress(currentCourse.id, 100, 'Completed');
       showToast('🎉 Congratulations! You have completed all course lessons.');
       onSelectTab('my-courses');
     }
@@ -682,8 +275,8 @@ export const TraineeCoursePlayerPage: React.FC<TraineeCoursePlayerPageProps> = (
     if (!newCommentText.trim()) return;
     const newEntry = {
       id: Date.now().toString(),
-      author: 'Asha Verma',
-      role: 'Trainee, IMD New Delhi',
+      author: profile.name || 'Trainee',
+      role: profile.role || 'Trainee',
       time: 'Just now',
       text: newCommentText.trim(),
     };
@@ -1028,7 +621,7 @@ export const TraineeCoursePlayerPage: React.FC<TraineeCoursePlayerPageProps> = (
                 <HeroVideoDialog
                   className="w-full"
                   animationStyle="from-center"
-                  videoSrc={`https://www.youtube.com/embed/${currentLesson.youtubeId || 'qh3NGpYRG3I'}?si=4rb-zSdDkVK9qxxb`}
+                  videoSrc={currentLesson.contentUrl || ''}
                   thumbnailSrc="https://images.unsplash.com/photo-1527482797697-8795b05a13fe?w=1200&auto=format&fit=crop&q=80"
                   thumbnailAlt={currentLesson.title}
                 />
@@ -1326,7 +919,7 @@ export const TraineeCoursePlayerPage: React.FC<TraineeCoursePlayerPageProps> = (
 
                           <button
                             type="button"
-                            onClick={() => showToast(`Downloaded ${mat.name}`)}
+                            onClick={() => void handleDownloadMaterial(mat)}
                             className="text-[#1f5eff] hover:text-blue-800 p-1.5 rounded-lg hover:bg-blue-50 transition-colors cursor-pointer shrink-0"
                             title="Download resource"
                           >
@@ -1341,53 +934,6 @@ export const TraineeCoursePlayerPage: React.FC<TraineeCoursePlayerPageProps> = (
                     </div>
                   </div>
 
-                  {/* Other resources section */}
-                  <div className="pt-2 border-t border-slate-100">
-                    <h3 className="font-bold text-[#1c2333] text-xs">Other resources</h3>
-                    <div className="mt-2 space-y-2">
-                      <div className="p-2.5 rounded-xl border border-slate-100 bg-slate-50/60 flex items-center justify-between gap-2.5">
-                        <div className="flex items-center gap-2.5">
-                          <span className="w-7 h-7 rounded-lg bg-blue-100 text-blue-700 text-xs font-bold grid place-items-center shrink-0">
-                            ▶
-                          </span>
-                          <div>
-                            <span className="font-bold text-[#1c2333] block text-[11px]">
-                              Model Run Demonstration
-                            </span>
-                            <span className="text-[10px] text-[#5b6478]">Video · 10 min</span>
-                          </div>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => showToast('Playing Model Run Demonstration')}
-                          className="text-[#1f5eff] hover:text-blue-800 p-1.5 rounded-lg hover:bg-blue-50 cursor-pointer"
-                        >
-                          <Play className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-
-                      <div className="p-2.5 rounded-xl border border-slate-100 bg-slate-50/60 flex items-center justify-between gap-2.5">
-                        <div className="flex items-center gap-2.5">
-                          <span className="w-7 h-7 rounded-lg bg-purple-100 text-purple-700 text-xs font-bold grid place-items-center shrink-0">
-                            ZIP
-                          </span>
-                          <div>
-                            <span className="font-bold text-[#1c2333] block text-[11px]">
-                              Dataset (Sample)
-                            </span>
-                            <span className="text-[10px] text-[#5b6478]">ZIP · 15.6 MB</span>
-                          </div>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => showToast('Downloading Sample Dataset (15.6 MB)')}
-                          className="text-[#1f5eff] hover:text-blue-800 p-1.5 rounded-lg hover:bg-blue-50 cursor-pointer"
-                        >
-                          <Download className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    </div>
-                  </div>
                 </div>
               )}
 

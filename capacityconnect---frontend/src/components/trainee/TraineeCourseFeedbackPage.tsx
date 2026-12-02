@@ -12,21 +12,25 @@ export const TraineeCourseFeedbackPage: React.FC<TraineeCourseFeedbackPageProps>
   onSelectTab,
   showToast,
 }) => {
-  const { submitCourseFeedback } = useTraineeData();
+  const { submitCourseFeedback, selectedCourseId, courses } = useTraineeData();
+  const selectedCourse = courses.find((course) => course.id === selectedCourseId);
 
   const [overallRating, setOverallRating] = useState(4);
   const [contentClarity, setContentClarity] = useState(5);
   const [trainerDelivery, setTrainerDelivery] = useState(4);
   const [resourceQuality, setResourceQuality] = useState(4);
   const [paceOfCourse, setPaceOfCourse] = useState(3);
-  const [comments, setComments] = useState(
-    'Case studies were very helpful. Module 4 felt rushed and more practice questions would help.'
-  );
+  const [comments, setComments] = useState('');
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    submitCourseFeedback(
-      'course-4',
+    if (!selectedCourseId || !courses.some((course) => course.id === selectedCourseId && course.enrolled)) {
+      showToast('Select an enrolled course before submitting feedback.');
+      return;
+    }
+    try {
+      await submitCourseFeedback(
+      selectedCourseId,
       overallRating,
       {
         contentClarity,
@@ -35,9 +39,12 @@ export const TraineeCourseFeedbackPage: React.FC<TraineeCourseFeedbackPageProps>
         paceOfCourse,
       },
       comments
-    );
-    showToast('Feedback submitted to Dr. Ravi Menon. Thank you!');
-    onSelectTab('my-courses');
+      );
+      showToast('Course feedback submitted. Thank you!');
+      onSelectTab('my-courses');
+    } catch (error: any) {
+      showToast(error?.message || 'Unable to submit feedback.');
+    }
   };
 
   const renderStarRow = (
@@ -82,7 +89,7 @@ export const TraineeCourseFeedbackPage: React.FC<TraineeCourseFeedbackPageProps>
           Course feedback
         </h1>
         <p className="text-xs sm:text-sm text-[#5b6478] mt-0.5">
-          Monsoon Onset Review · Dr. Ravi Menon
+        {selectedCourse ? `${selectedCourse.title} · ${selectedCourse.trainer}` : 'Select an enrolled course'}
         </p>
       </div>
 

@@ -9,7 +9,10 @@ import {
   UseGuards,
   HttpCode,
   HttpStatus,
+  BadRequestException,
+  Res,
 } from '@nestjs/common';
+import { Response } from 'express';
 import { AdminService } from './admin.service';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../../common/guards/roles.guard';
@@ -120,6 +123,25 @@ export class AdminController {
     @Body('reason') reason?: string,
   ) {
     return await this.adminService.rejectUser(adminId, id, reason);
+  }
+
+  @Get('trainee-evidence/pending')
+  async getPendingTraineeEvidence() {
+    return { success: true, data: await this.adminService.getPendingTraineeEvidence() };
+  }
+
+  @Get('trainee-evidence/:id/download')
+  async downloadTraineeEvidence(@Param('id') id: string, @Res() response: Response) {
+    const evidence = await this.adminService.getTraineeEvidenceFile(id);
+    const signedUrl = await this.r2Storage.getSignedDownloadUrl(evidence.fileUrl!, 300);
+    if (!signedUrl) throw new BadRequestException('Trainee evidence file is unavailable in storage.');
+    return response.redirect(signedUrl);
+  }
+
+  @Patch('trainee-evidence/:id/review')
+  async reviewTraineeEvidence(@Param('id') id: string, @Body('status') status: 'VERIFIED' | 'REJECTED') {
+    if (status !== 'VERIFIED' && status !== 'REJECTED') throw new BadRequestException('Status must be VERIFIED or REJECTED.');
+    return { success: true, data: await this.adminService.reviewTraineeEvidence(id, status) };
   }
 
   @Patch('users/:id/role')

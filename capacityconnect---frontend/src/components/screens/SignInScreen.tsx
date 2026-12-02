@@ -2,6 +2,7 @@ import React, { useState, useCallback } from 'react';
 import { Eye, EyeOff, Shield, CloudSun } from 'lucide-react';
 import { Screen, UserAccount } from '../../types';
 import { authApi } from '../../services/authApi';
+import { traineeApi } from '../../services/traineeApi';
 import { TurnstileWidget } from '../common/TurnstileWidget';
 
 interface SignInScreenProps {
@@ -82,13 +83,18 @@ export const SignInScreen: React.FC<SignInScreenProps> = ({
         return;
       }
 
-      // 3. Trainee Login: check if first-time onboarding completed
-      const hasOnboarded = localStorage.getItem(`cc_onboarding_completed_${account.email}`) === 'true';
-      if (hasOnboarded) {
+      // 3. Trainee login routes from persisted server onboarding status.
+      let onboarding: { completed: boolean };
+      try {
+        onboarding = await traineeApi.getOnboardingState();
+      } catch {
+        onboarding = { completed: false };
+      }
+      if (onboarding.completed || skipOnboarding) {
         showToast(`Welcome back, ${account.firstName}. Logged into Trainee Portal.`);
         onNavigate('trainee-portal');
       } else {
-        showToast(`Welcome, ${account.firstName}! Let's set up your profile details.`);
+        showToast(`Welcome, ${account.firstName}! Continue your profile setup.`);
         onNavigate('trainee-setup');
       }
     } catch (err: any) {
@@ -138,10 +144,12 @@ export const SignInScreen: React.FC<SignInScreenProps> = ({
     }
   };
 
-  // Helper buttons to prefill verified backend credentials
-  const fillCredentials = (userEmail: string, userPass: string) => {
+  const [skipOnboarding, setSkipOnboarding] = useState(false);
+
+  const fillCredentials = (userEmail: string, userPass: string, directTrainee = false) => {
     setEmail(userEmail);
     setPassword(userPass);
+    setSkipOnboarding(directTrainee);
     setError(null);
   };
 
@@ -266,6 +274,7 @@ export const SignInScreen: React.FC<SignInScreenProps> = ({
         </button>
       </div>
 
+    
       {/* Verified Backend Role Pre-fill Helpers */}
       <div className="mt-8 pt-5 border-t border-slate-200/80 flex flex-col items-center gap-2">
         <button
@@ -286,13 +295,21 @@ export const SignInScreen: React.FC<SignInScreenProps> = ({
         </button>
         <button
           type="button"
-          onClick={() => fillCredentials('asha.verma@imd.gov.in', 'Trainee@Capacity2026!')}
+          onClick={() => fillCredentials('asha.verma@imd.gov.in', 'Trainee@Capacity2026!', false)}
           className="w-full flex items-center justify-center gap-2 py-2 px-3 rounded-xl border border-indigo-200 bg-indigo-50/90 hover:bg-indigo-100 text-indigo-900 font-semibold text-xs transition-colors cursor-pointer shadow-2xs"
         >
           <span className="w-2 h-2 rounded-full bg-indigo-600" />
           <span>Fill Trainee: asha.verma@imd.gov.in</span>
         </button>
+        <button
+          type="button"
+          onClick={() => fillCredentials('asha.verma@imd.gov.in', 'Trainee@Capacity2026!', true)}
+          className="w-full flex items-center justify-center gap-2 py-2 px-3 rounded-xl border border-emerald-200 bg-emerald-50/90 hover:bg-emerald-100 text-emerald-900 font-semibold text-xs transition-colors cursor-pointer shadow-2xs"
+        >
+          <span className="w-2 h-2 rounded-full bg-emerald-600" />
+          <span>Fill Direct Trainee (No Onboarding): asha.verma@imd.gov.in</span>
+        </button>
       </div>
-    </div>
+</div>
   );
 };

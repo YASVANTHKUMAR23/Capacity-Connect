@@ -15,6 +15,7 @@ import {
   TrendingUp,
 } from 'lucide-react';
 import { Footer } from '../Footer';
+import { traineeApi, OnboardingDiagnostic } from '../../services/traineeApi';
 
 interface TraineeSetupModalProps {
   onComplete: () => void;
@@ -27,26 +28,21 @@ export const TraineeSetupModal: React.FC<TraineeSetupModalProps> = ({
   onSignOut,
   showToast,
 }) => {
-  const { updateProfile, uploadedEvidence, addEvidence } = useTraineeData();
+  const { profile, refreshTraineeData, uploadedEvidence, addEvidence } = useTraineeData();
   const [currentStep, setCurrentStep] = useState<1 | 2 | 3 | 4>(1);
+  const [isLoadingSetup, setIsLoadingSetup] = useState(true);
+  const [location, setLocation] = useState('');
+  const [phone, setPhone] = useState('');
 
   // Step 1: Profile form state
   const [highestQualification, setHighestQualification] = useState(
-    'M.Sc Meteorology, Pune University (2016)'
+    ''
   );
   const [workExperience, setWorkExperience] = useState(
-    'Scientist B, Regional Met Centre · 6 years'
+    ''
   );
-  const [interests, setInterests] = useState<string[]>([
-    'Cyclone tracking',
-    'Numerical models',
-    'Radar analysis',
-  ]);
-  const [skills, setSkills] = useState<string[]>([
-    'Forecasting',
-    'Python',
-    'Satellite imagery',
-  ]);
+  const [interests, setInterests] = useState<string[]>([]);
+  const [skills, setSkills] = useState<string[]>([]);
   const [newInterest, setNewInterest] = useState('');
   const [isAddingInterest, setIsAddingInterest] = useState(false);
   const [newSkill, setNewSkill] = useState('');
@@ -56,17 +52,59 @@ export const TraineeSetupModal: React.FC<TraineeSetupModalProps> = ({
   const [isUploading, setIsUploading] = useState(false);
 
   // Step 3: Pre-assessment state
-  const [selectedOption, setSelectedOption] = useState<number | null>(1); // Option 2 (Eye) selected
-  const [timeLeftSeconds, setTimeLeftSeconds] = useState(1122); // 18 min 42 sec
-  const [isTimerRunning] = useState(true);
+  const [diagnostic, setDiagnostic] = useState<OnboardingDiagnostic | null>(null);
+  const [questionIndex, setQuestionIndex] = useState(0);
+  const [answers, setAnswers] = useState<Record<string, string>>({});
+  const [assessmentStartedAt, setAssessmentStartedAt] = useState<string | null>(null);
+  const [results, setResults] = useState<NonNullable<OnboardingDiagnostic['results']> | null>(null);
+  const [timeLeftSeconds, setTimeLeftSeconds] = useState(20 * 60);
+  const [isSavingAnswer, setIsSavingAnswer] = useState(false);
+  const [isSubmittingAssessment, setIsSubmittingAssessment] = useState(false);
+  const [autoSubmitAttempted, setAutoSubmitAttempted] = useState(false);
 
   useEffect(() => {
-    if (!isTimerRunning || currentStep !== 3) return;
+    let active = true;
+    void (async () => {
+      try {
+        const state = await traineeApi.getOnboardingState();
+        if (!active) return;
+        const savedProfile = state.profile;
+        setHighestQualification(savedProfile.qualifications?.[0]?.degree || '');
+        setWorkExperience(savedProfile.workExperience?.[0]?.role || savedProfile.workExperience?.[0]?.organization || '');
+        setLocation(savedProfile.location || '');
+        setPhone(savedProfile.phone || '');
+        setInterests(savedProfile.interests || []);
+        setSkills(savedProfile.skills || []);
+        setCurrentStep(Math.max(1, Math.min(4, state.step || 1)) as 1 | 2 | 3 | 4);
+        if (state.step >= 3 || state.assessmentSubmitted) {
+          if (!state.assessmentSubmitted) await traineeApi.startOnboardingPreassessment();
+          const paper = await traineeApi.getOnboardingPreassessment();
+          if (!active) return;
+          setDiagnostic(paper);
+          setAssessmentStartedAt(paper.startedAt);
+          const savedAnswers = Object.fromEntries((paper.answers || []).filter((answer) => answer.optionId).map((answer) => [answer.questionId, answer.optionId as string]));
+          setAnswers(savedAnswers);
+          const nextQuestion = paper.questions.findIndex((question) => !savedAnswers[question.id]);
+          setQuestionIndex(nextQuestion === -1 ? Math.max(0, paper.questions.length - 1) : nextQuestion);
+          setResults(paper.results || state.results || null);
+        }
+      } catch (error: any) {
+        if (active) showToast(error?.message || 'Unable to load your saved onboarding details.');
+      } finally {
+        if (active) setIsLoadingSetup(false);
+      }
+    })();
+    return () => { active = false; };
+  }, []);
+
+  useEffect(() => {
+    if (currentStep !== 3 || !assessmentStartedAt || !diagnostic) return;
     const interval = setInterval(() => {
-      setTimeLeftSeconds((prev) => (prev > 0 ? prev - 1 : 0));
+      const elapsed = Math.floor((Date.now() - new Date(assessmentStartedAt).getTime()) / 1000);
+      setTimeLeftSeconds(Math.max(0, diagnostic.timeLimitMinutes * 60 - elapsed));
     }, 1000);
     return () => clearInterval(interval);
-  }, [isTimerRunning, currentStep]);
+  }, [assessmentStartedAt, currentStep, diagnostic]);
 
   const formatTimer = (seconds: number) => {
     const mins = Math.floor(seconds / 60);
@@ -90,51 +128,143 @@ export const TraineeSetupModal: React.FC<TraineeSetupModalProps> = ({
     }
   };
 
-  const handleStep1Continue = () => {
-    updateProfile({
-      qualifications: [{ degree: highestQualification, institution: 'University', year: '2016' }],
-      workExperience: [{ role: 'Scientist B', organization: workExperience, duration: '6 years' }],
-      interests,
-      skills,
-    });
-    setCurrentStep(2);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+  const handleStep1Continue = async () => {
+    try {
+      await traineeApi.saveOnboardingProfile({
+        qualification: highestQualification,
+        location,
+        phone,
+        workExperience,
+        interests,
+        skills,
+      });
+      await refreshTraineeData();
+      setCurrentStep(2);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    } catch (error: any) {
+      showToast(error?.message || 'Unable to save your profile.');
+    }
   };
 
-  const handleSimulateDropCertificate = () => {
-    setIsUploading(true);
-    setTimeout(() => {
-      addEvidence('Agromet_Certificate_MoES.pdf', 'IMD Training Institute', '2023');
-      setIsUploading(false);
-      showToast('Certificate uploaded and verified against MoES repository.');
-    }, 700);
+  const handleStep2Continue = async () => {
+    try {
+      await traineeApi.startOnboardingPreassessment();
+      const paper = await traineeApi.getOnboardingPreassessment();
+      setDiagnostic(paper);
+      setAssessmentStartedAt(paper.startedAt);
+      const savedAnswers = Object.fromEntries((paper.answers || []).filter((answer) => answer.optionId).map((answer) => [answer.questionId, answer.optionId as string]));
+      setAnswers(savedAnswers);
+      const nextQuestion = paper.questions.findIndex((question) => !savedAnswers[question.id]);
+      setQuestionIndex(nextQuestion === -1 ? Math.max(0, paper.questions.length - 1) : nextQuestion);
+      setCurrentStep(3);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    } catch (error: any) {
+      showToast(error?.message || 'Unable to start the diagnostic assessment.');
+    }
   };
+
+  const handleStepChange = async (step: 1 | 2 | 3 | 4) => {
+    try {
+      await traineeApi.saveOnboardingStep(step);
+      setCurrentStep(step);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    } catch (error: any) {
+      showToast(error?.message || 'Unable to save your onboarding progress.');
+    }
+  };
+
+  const handleSelectOption = async (questionId: string, optionId: string) => {
+    setIsSavingAnswer(true);
+    try {
+      const saved = await traineeApi.saveOnboardingAnswer(questionId, optionId);
+      setAnswers((current) => ({ ...current, [questionId]: optionId }));
+      if (!assessmentStartedAt) setAssessmentStartedAt(saved.startedAt);
+    } catch (error: any) {
+      showToast(error?.message || 'Unable to save your answer.');
+    } finally {
+      setIsSavingAnswer(false);
+    }
+  };
+
+  const submitAssessment = async (allowUnanswered = false) => {
+    const questions = diagnostic?.questions || [];
+    if (!allowUnanswered && questions.some((item) => !answers[item.id])) {
+      showToast('Answer all 10 questions before submitting.');
+      return;
+    }
+    setIsSubmittingAssessment(true);
+    try {
+      const timeTakenSec = assessmentStartedAt ? Math.max(0, Math.floor((Date.now() - new Date(assessmentStartedAt).getTime()) / 1000)) : 0;
+      const savedResults = await traineeApi.submitOnboardingPreassessment(timeTakenSec);
+      setResults(savedResults);
+      setCurrentStep(4);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    } catch (error: any) {
+      showToast(error?.message || 'Unable to submit your assessment.');
+    } finally {
+      setIsSubmittingAssessment(false);
+    }
+  };
+
+  const handleAssessmentNext = async () => {
+    const questions = diagnostic?.questions || [];
+    const question = questions[questionIndex];
+    if (!question || !answers[question.id]) {
+      showToast('Choose an answer before continuing.');
+      return;
+    }
+    if (questionIndex < questions.length - 1) {
+      setQuestionIndex((index) => index + 1);
+      return;
+    }
+    await submitAssessment(timeLeftSeconds === 0);
+  };
+
+  useEffect(() => {
+    if (currentStep === 3 && timeLeftSeconds === 0 && diagnostic && !results && !isSubmittingAssessment && !autoSubmitAttempted) {
+      setAutoSubmitAttempted(true);
+      void submitAssessment(true);
+    }
+  }, [autoSubmitAttempted, currentStep, diagnostic, isSubmittingAssessment, results, timeLeftSeconds]);
+
+  const handleComplete = async () => {
+    try {
+      await traineeApi.completeOnboarding();
+      onComplete();
+    } catch (error: any) {
+      showToast(error?.message || 'Unable to complete onboarding.');
+    }
+  };
+
+  const handleCertificateUpload = async (file?: File) => {
+    if (!file) return;
+    setIsUploading(true);
+    try {
+      await addEvidence(file, 'IMD Training Institute', String(new Date().getFullYear()));
+      setIsUploading(false);
+      showToast('Certificate stored securely and queued for review.');
+    } catch (error: any) {
+      setIsUploading(false);
+      showToast(error?.message || 'Unable to upload certificate.');
+    }
+  };
+
+  if (isLoadingSetup) {
+    return <div className="min-h-screen grid place-items-center bg-slate-50 text-sm font-medium text-slate-600">Loading your saved onboarding details…</div>;
+  }
 
   return (
     <div className="min-h-screen bg-[#fafbfc] text-slate-900 flex flex-col justify-between selection:bg-slate-900 selection:text-white font-sans antialiased">
       {/* Top Header matching Authentication Design */}
       <header className="w-full max-w-7xl mx-auto px-6 sm:px-10 lg:px-12 pt-8 sm:pt-10 flex items-center justify-between select-none">
         <div className="flex items-center gap-3 font-bold text-[17px] tracking-tight text-slate-900">
-          <span className="flex aspect-square h-[40px] w-[40px] items-center justify-center rounded-xl bg-gradient-to-r from-cyan-500 to-blue-500 text-white shadow-xs shrink-0">
-            <svg
-              className="w-5.5 h-5.5"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            >
-              <circle cx="12" cy="12" r="10" />
-              <polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76" />
-            </svg>
-          </span>
+          <img src="/Capacity_connect_Logo.png" alt="Capacity Connect" className="h-10 w-10 object-contain shrink-0" />
           <span>Capacity Connect</span>
         </div>
 
         <div className="flex items-center gap-2 text-sm text-slate-500">
           <span>
-            Signed in as <strong className="font-semibold text-slate-800">Asha Verma</strong>
+            Signed in as <strong className="font-semibold text-slate-800">{profile.name || profile.email || 'Trainee'}</strong>
           </span>
           <span className="text-slate-300">·</span>
           <button
@@ -166,22 +296,22 @@ export const TraineeSetupModal: React.FC<TraineeSetupModalProps> = ({
             <div className="grid grid-cols-4 gap-2.5 mb-2.5">
               <div
                 className={`h-1.5 rounded-full transition-all duration-300 ${
-                  currentStep >= 1 ? 'bg-[#181c24]' : 'bg-slate-200'
+                  currentStep >= 1 ? 'bg-[#1f5eff]' : 'bg-slate-200'
                 }`}
               />
               <div
                 className={`h-1.5 rounded-full transition-all duration-300 ${
-                  currentStep >= 2 ? 'bg-[#181c24]' : 'bg-slate-200'
+                  currentStep >= 2 ? 'bg-[#1f5eff]' : 'bg-slate-200'
                 }`}
               />
               <div
                 className={`h-1.5 rounded-full transition-all duration-300 ${
-                  currentStep >= 3 ? 'bg-[#181c24]' : 'bg-slate-200'
+                  currentStep >= 3 ? 'bg-[#1f5eff]' : 'bg-slate-200'
                 }`}
               />
               <div
                 className={`h-1.5 rounded-full transition-all duration-300 ${
-                  currentStep >= 4 ? 'bg-[#181c24]' : 'bg-slate-200'
+                  currentStep >= 4 ? 'bg-[#1f5eff]' : 'bg-slate-200'
                 }`}
               />
             </div>
@@ -223,20 +353,36 @@ export const TraineeSetupModal: React.FC<TraineeSetupModalProps> = ({
               <div className="border border-slate-200/90 rounded-xl bg-white shadow-xs overflow-hidden mb-6 divide-y divide-slate-100">
                 <div className="flex items-center justify-between px-4 py-3 text-sm">
                   <span className="text-slate-500">Account</span>
-                  <span className="font-medium text-slate-900">Asha Verma</span>
+                  <span className="font-medium text-slate-900">{profile.name}</span>
                 </div>
                 <div className="flex items-center justify-between px-4 py-3 text-sm">
                   <span className="text-slate-500">Email</span>
-                  <span className="font-medium text-slate-900">asha.verma@imd.gov.in</span>
+                  <span className="font-medium text-slate-900">{profile.email}</span>
                 </div>
                 <div className="flex items-center justify-between px-4 py-3 text-sm">
                   <span className="text-slate-500">Station / Office</span>
-                  <span className="font-medium text-slate-900">New Delhi · Regional Met Centre</span>
+                  <span className="font-medium text-slate-900">{profile.location || 'Add your station or office below'}</span>
                 </div>
               </div>
 
               {/* Form fields */}
               <div className="space-y-4 mb-6">
+                <div>
+                  <label className="block text-sm font-medium text-slate-800 mb-1.5">Contact number (optional)</label>
+                  <input type="tel" value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="Your contact number" className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-lg text-slate-900 text-sm placeholder:text-slate-400 focus:outline-hidden focus:ring-2 focus:ring-blue-600/30 focus:border-blue-600 transition-all shadow-xs" />
+                </div>
+                <div>
+                  <label className="block text-sm font-medium text-slate-800 mb-1.5">Station / Office</label>
+                  <input
+                    type="text"
+                    value={location}
+                    onChange={(e) => setLocation(e.target.value)}
+                    placeholder="Your station or office"
+                    required
+                    className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-lg text-slate-900 text-sm placeholder:text-slate-400 focus:outline-hidden focus:ring-2 focus:ring-blue-600/30 focus:border-blue-600 transition-all shadow-xs"
+                  />
+                </div>
+
                 <div>
                   <label className="block text-sm font-medium text-slate-800 mb-1.5">
                     Highest qualification
@@ -271,7 +417,7 @@ export const TraineeSetupModal: React.FC<TraineeSetupModalProps> = ({
                     {interests.map((item, idx) => (
                       <span
                         key={idx}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium bg-[#181c24] text-white shadow-2xs"
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium bg-[#1f5eff] text-white shadow-2xs"
                       >
                         <span>{item}</span>
                         <button
@@ -298,7 +444,7 @@ export const TraineeSetupModal: React.FC<TraineeSetupModalProps> = ({
                         <button
                           type="button"
                           onClick={handleAddInterest}
-                          className="text-xs bg-[#181c24] text-white px-2.5 py-1 rounded-full font-medium hover:bg-slate-800"
+                          className="text-xs bg-[#1f5eff] text-white px-2.5 py-1 rounded-full font-medium hover:bg-blue-700"
                         >
                           Add
                         </button>
@@ -324,7 +470,7 @@ export const TraineeSetupModal: React.FC<TraineeSetupModalProps> = ({
                     {skills.map((item, idx) => (
                       <span
                         key={idx}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium bg-[#181c24] text-white shadow-2xs"
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium bg-[#1f5eff] text-white shadow-2xs"
                       >
                         <span>{item}</span>
                         <button
@@ -351,7 +497,7 @@ export const TraineeSetupModal: React.FC<TraineeSetupModalProps> = ({
                         <button
                           type="button"
                           onClick={handleAddSkill}
-                          className="text-xs bg-[#181c24] text-white px-2.5 py-1 rounded-full font-medium hover:bg-slate-800"
+                          className="text-xs bg-[#1f5eff] text-white px-2.5 py-1 rounded-full font-medium hover:bg-blue-700"
                         >
                           Add
                         </button>
@@ -374,8 +520,8 @@ export const TraineeSetupModal: React.FC<TraineeSetupModalProps> = ({
               <div className="pt-4">
                 <button
                   type="button"
-                  onClick={handleStep1Continue}
-                  className="w-full bg-[#181c24] hover:bg-[#242b38] active:bg-[#12151b] text-white py-3 rounded-lg font-medium text-sm transition-all shadow-xs cursor-pointer flex items-center justify-center gap-2"
+                  onClick={() => void handleStep1Continue()}
+                  className="w-full bg-[#1f5eff] hover:bg-blue-700 active:bg-blue-800 text-white py-3 rounded-lg font-medium text-sm transition-all shadow-xs cursor-pointer flex items-center justify-center gap-2"
                 >
                   <span>Continue</span>
                   <ArrowRight className="w-4 h-4" />
@@ -404,24 +550,24 @@ export const TraineeSetupModal: React.FC<TraineeSetupModalProps> = ({
 
               {/* Upload Dropzone */}
               <div
-                onClick={handleSimulateDropCertificate}
-                className="border-2 border-dashed border-slate-300 hover:border-slate-400 bg-white hover:bg-slate-50/70 rounded-xl p-7 text-center cursor-pointer transition-all shadow-xs mb-6 group"
+                className="relative border-2 border-dashed border-slate-300 hover:border-slate-400 bg-white hover:bg-slate-50/70 rounded-xl p-7 text-center cursor-pointer transition-all shadow-xs mb-6 group"
               >
+                <input type="file" accept="application/pdf,image/png,image/jpeg" className="absolute inset-0 h-full w-full cursor-pointer opacity-0" onChange={(event) => void handleCertificateUpload(event.target.files?.[0])} />
                 <div className="w-10 h-10 mx-auto rounded-lg bg-slate-100/90 border border-slate-200/80 flex items-center justify-center text-slate-700 group-hover:scale-105 transition-transform mb-2.5">
                   <Upload className="w-5 h-5 stroke-[1.8]" />
                 </div>
                 <p className="text-sm font-semibold text-slate-900">
-                  {isUploading ? 'Validating certificate issuer...' : 'Drop certificates here or click to browse'}
+                  {isUploading ? 'Uploading certificate securely…' : 'Choose a certificate to upload'}
                 </p>
                 <p className="text-xs text-slate-500 mt-1">
-                  Supports PDF, PNG or JPG, up to 10 MB each
+                  PDF, PNG, or JPG, up to 10 MB each. Verification is pending until reviewed.
                 </p>
               </div>
 
               {/* Uploaded items list */}
               <div className="border border-slate-200/90 rounded-xl bg-white shadow-xs overflow-hidden mb-6 divide-y divide-slate-100">
                 <div className="px-4 py-2.5 bg-slate-50/80 text-xs font-semibold text-slate-500 uppercase tracking-wider">
-                  Verified Evidence ({uploadedEvidence.length})
+                  Uploaded certificates ({uploadedEvidence.length})
                 </div>
                 {uploadedEvidence.map((item) => (
                   <div key={item.id} className="flex items-center justify-between px-4 py-3.5 text-sm">
@@ -456,18 +602,16 @@ export const TraineeSetupModal: React.FC<TraineeSetupModalProps> = ({
               <div className="flex items-center gap-3">
                 <button
                   type="button"
-                  onClick={() => setCurrentStep(1)}
+                  onClick={() => void handleStepChange(1)}
                   className="w-1/3 bg-white hover:bg-slate-50 active:bg-slate-100 text-slate-900 border border-slate-200/90 py-3 rounded-lg font-medium text-sm transition-all shadow-xs cursor-pointer text-center"
                 >
                   Back
                 </button>
                 <button
                   type="button"
-                  onClick={() => {
-                    setCurrentStep(3);
-                    window.scrollTo({ top: 0, behavior: 'smooth' });
-                  }}
-                  className="w-2/3 bg-[#181c24] hover:bg-[#242b38] active:bg-[#12151b] text-white py-3 rounded-lg font-medium text-sm transition-all shadow-xs cursor-pointer text-center flex items-center justify-center gap-2"
+                  onClick={() => void handleStep2Continue()}
+                  disabled={isUploading}
+                  className="w-2/3 bg-[#1f5eff] hover:bg-blue-700 active:bg-blue-800 text-white py-3 rounded-lg font-medium text-sm transition-all shadow-xs cursor-pointer text-center flex items-center justify-center gap-2"
                 >
                   <span>Continue</span>
                   <ArrowRight className="w-4 h-4" />
@@ -488,11 +632,11 @@ export const TraineeSetupModal: React.FC<TraineeSetupModalProps> = ({
               <div className="mb-6">
                 <div className="flex items-center justify-between gap-3 mb-2">
                   <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider">
-                    Question 4 of 20
+                    Question {diagnostic ? questionIndex + 1 : 0} of {diagnostic?.questions.length || 10}
                   </span>
                   <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-slate-100 text-slate-700">
                     <Clock className="w-3.5 h-3.5 text-slate-500" />
-                    <span>{formatTimer(timeLeftSeconds)} left</span>
+                    <span>{timeLeftSeconds === 0 ? 'Time expired · submitting saved answers' : `${formatTimer(timeLeftSeconds)} left`}</span>
                   </span>
                 </div>
                 <h1 className="text-[30px] sm:text-[32px] font-bold text-slate-900 tracking-tight leading-tight">
@@ -505,28 +649,25 @@ export const TraineeSetupModal: React.FC<TraineeSetupModalProps> = ({
 
               {/* Progress bar */}
               <div className="w-full bg-slate-200 h-1.5 rounded-full overflow-hidden mb-6">
-                <div className="bg-[#181c24] h-1.5 rounded-full w-[20%] transition-all duration-300" />
+                <div className="bg-[#1f5eff] h-1.5 rounded-full transition-all duration-300" style={{ width: `${diagnostic?.questions.length ? ((questionIndex + 1) / diagnostic.questions.length) * 100 : 0}%` }} />
               </div>
 
               {/* Question container */}
               <div className="border border-slate-200/90 rounded-xl bg-white shadow-xs p-5 sm:p-6 mb-6">
-                <p className="text-base font-semibold text-slate-900 mb-4 leading-snug">
-                  Which feature marks the centre of a mature tropical cyclone?
-                </p>
+                {diagnostic?.questions[questionIndex] ? <>
+                  <p className="text-base font-semibold text-slate-900 mb-4 leading-snug">
+                    {diagnostic.questions[questionIndex].prompt}
+                  </p>
 
-                <div className="space-y-2.5">
-                  {[
-                    'Spiral rainband',
-                    'Eye',
-                    'Outflow jet',
-                    'Monsoon trough',
-                  ].map((opt, idx) => {
-                    const isSelected = selectedOption === idx;
+                  <div className="space-y-2.5">
+                  {diagnostic.questions[questionIndex].options.map((option, idx) => {
+                    const isSelected = answers[diagnostic.questions[questionIndex].id] === option.id;
                     return (
                       <button
-                        key={idx}
+                        key={option.id}
                         type="button"
-                        onClick={() => setSelectedOption(idx)}
+                        disabled={isSavingAnswer || isSubmittingAssessment}
+                        onClick={() => void handleSelectOption(diagnostic.questions[questionIndex].id, option.id)}
                         className={`w-full p-3.5 sm:p-4 rounded-lg text-left text-sm font-medium transition-all flex items-center gap-3.5 cursor-pointer border ${
                           isSelected
                             ? 'bg-slate-50/80 border-slate-900 text-slate-900 ring-1 ring-slate-900 shadow-xs'
@@ -544,32 +685,31 @@ export const TraineeSetupModal: React.FC<TraineeSetupModalProps> = ({
                             <span className="w-2 h-2 rounded-full bg-white" />
                           )}
                         </span>
-                        <span className="flex-1 text-sm">{opt}</span>
+                        <span className="flex-1 text-sm">{String.fromCharCode(65 + idx)}) {option.text}</span>
                       </button>
                     );
                   })}
-                </div>
+                  </div>
+                </> : <p className="text-sm text-amber-700">Assessment questions are loading. Please try again.</p>}
               </div>
 
               {/* Navigation buttons */}
               <div className="flex items-center gap-3">
                 <button
                   type="button"
-                  onClick={() => setCurrentStep(2)}
+                  onClick={() => questionIndex > 0 ? setQuestionIndex((index) => index - 1) : void handleStepChange(2)}
                   className="w-1/2 bg-white hover:bg-slate-50 active:bg-slate-100 text-slate-900 border border-slate-200/90 py-3 rounded-lg font-medium text-sm transition-all shadow-xs cursor-pointer text-center"
                 >
                   Previous
                 </button>
                 <button
                   type="button"
-                  onClick={() => {
-                    setCurrentStep(4);
-                    window.scrollTo({ top: 0, behavior: 'smooth' });
-                  }}
-                  className="w-1/2 bg-[#181c24] hover:bg-[#242b38] active:bg-[#12151b] text-white py-3 rounded-lg font-medium text-sm transition-all shadow-xs cursor-pointer text-center flex items-center justify-center gap-2"
+                  onClick={() => timeLeftSeconds === 0 ? void submitAssessment(true) : void handleAssessmentNext()}
+                  disabled={isSavingAnswer || isSubmittingAssessment || !diagnostic}
+                  className="w-1/2 bg-[#1f5eff] hover:bg-blue-700 active:bg-blue-800 text-white py-3 rounded-lg font-medium text-sm transition-all shadow-xs cursor-pointer text-center flex items-center justify-center gap-2"
                 >
-                  <span>Next</span>
-                  <ArrowRight className="w-4 h-4" />
+                  <span>{isSubmittingAssessment ? 'Submitting…' : timeLeftSeconds === 0 && autoSubmitAttempted ? 'Retry submission' : questionIndex === (diagnostic?.questions.length || 1) - 1 ? 'Submit assessment' : 'Next'}</span>
+                  {!isSubmittingAssessment && <ArrowRight className="w-4 h-4" />}
                 </button>
               </div>
             </div>
@@ -589,7 +729,7 @@ export const TraineeSetupModal: React.FC<TraineeSetupModalProps> = ({
                   Your starting competency
                 </h1>
                 <p className="text-[15px] text-slate-500 mt-2 font-normal leading-relaxed">
-                  Diagnostic score: <strong className="font-semibold text-slate-900">66%</strong> · 20 of 20 answered. We&apos;ve mapped your baseline competencies and tailored your recommendations.
+                  Diagnostic score: <strong className="font-semibold text-slate-900">{results?.percentage ?? 0}%</strong> · {diagnostic?.questions.length || 10} of {diagnostic?.questions.length || 10} answered. Your baseline and course recommendations are based on your responses.
                 </p>
               </div>
 
@@ -597,24 +737,19 @@ export const TraineeSetupModal: React.FC<TraineeSetupModalProps> = ({
               <div className="border border-slate-200/90 rounded-xl bg-white shadow-xs p-5 sm:p-6 mb-6">
                 <div className="flex items-center justify-between mb-4">
                   <h2 className="text-sm font-semibold text-slate-900">Baseline Competency Index</h2>
-                  <span className="text-xs text-slate-500">4 areas assessed</span>
+                  <span className="text-xs text-slate-500">{results?.competencies.length || 0} areas assessed</span>
                 </div>
                 <div className="space-y-4">
-                  {[
-                    { name: 'Forecasting', pct: 72 },
-                    { name: 'Radar analysis', pct: 58 },
-                    { name: 'Cyclone tracking', pct: 49 },
-                    { name: 'Instrumentation', pct: 81 },
-                  ].map((item, idx) => (
-                    <div key={idx} className="space-y-1.5">
+                  {(results?.competencies || []).map((item) => (
+                    <div key={item.name} className="space-y-1.5">
                       <div className="flex items-center justify-between text-sm">
                         <span className="font-medium text-slate-800">{item.name}</span>
-                        <span className="font-semibold text-slate-900">{item.pct}%</span>
+                        <span className="font-semibold text-slate-900">{item.score}%</span>
                       </div>
                       <div className="w-full bg-slate-100 h-2 rounded-full overflow-hidden">
                         <div
-                          className="bg-[#181c24] h-2 rounded-full transition-all duration-500"
-                          style={{ width: `${item.pct}%` }}
+                          className="bg-[#1f5eff] h-2 rounded-full transition-all duration-500"
+                          style={{ width: `${item.score}%` }}
                         />
                       </div>
                     </div>
@@ -630,40 +765,24 @@ export const TraineeSetupModal: React.FC<TraineeSetupModalProps> = ({
                   </span>
                   <span className="text-xs text-slate-500">Based on diagnostic gaps</span>
                 </div>
-                <div className="p-4 flex items-center justify-between gap-4">
-                  <div>
-                    <p className="text-sm font-semibold text-slate-900">Cyclone Track Analysis</p>
-                    <p className="text-xs text-slate-500 mt-0.5">Closes largest competency gap (49% → 80%)</p>
+                {(results?.recommendations || []).map((course) => (
+                  <div key={course.id} className="p-4 flex items-center justify-between gap-4">
+                    <div>
+                      <p className="text-sm font-semibold text-slate-900">{course.title}</p>
+                      <p className="text-xs text-slate-500 mt-0.5">{course.subject} · {course.trainer}</p>
+                    </div>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => showToast('Previewing Cyclone Track Analysis syllabus')}
-                    className="px-3.5 py-1.5 rounded-lg border border-slate-200/90 hover:bg-slate-50 text-xs font-medium text-slate-800 transition-colors cursor-pointer shrink-0"
-                  >
-                    View syllabus
-                  </button>
-                </div>
-                <div className="p-4 flex items-center justify-between gap-4">
-                  <div>
-                    <p className="text-sm font-semibold text-slate-900">Radar Data Quality & Interpretation</p>
-                    <p className="text-xs text-slate-500 mt-0.5">Builds Doppler radar analysis proficiency</p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => showToast('Previewing Radar Data Quality syllabus')}
-                    className="px-3.5 py-1.5 rounded-lg border border-slate-200/90 hover:bg-slate-50 text-xs font-medium text-slate-800 transition-colors cursor-pointer shrink-0"
-                  >
-                    View syllabus
-                  </button>
-                </div>
+                ))}
+                {!results?.recommendations?.length && <p className="p-4 text-sm text-slate-500">No published courses currently match your diagnostic gaps.</p>}
               </div>
 
               {/* Enter portal button */}
               <div className="pt-2">
                 <button
                   type="button"
-                  onClick={onComplete}
-                  className="w-full bg-[#181c24] hover:bg-[#242b38] active:bg-[#12151b] text-white py-3.5 rounded-lg font-medium text-sm transition-all shadow-xs cursor-pointer flex items-center justify-center gap-2"
+                  onClick={() => void handleComplete()}
+                  disabled={!results}
+                  className="w-full bg-[#1f5eff] hover:bg-blue-700 active:bg-blue-800 text-white py-3.5 rounded-lg font-medium text-sm transition-all shadow-xs cursor-pointer flex items-center justify-center gap-2"
                 >
                   <span>Complete profile & enter portal</span>
                   <ArrowRight className="w-4 h-4" />

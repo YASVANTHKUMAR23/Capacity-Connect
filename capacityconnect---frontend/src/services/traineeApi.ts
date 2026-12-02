@@ -1,5 +1,11 @@
-import { authFetch } from './authApi';
-import { TraineeAssessmentItem, TraineeCourseItem } from '../types';
+import { API_BASE_URL, authFetch, getAccessToken } from './authApi';
+import {
+  TraineeAssessmentItem,
+  TraineeCourseItem,
+  TraineeEarnedCertificate,
+  TraineeNotificationItem,
+  TraineeUploadedEvidence,
+} from '../types';
 
 export interface TraineeAttemptPaper {
   id: string;
@@ -75,15 +81,208 @@ export interface TraineeAssessmentResultDetail {
   weakTopics: { topic: string; wrongCount: number }[];
 }
 
+export interface TraineeCourseDetails extends TraineeCourseItem {
+  modules: {
+    id: string;
+    title: string;
+    description?: string | null;
+    sequenceNumber: number;
+    lessons: {
+      id: string;
+      title: string;
+      description?: string | null;
+      type: string;
+      contentUrl?: string | null;
+      durationMinutes: number;
+      sequenceNumber: number;
+      completed: boolean;
+      positionSec: number;
+    }[];
+  }[];
+  materials: {
+    id: string;
+    moduleId?: string | null;
+    title: string;
+    description?: string | null;
+    collection: 'COURSE_BOOK' | 'TRAINER_LIBRARY';
+    fileName?: string | null;
+    fileFormat: string;
+    fileSize: string;
+  }[];
+  reviews: { id: string; name: string; rating: number; comment?: string | null; createdAt: string }[];
+}
+
+export interface OnboardingDiagnostic {
+  assessmentId: string;
+  title: string;
+  timeLimitMinutes: number;
+  questions: { id: string; prompt: string; topic: string; options: { id: string; text: string }[] }[];
+  answers: { questionId: string; optionId: string | null }[];
+  startedAt: string | null;
+  submitted: boolean;
+  results: {
+    attemptId: string;
+    score: number;
+    percentage: number;
+    maxScore: number;
+    submittedAt?: string;
+    competencies: { name: string; score: number; total: number; correct: number }[];
+    recommendations: { id: string; title: string; subject: string; trainer: string; description: string | null; imageUrl: string | null }[];
+  } | null;
+}
+
 export const traineeApi = {
+  async getOnboardingState(): Promise<any> {
+    const res = await authFetch('/trainee/onboarding');
+    return res.data;
+  },
+
+  async saveOnboardingStep(step: number): Promise<{ step: number; completed: boolean }> {
+    const res = await authFetch('/trainee/onboarding/step', { method: 'PATCH', body: JSON.stringify({ step }) });
+    return res.data;
+  },
+
+  async saveOnboardingProfile(input: { qualification: string; location: string; phone: string; workExperience: string; interests: string[]; skills: string[] }): Promise<any> {
+    const res = await authFetch('/trainee/onboarding/profile', { method: 'PUT', body: JSON.stringify(input) });
+    return res.data;
+  },
+
+  async getOnboardingPreassessment(): Promise<OnboardingDiagnostic> {
+    const res = await authFetch<OnboardingDiagnostic>('/trainee/onboarding/preassessment');
+    return res.data as OnboardingDiagnostic;
+  },
+
+  async startOnboardingPreassessment(): Promise<{ startedAt: string | null; submitted: boolean }> {
+    const res = await authFetch('/trainee/onboarding/preassessment/start', { method: 'POST', body: JSON.stringify({}) });
+    return res.data;
+  },
+
+  async saveOnboardingAnswer(questionId: string, optionId: string): Promise<{ saved: boolean; startedAt: string }> {
+    const res = await authFetch('/trainee/onboarding/preassessment/answers', { method: 'PUT', body: JSON.stringify({ questionId, optionId }) });
+    return res.data;
+  },
+
+  async submitOnboardingPreassessment(timeTakenSec: number): Promise<NonNullable<OnboardingDiagnostic['results']>> {
+    const res = await authFetch('/trainee/onboarding/preassessment/submit', { method: 'POST', body: JSON.stringify({ timeTakenSec }) });
+    return res.data;
+  },
+
+  async completeOnboarding(): Promise<{ completed: boolean; completedAt: string | null }> {
+    const res = await authFetch('/trainee/onboarding/complete', { method: 'POST', body: JSON.stringify({}) });
+    return res.data;
+  },
   async getCourses(): Promise<TraineeCourseItem[]> {
     const res = await authFetch<TraineeCourseItem[]>('/trainee/courses');
     return res.data || [];
   },
 
+  async getProfile(): Promise<any> {
+    const res = await authFetch('/trainee/profile');
+    return res.data;
+  },
+
+  async updateProfile(input: Record<string, unknown>): Promise<any> {
+    const res = await authFetch('/trainee/profile', { method: 'PUT', body: JSON.stringify(input) });
+    return res.data;
+  },
+
+  async getCertificates(): Promise<TraineeEarnedCertificate[]> {
+    const res = await authFetch<TraineeEarnedCertificate[]>('/trainee/certificates');
+    return res.data || [];
+  },
+
+  async getCertificateDownloadUrl(id: string): Promise<string> {
+    const res = await authFetch<string>(`/trainee/certificates/${encodeURIComponent(id)}/download`);
+    if (!res.data) throw new Error('Certificate file is unavailable.');
+    return res.data;
+  },
+
+  async addEvidence(input: { file: File; provider: string; year: string }): Promise<TraineeUploadedEvidence> {
+    const body = new FormData();
+    body.append('file', input.file);
+    body.append('provider', input.provider);
+    body.append('year', input.year);
+    const res = await authFetch<TraineeUploadedEvidence>('/trainee/evidence/upload', { method: 'POST', body });
+    return res.data!;
+  },
+
+  async getNotifications(): Promise<TraineeNotificationItem[]> {
+    const res = await authFetch<TraineeNotificationItem[]>('/trainee/notifications');
+    return res.data || [];
+  },
+
+  async getCompetencies() {
+    const res = await authFetch('/trainee/competencies');
+    return res.data || [];
+  },
+
+  async getStudyActivity() {
+    const res = await authFetch('/trainee/study-activity');
+    return res.data || { monthlyProgress: [], weeklyEngagement: [] };
+  },
+
+  async recordStudyActivity(day: string, hours: number, topic: string) {
+    const res = await authFetch('/trainee/study-activity', {
+      method: 'POST',
+      body: JSON.stringify({ day, hours, topic }),
+    });
+    return res.data;
+  },
+
+  async getMentors() {
+    const res = await authFetch('/trainee/mentors');
+    return res.data || [];
+  },
+
+  async getMentorRequests() {
+    const res = await authFetch('/trainee/mentor-requests');
+    return res.data || [];
+  },
+
+  async requestMentorSession(mentorId: string, topic: string, notes?: string) {
+    const res = await authFetch('/trainee/mentor-requests', {
+      method: 'POST',
+      body: JSON.stringify({ mentorId, topic, notes }),
+    });
+    return res.data;
+  },
+
+  async markNotificationRead(id: string) {
+    return authFetch(`/trainee/notifications/${encodeURIComponent(id)}/read`, { method: 'PATCH' });
+  },
+
+  async markAllNotificationsRead() {
+    return authFetch('/trainee/notifications/read-all', { method: 'PATCH' });
+  },
+
+  async getCourseDetails(courseId: string): Promise<TraineeCourseDetails> {
+    const res = await authFetch<TraineeCourseDetails>(`/trainee/courses/${encodeURIComponent(courseId)}`);
+    if (!res.data) throw new Error('Course details were not returned by the server.');
+    return res.data;
+  },
+
+  async updateLessonProgress(
+    lessonId: string,
+    progress: { isCompleted?: boolean; positionSec?: number },
+  ) {
+    const res = await authFetch(`/trainee/lessons/${encodeURIComponent(lessonId)}/progress`, {
+      method: 'PUT',
+      body: JSON.stringify(progress),
+    });
+    return res.data;
+  },
+
   async enrollCourse(courseId: string): Promise<any> {
     const res = await authFetch(`/trainee/courses/${courseId}/enroll`, {
       method: 'POST',
+    });
+    return res.data;
+  },
+
+  async submitCourseFeedback(courseId: string, rating: number, metrics: Record<string, number>, comment: string) {
+    const res = await authFetch(`/trainee/courses/${encodeURIComponent(courseId)}/feedback`, {
+      method: 'POST',
+      body: JSON.stringify({ rating, metrics, comment }),
     });
     return res.data;
   },
@@ -132,5 +331,15 @@ export const traineeApi = {
   async recordLibraryView(id: string): Promise<any> {
     const res = await authFetch(`/trainee/library/${id}/view`, { method: 'POST' });
     return res.data;
+  },
+
+  async downloadLibraryItem(id: string): Promise<Blob> {
+    const token = getAccessToken();
+    const response = await fetch(`${API_BASE_URL}/trainee/library/${encodeURIComponent(id)}/download`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+      credentials: 'include',
+    });
+    if (!response.ok) throw new Error('Unable to download this course resource.');
+    return response.blob();
   },
 };

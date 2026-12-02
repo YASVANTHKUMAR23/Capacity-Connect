@@ -17,7 +17,7 @@ export const EmailModal: React.FC<EmailModalProps> = ({
 }) => {
   if (!isOpen) return null;
 
-  const emailTo = resetEmail || 'asha.verma@imd.gov.in';
+  const emailTo = resetEmail || 'your email address';
 
   const handleResetClick = () => {
     onClose();

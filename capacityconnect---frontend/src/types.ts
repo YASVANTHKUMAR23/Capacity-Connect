@@ -54,6 +54,7 @@ export interface TrainerCourse {
   level: 'Beginner' | 'Intermediate' | 'Advanced';
   duration: string;
   modulesCount: number;
+  lessonsCount?: number;
   modules: TrainerCourseModule[];
 }
 
@@ -404,6 +405,7 @@ export interface TraineeCourseItem {
   subject: string;
   trainer: string;
   modulesCount: number;
+  lessonsCount?: number;
   languages: string[];
   enrolled: boolean;
   progress?: number;
@@ -486,8 +488,9 @@ export interface TraineeSessionRequest {
 export interface TraineeEarnedCertificate {
   id: string;
   title: string;
+  issuer?: string;
   issueDate: string;
-  score: number;
+  score?: number | null;
   verificationCode: string;
   downloadUrl?: string;
 }
@@ -519,6 +522,7 @@ export interface TraineeProfileData {
   location: string;
   role: string;
   employeeId: string;
+  phone?: string;
   qualifications: { degree: string; institution: string; year: string }[];
   workExperience: { role: string; organization: string; duration: string }[];
   interests: string[];

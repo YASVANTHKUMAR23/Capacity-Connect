@@ -44,6 +44,7 @@ export const TraineeLayout: React.FC<TraineeLayoutProps> = ({
   const {
     profile,
     notifications,
+    markNotificationAsRead,
     markAllNotificationsAsRead,
     activeLanguage,
     setActiveLanguage,
@@ -112,9 +113,7 @@ export const TraineeLayout: React.FC<TraineeLayoutProps> = ({
           {/* Brand Header */}
           <div className="p-5 flex items-center justify-between border-b border-slate-100">
             <div className="flex items-center gap-3">
-              <div className="w-9 h-9 rounded-xl bg-[#1f5eff] flex items-center justify-center text-white shadow-xs">
-                <span className="font-bold text-sm tracking-wider">CC</span>
-              </div>
+              <img src="/Capacity_connect_Logo.png" alt="Capacity Connect" className="h-9 w-9 object-contain shrink-0" />
               <div>
                 <h1 className="font-bold text-sm text-[#1c2333] leading-tight">
                   Capacity Connect
@@ -331,35 +330,25 @@ export const TraineeLayout: React.FC<TraineeLayoutProps> = ({
                     </div>
 
                     <div className="space-y-2">
-                      <div className="p-2.5 rounded-xl hover:bg-slate-50 transition-colors flex items-start gap-2.5 cursor-pointer">
-                        <span className="w-2 h-2 rounded-full bg-[#1f5eff] mt-1 shrink-0" />
-                        <div>
-                          <p className="font-bold text-[#1c2333] leading-snug">
-                            Cyclone Track mid-term closes in 2 days
-                          </p>
-                          <p className="text-[10px] text-slate-400 mt-0.5">Today</p>
-                        </div>
-                      </div>
-
-                      <div className="p-2.5 rounded-xl hover:bg-slate-50 transition-colors flex items-start gap-2.5 cursor-pointer">
-                        <span className="w-2 h-2 rounded-full bg-[#1f5eff] mt-1 shrink-0" />
-                        <div>
-                          <p className="font-bold text-[#1c2333] leading-snug">
-                            New content: Track forecast handbook
-                          </p>
-                          <p className="text-[10px] text-slate-400 mt-0.5">Today</p>
-                        </div>
-                      </div>
-
-                      <div className="p-2.5 rounded-xl hover:bg-slate-50 transition-colors flex items-start gap-2.5 cursor-pointer">
-                        <span className="w-2 h-2 rounded-full bg-[#1f5eff] mt-1 shrink-0" />
-                        <div>
-                          <p className="font-bold text-[#1c2333] leading-snug">
-                            Admin: Cyclone season training begins
-                          </p>
-                          <p className="text-[10px] text-slate-400 mt-0.5">Yesterday</p>
-                        </div>
-                      </div>
+                      {unreadNotifications.slice(0, 3).map((notification) => (
+                        <button
+                          key={notification.id}
+                          type="button"
+                          onClick={() => {
+                            void markNotificationAsRead(notification.id);
+                            onSelectTab('notifications');
+                            setNotificationsOpen(false);
+                          }}
+                          className="w-full p-2.5 rounded-xl hover:bg-slate-50 transition-colors flex items-start gap-2.5 text-left"
+                        >
+                          <span className="w-2 h-2 rounded-full bg-[#1f5eff] mt-1 shrink-0" />
+                          <div>
+                            <p className="font-bold text-[#1c2333] leading-snug">{notification.title}</p>
+                            <p className="text-[10px] text-slate-400 mt-0.5">{notification.timestamp}</p>
+                          </div>
+                        </button>
+                      ))}
+                      {unreadNotifications.length === 0 && <p className="px-3 py-4 text-center text-slate-500">No unread notifications.</p>}
                     </div>
 
                     <div className="pt-2 mt-2 border-t border-slate-100 text-center">
@@ -390,11 +379,11 @@ export const TraineeLayout: React.FC<TraineeLayoutProps> = ({
                   className="h-9 px-2.5 rounded-xl bg-white border border-[#e6e9f2] flex items-center gap-2 hover:bg-slate-50 transition-colors cursor-pointer shadow-2xs"
                 >
                   <div className="w-6 h-6 rounded-full bg-[#e8efff] text-[#1d4ed8] font-bold text-[11px] flex items-center justify-center shrink-0">
-                    AV
+                    {profile.name.split(' ').map((part) => part[0]).join('').slice(0, 2).toUpperCase() || 'TR'}
                   </div>
                   <div className="hidden sm:block text-left">
                     <span className="text-xs font-bold text-[#1c2333] block leading-none">
-                      Asha Verma
+                      {profile.name || 'Trainee'}
                     </span>
                     <span className="text-[9.5px] text-[#5b6478] leading-none mt-0.5 block">
                       Trainee · New Delhi
@@ -408,10 +397,10 @@ export const TraineeLayout: React.FC<TraineeLayoutProps> = ({
                   <div className="absolute right-0 mt-2 w-56 bg-white rounded-2xl shadow-xl border border-slate-200 p-2 z-50 text-xs animate-in fade-in duration-100">
                     <div className="p-3 border-b border-slate-100 flex items-center gap-2.5 mb-1">
                       <div className="w-8 h-8 rounded-full bg-[#e8efff] text-[#1d4ed8] font-bold text-xs flex items-center justify-center shrink-0">
-                        AV
+                        {profile.name.split(' ').map((part) => part[0]).join('').slice(0, 2).toUpperCase() || 'TR'}
                       </div>
                       <div className="min-w-0">
-                        <p className="font-bold text-[#1c2333] truncate">Asha Verma</p>
+                        <p className="font-bold text-[#1c2333] truncate">{profile.name || 'Trainee'}</p>
                         <p className="text-[10.5px] text-[#5b6478] truncate">
                           {profile.email}
                         </p>

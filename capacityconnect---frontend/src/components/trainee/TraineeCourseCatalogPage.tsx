@@ -42,10 +42,10 @@ export const TraineeCourseCatalogPage: React.FC<TraineeCourseCatalogPageProps> =
   // Syllabus preview modal state
   const [previewCourse, setPreviewCourse] = useState<TraineeCourseItem | null>(null);
 
-  const subjects = ['All', 'Meteorology', 'Climatology', 'Instrumentation', 'Forecasting', 'Oceanography'];
-  const levels = ['All', 'Beginner', 'Intermediate', 'Advanced'];
-  const languages = ['All', 'English', 'Hindi', 'Tamil', 'Marathi'];
-  const trainers = ['All', 'Dr. Ravi Menon', 'Prof. Sunil Das', 'Meera Iyer', 'Dr. Anita Rao', 'Dr. Pooja Sen', 'Farah Khan'];
+  const subjects = ['All', ...new Set(courses.map((course) => course.subject).filter(Boolean))];
+  const levels = ['All', ...new Set(courses.map((course) => course.level).filter(Boolean))];
+  const languages = ['All', ...new Set(courses.flatMap((course) => course.languages || []))];
+  const trainers = ['All', ...new Set(courses.map((course) => course.trainer).filter(Boolean))];
 
   const filteredCourses = courses.filter((c) => {
     const matchesSearch =
@@ -63,7 +63,7 @@ export const TraineeCourseCatalogPage: React.FC<TraineeCourseCatalogPageProps> =
   const handleEnroll = async (c: TraineeCourseItem) => {
     try {
       await executeRowAction(c.id, 'enroll', async () => {
-        enrollCourse(c.id);
+        await enrollCourse(c.id);
       });
       showToast(`Successfully enrolled in "${c.title}"! Course added to your dashboard.`);
     } catch {
@@ -398,12 +398,12 @@ export const TraineeCourseCatalogPage: React.FC<TraineeCourseCatalogPageProps> =
                 <div className="flex items-center gap-3 mt-2 text-xs text-slate-300 flex-wrap">
                   <span className="flex items-center gap-1 font-semibold text-amber-400">
                     <Star className="w-3.5 h-3.5 fill-amber-400" />
-                    {previewCourse.rating} ({previewCourse.reviewsCount || 850} reviews)
+                    {previewCourse.rating != null ? `${previewCourse.rating} (${previewCourse.reviewsCount || 0} reviews)` : 'No reviews yet'}
                   </span>
                   <span>·</span>
                   <span>{previewCourse.level} Level</span>
                   <span>·</span>
-                  <span>Approx. {previewCourse.hours || '24 hrs'} to complete</span>
+                  <span>{previewCourse.hours ? `Approx. ${previewCourse.hours} to complete` : 'Duration not specified'}</span>
                 </div>
               </div>
               <button
@@ -420,38 +420,17 @@ export const TraineeCourseCatalogPage: React.FC<TraineeCourseCatalogPageProps> =
               <div>
                 <h4 className="text-sm font-bold text-slate-900 mb-1.5">What you will learn</h4>
                 <p className="text-slate-600 leading-relaxed">
-                  {previewCourse.description} Designed according to World Meteorological Organization (WMO-258) standards and IMD operational duty requirements.
+                  {previewCourse.description || 'No course description has been provided.'}
                 </p>
               </div>
 
               {/* Syllabus Breakdown */}
               <div>
                 <h4 className="text-sm font-bold text-slate-900 mb-3 flex items-center justify-between">
-                  <span>Syllabus Modules ({previewCourse.modulesCount} modules)</span>
-                  <span className="text-xs font-normal text-slate-500">Flexible deadlines</span>
+                  <span>Course outline</span>
+                  <span className="text-xs font-normal text-slate-500">Available after enrollment</span>
                 </h4>
-                <div className="space-y-2.5">
-                  {[
-                    { num: 1, title: 'Foundations & Mathematical Principles', duration: '4 hrs', type: 'Video lectures & Reading' },
-                    { num: 2, title: 'Instrument Calibration & Operational Ingestion', duration: '6 hrs', type: 'Interactive Simulation' },
-                    { num: 3, title: 'Advanced Pattern Analysis & Real-Time Case Studies', duration: '8 hrs', type: 'Hands-on Exercise' },
-                    { num: 4, title: 'Operational Decision Making & Warning Issuance', duration: '6 hrs', type: 'Mock Advisory Review' },
-                    { num: 5, title: 'Final Certification Assessment & Protocol Evaluation', duration: '4 hrs', type: 'Graded Assessment' },
-                  ].slice(0, previewCourse.modulesCount).map((m) => (
-                    <div key={m.num} className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/50 flex items-start justify-between gap-3">
-                      <div className="flex items-start gap-3">
-                        <div className="w-6 h-6 rounded-md bg-blue-100 text-blue-700 font-bold text-xs grid place-items-center shrink-0 mt-0.5">
-                          {m.num}
-                        </div>
-                        <div>
-                          <h5 className="font-bold text-slate-900 text-xs">{m.title}</h5>
-                          <p className="text-[11px] text-slate-500 mt-0.5">{m.type}</p>
-                        </div>
-                      </div>
-                      <span className="text-[11px] text-slate-500 font-medium shrink-0">{m.duration}</span>
-                    </div>
-                  ))}
-                </div>
+                <p className="rounded-xl border border-slate-200 bg-slate-50 p-4 text-slate-600">Enroll in this published course to access its trainer-managed modules and lessons.</p>
               </div>
 
               {/* Instructor Card matching image_ad664f06.png */}
@@ -462,7 +441,7 @@ export const TraineeCourseCatalogPage: React.FC<TraineeCourseCatalogPageProps> =
                   className="w-12 h-12 rounded-full object-cover shrink-0 border border-slate-200 shadow-2xs bg-white"
                   onError={(e) => {
                     (e.target as HTMLImageElement).src =
-                      'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=200&auto=format&fit=crop&q=80';
+                    '';
                   }}
                 />
                 <div>

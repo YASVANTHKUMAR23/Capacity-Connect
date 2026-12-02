@@ -80,6 +80,12 @@ enum AssessmentStatus {
   ARCHIVED
 }
 
+enum CertificateReviewStatus {
+  PENDING
+  VERIFIED
+  REJECTED
+}
+
 enum QuestionType {
   MCQ
   MULTI_SELECT
@@ -125,38 +131,38 @@ model User {
   updatedAt       DateTime      @updatedAt @db.Timestamptz(6)
 
   // Auth Relations
-  refreshSessions        RefreshSession[]
+  refreshSessions         RefreshSession[]
   emailVerificationTokens EmailVerificationToken[]
-  passwordResetTokens    PasswordResetToken[]
-  auditLogs              AuditLog[]
+  passwordResetTokens     PasswordResetToken[]
+  auditLogs               AuditLog[]
 
   // Profile Relations
-  profile                UserProfile?
-  trainerProfile         TrainerProfile?
-  traineeProfile         TraineeProfile?
-  qualifications         UserQualification[]
-  workExperiences        UserWorkExperience[]
-  skills                 UserSkill[]
-  evidences              ProfileEvidence[]
+  profile         UserProfile?
+  trainerProfile  TrainerProfile?
+  traineeProfile  TraineeProfile?
+  qualifications  UserQualification[]
+  workExperiences UserWorkExperience[]
+  skills          UserSkill[]
+  evidences       ProfileEvidence[]
 
   // Application Relations
-  authoredCourses        Course[]               @relation("CourseAuthor")
+  authoredCourses        Course[]                @relation("CourseAuthor")
   assignedCourses        CourseTrainer[]
   enrollments            CourseEnrollment[]
   lessonProgress         LessonProgress[]
   studyActivities        StudyActivity[]
-  authoredAssessments    Assessment[]           @relation("AssessmentAuthor")
+  authoredAssessments    Assessment[]            @relation("AssessmentAuthor")
   assessmentAttempts     AssessmentAttempt[]
   competencyScores       UserCompetencyScore[]
   mentorProfile          MentorProfile?
-  requestedMentorships   MentorRequest[]        @relation("TraineeMentorRequests")
+  requestedMentorships   MentorRequest[]         @relation("TraineeMentorRequests")
   receivedReviews        CourseReview[]
   receivedFeedback       CourseFeedback[]
   feedbackReplies        FeedbackReply[]
   notificationRecipients NotificationRecipient[]
-  issuedCertificates     Certificate[]          @relation("TraineeCertificates")
-  authoredAnnouncements  Announcement[]         @relation("AnnouncementAuthor")
-  uploadedMaterials      LearningMaterial[]     @relation("MaterialUploader")
+  issuedCertificates     Certificate[]           @relation("TraineeCertificates")
+  authoredAnnouncements  Announcement[]          @relation("AnnouncementAuthor")
+  uploadedMaterials      LearningMaterial[]      @relation("MaterialUploader")
 
   @@index([email])
   @@index([role])
@@ -259,15 +265,15 @@ model Division {
 }
 
 model UserProfile {
-  id             String    @id @default(uuid()) @db.Uuid
-  userId         String    @unique @db.Uuid
-  divisionId     String?   @db.Uuid
+  id             String   @id @default(uuid()) @db.Uuid
+  userId         String   @unique @db.Uuid
+  divisionId     String?  @db.Uuid
   employeeId     String?
   phone          String?
-  officeLocation String?   @default("New Delhi")
+  officeLocation String?  @default("New Delhi")
   avatarUrl      String?
-  createdAt      DateTime  @default(now()) @db.Timestamptz(6)
-  updatedAt      DateTime  @updatedAt @db.Timestamptz(6)
+  createdAt      DateTime @default(now()) @db.Timestamptz(6)
+  updatedAt      DateTime @updatedAt @db.Timestamptz(6)
 
   user     User      @relation(fields: [userId], references: [id], onDelete: Cascade)
   division Division? @relation(fields: [divisionId], references: [id], onDelete: SetNull)
@@ -276,16 +282,16 @@ model UserProfile {
 }
 
 model TrainerProfile {
-  id               String   @id @default(uuid()) @db.Uuid
-  userId           String   @unique @db.Uuid
-  roleTitle        String   @default("Senior Scientist / Lead Trainer")
-  specialization   String   @default("Tropical Cyclones & Satellite Meteorology")
-  division         String   @default("Cyclone Warning Division")
-  yearsExperience  Int      @default(12)
-  profileStrength  Int      @default(94)
-  bio              String?
-  createdAt        DateTime @default(now()) @db.Timestamptz(6)
-  updatedAt        DateTime @updatedAt @db.Timestamptz(6)
+  id              String   @id @default(uuid()) @db.Uuid
+  userId          String   @unique @db.Uuid
+  roleTitle       String   @default("Senior Scientist / Lead Trainer")
+  specialization  String   @default("Tropical Cyclones & Satellite Meteorology")
+  division        String   @default("Cyclone Warning Division")
+  yearsExperience Int      @default(12)
+  profileStrength Int      @default(94)
+  bio             String?
+  createdAt       DateTime @default(now()) @db.Timestamptz(6)
+  updatedAt       DateTime @updatedAt @db.Timestamptz(6)
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
@@ -293,13 +299,16 @@ model TrainerProfile {
 }
 
 model TraineeProfile {
-  id                  String   @id @default(uuid()) @db.Uuid
-  userId              String   @unique @db.Uuid
-  stationOffice       String   @default("Regional Meteorological Centre, New Delhi")
-  designation         String   @default("Scientist B")
-  onboardingCompleted Boolean  @default(false)
-  createdAt           DateTime @default(now()) @db.Timestamptz(6)
-  updatedAt           DateTime @updatedAt @db.Timestamptz(6)
+  id                    String    @id @default(uuid()) @db.Uuid
+  userId                String    @unique @db.Uuid
+  stationOffice         String    @default("")
+  designation           String    @default("")
+  onboardingCompleted   Boolean   @default(false)
+  onboardingStep        Int       @default(1)
+  onboardingCompletedAt DateTime? @db.Timestamptz(6)
+  interests             String[]  @default([])
+  createdAt             DateTime  @default(now()) @db.Timestamptz(6)
+  updatedAt             DateTime  @updatedAt @db.Timestamptz(6)
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
@@ -348,14 +357,15 @@ model UserSkill {
 }
 
 model ProfileEvidence {
-  id          String   @id @default(uuid()) @db.Uuid
-  userId      String   @db.Uuid
-  fileName    String
-  fileUrl     String?
-  provider    String   @default("IMD Training Institute")
-  year        String   @default("2024")
-  isVerified  Boolean  @default(true)
-  createdAt   DateTime @default(now()) @db.Timestamptz(6)
+  id                 String                  @id @default(uuid()) @db.Uuid
+  userId             String                  @db.Uuid
+  fileName           String
+  fileUrl            String?
+  provider           String                  @default("IMD Training Institute")
+  year               String                  @default("2024")
+  isVerified         Boolean                 @default(true)
+  verificationStatus CertificateReviewStatus @default(PENDING)
+  createdAt          DateTime                @default(now()) @db.Timestamptz(6)
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
@@ -378,31 +388,31 @@ model CourseCategory {
 }
 
 model Course {
-  id             String         @id @default(uuid()) @db.Uuid
-  code           String         @unique
-  title          String
-  description    String
-  categoryId     String         @db.Uuid
-  authorId       String         @db.Uuid
-  institution    String         @default("India Meteorological Department")
-  level          CourseLevel    @default(INTERMEDIATE)
-  duration       String         @default("4 weeks")
-  imageUrl       String?
-  status         CourseStatus   @default(ACTIVE)
-  deadline       String?
-  createdAt      DateTime       @default(now()) @db.Timestamptz(6)
-  updatedAt      DateTime       @updatedAt @db.Timestamptz(6)
+  id          String       @id @default(uuid()) @db.Uuid
+  code        String       @unique
+  title       String
+  description String
+  categoryId  String       @db.Uuid
+  authorId    String       @db.Uuid
+  institution String       @default("India Meteorological Department")
+  level       CourseLevel  @default(INTERMEDIATE)
+  duration    String       @default("4 weeks")
+  imageUrl    String?
+  status      CourseStatus @default(ACTIVE)
+  deadline    String?
+  createdAt   DateTime     @default(now()) @db.Timestamptz(6)
+  updatedAt   DateTime     @updatedAt @db.Timestamptz(6)
 
-  category       CourseCategory     @relation(fields: [categoryId], references: [id])
-  author         User               @relation("CourseAuthor", fields: [authorId], references: [id])
-  trainers       CourseTrainer[]
-  modules        CourseModule[]
-  enrollments    CourseEnrollment[]
-  assessments    Assessment[]
-  reviews        CourseReview[]
-  feedback       CourseFeedback[]
-  competencies   CourseCompetency[]
-  materials      LearningMaterial[]
+  category     CourseCategory     @relation(fields: [categoryId], references: [id])
+  author       User               @relation("CourseAuthor", fields: [authorId], references: [id])
+  trainers     CourseTrainer[]
+  modules      CourseModule[]
+  enrollments  CourseEnrollment[]
+  assessments  Assessment[]
+  reviews      CourseReview[]
+  feedback     CourseFeedback[]
+  competencies CourseCompetency[]
+  materials    LearningMaterial[]
 
   @@index([categoryId])
   @@index([authorId])
@@ -425,14 +435,14 @@ model CourseTrainer {
 }
 
 model CourseModule {
-  id              String         @id @default(uuid()) @db.Uuid
-  courseId        String         @db.Uuid
+  id              String   @id @default(uuid()) @db.Uuid
+  courseId        String   @db.Uuid
   title           String
   description     String?
-  sequenceNumber  Int            @default(1)
-  durationMinutes Int            @default(120)
-  createdAt       DateTime       @default(now()) @db.Timestamptz(6)
-  updatedAt       DateTime       @updatedAt @db.Timestamptz(6)
+  sequenceNumber  Int      @default(1)
+  durationMinutes Int      @default(120)
+  createdAt       DateTime @default(now()) @db.Timestamptz(6)
+  updatedAt       DateTime @updatedAt @db.Timestamptz(6)
 
   course      Course             @relation(fields: [courseId], references: [id], onDelete: Cascade)
   lessons     CourseLesson[]
@@ -444,16 +454,16 @@ model CourseModule {
 }
 
 model CourseLesson {
-  id              String           @id @default(uuid()) @db.Uuid
-  moduleId        String           @db.Uuid
+  id              String   @id @default(uuid()) @db.Uuid
+  moduleId        String   @db.Uuid
   title           String
   description     String?
-  contentType     String           @default("VIDEO") // VIDEO, DOCUMENT, QUIZ, INTERACTIVE
+  contentType     String   @default("VIDEO") // VIDEO, DOCUMENT, QUIZ, INTERACTIVE
   contentUrl      String?
-  durationMinutes Int              @default(30)
-  sequenceNumber  Int              @default(1)
-  createdAt       DateTime         @default(now()) @db.Timestamptz(6)
-  updatedAt       DateTime         @updatedAt @db.Timestamptz(6)
+  durationMinutes Int      @default(30)
+  sequenceNumber  Int      @default(1)
+  createdAt       DateTime @default(now()) @db.Timestamptz(6)
+  updatedAt       DateTime @updatedAt @db.Timestamptz(6)
 
   module   CourseModule     @relation(fields: [moduleId], references: [id], onDelete: Cascade)
   progress LessonProgress[]
@@ -485,13 +495,13 @@ model CourseEnrollment {
 }
 
 model LessonProgress {
-  id           String    @id @default(uuid()) @db.Uuid
-  lessonId     String    @db.Uuid
-  userId       String    @db.Uuid
-  isCompleted  Boolean   @default(false)
-  positionSec  Int       @default(0)
-  completedAt  DateTime? @db.Timestamptz(6)
-  updatedAt    DateTime  @updatedAt @db.Timestamptz(6)
+  id          String    @id @default(uuid()) @db.Uuid
+  lessonId    String    @db.Uuid
+  userId      String    @db.Uuid
+  isCompleted Boolean   @default(false)
+  positionSec Int       @default(0)
+  completedAt DateTime? @db.Timestamptz(6)
+  updatedAt   DateTime  @updatedAt @db.Timestamptz(6)
 
   lesson CourseLesson @relation(fields: [lessonId], references: [id], onDelete: Cascade)
   user   User         @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -503,7 +513,7 @@ model LessonProgress {
 model StudyActivity {
   id        String   @id @default(uuid()) @db.Uuid
   userId    String   @db.Uuid
-  day       String   // e.g. "Mon", "Tue"
+  day       String // e.g. "Mon", "Tue"
   hours     Float    @default(0.0)
   topic     String
   createdAt DateTime @default(now()) @db.Timestamptz(6)
@@ -520,6 +530,7 @@ model StudyActivity {
 
 model Assessment {
   id                       String           @id @default(uuid()) @db.Uuid
+  code                     String?          @unique
   courseId                 String?          @db.Uuid
   moduleId                 String?          @db.Uuid
   authorId                 String           @db.Uuid
@@ -574,11 +585,11 @@ model AssessmentQuestion {
 }
 
 model AssessmentOption {
-  id         String   @id @default(uuid()) @db.Uuid
-  questionId String   @db.Uuid
+  id         String  @id @default(uuid()) @db.Uuid
+  questionId String  @db.Uuid
   text       String
-  isCorrect  Boolean  @default(false) // Backend secret
-  indexNum   Int      @default(0)
+  isCorrect  Boolean @default(false) // Backend secret
+  indexNum   Int     @default(0)
 
   question AssessmentQuestion @relation(fields: [questionId], references: [id], onDelete: Cascade)
 
@@ -644,9 +655,9 @@ model Competency {
 }
 
 model CourseCompetency {
-  id           String   @id @default(uuid()) @db.Uuid
-  courseId     String   @db.Uuid
-  competencyId String   @db.Uuid
+  id           String @id @default(uuid()) @db.Uuid
+  courseId     String @db.Uuid
+  competencyId String @db.Uuid
 
   course     Course     @relation(fields: [courseId], references: [id], onDelete: Cascade)
   competency Competency @relation(fields: [competencyId], references: [id], onDelete: Cascade)
@@ -675,13 +686,13 @@ model UserCompetencyScore {
 // ----------------------------------------------------
 
 model MentorProfile {
-  id             String          @id @default(uuid()) @db.Uuid
-  userId         String          @unique @db.Uuid
-  title          String          @default("Chief Meteorologist & Mentor")
-  organization   String          @default("IMD Regional Centre")
-  specialty      String          @default("Severe Storms & Radar")
-  isAvailable    Boolean         @default(true)
-  requests       MentorRequest[]
+  id           String          @id @default(uuid()) @db.Uuid
+  userId       String          @unique @db.Uuid
+  title        String          @default("Chief Meteorologist & Mentor")
+  organization String          @default("IMD Regional Centre")
+  specialty    String          @default("Severe Storms & Radar")
+  isAvailable  Boolean         @default(true)
+  requests     MentorRequest[]
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
@@ -766,7 +777,7 @@ model CourseFeedback {
   courseId  String          @db.Uuid
   userId    String          @db.Uuid
   rating    Int             @default(5)
-  metrics   Json?           // { clarity: 5, pacing: 4, depth: 5 }
+  metrics   Json? // { clarity: 5, pacing: 4, depth: 5 }
   comment   String?
   replies   FeedbackReply[]
   createdAt DateTime        @default(now()) @db.Timestamptz(6)

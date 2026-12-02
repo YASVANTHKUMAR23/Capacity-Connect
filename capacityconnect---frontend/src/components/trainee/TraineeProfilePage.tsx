@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useTraineeData } from '../../context/TraineeDataContext';
 import { TraineeTab } from '../../types';
 import { User, Mail, MapPin, Award, Briefcase, Sparkles, X, Plus } from 'lucide-react';
@@ -21,6 +21,15 @@ export const TraineeProfilePage: React.FC<TraineeProfilePageProps> = ({
   const [degree, setDegree] = useState('M.Sc Meteorology');
   const [institution, setInstitution] = useState('Pune University');
   const [year, setYear] = useState('2016');
+  const [editedName, setEditedName] = useState(profile.name);
+  const [editedLocation, setEditedLocation] = useState(profile.location);
+
+  useEffect(() => {
+    if (editModalOpen) {
+      setEditedName(profile.name);
+      setEditedLocation(profile.location);
+    }
+  }, [editModalOpen, profile.name, profile.location]);
 
   if (isLoading) {
     return <ProfileSkeleton />;
@@ -183,7 +192,8 @@ export const TraineeProfilePage: React.FC<TraineeProfilePageProps> = ({
                 </label>
                 <input
                   type="text"
-                  defaultValue={profile.name}
+                  value={editedName}
+                  onChange={(event) => setEditedName(event.target.value)}
                   className="w-full p-2.5 rounded-xl border border-slate-200 text-xs"
                 />
               </div>
@@ -194,7 +204,8 @@ export const TraineeProfilePage: React.FC<TraineeProfilePageProps> = ({
                 </label>
                 <input
                   type="text"
-                  defaultValue={profile.location}
+                  value={editedLocation}
+                  onChange={(event) => setEditedLocation(event.target.value)}
                   className="w-full p-2.5 rounded-xl border border-slate-200 text-xs"
                 />
               </div>
@@ -211,8 +222,10 @@ export const TraineeProfilePage: React.FC<TraineeProfilePageProps> = ({
               <button
                 type="button"
                 onClick={() => {
-                  setEditModalOpen(false);
-                  showToast('Profile details updated successfully');
+                  void updateProfile({ name: editedName, location: editedLocation }).then(() => {
+                    setEditModalOpen(false);
+                    showToast('Profile details updated successfully');
+                  }).catch((error: any) => showToast(error?.message || 'Unable to save profile details.'));
                 }}
                 className="px-5 py-2 bg-[#1f5eff] hover:bg-blue-600 text-white text-xs font-semibold rounded-xl shadow-xs"
               >

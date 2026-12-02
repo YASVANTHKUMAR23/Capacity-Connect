@@ -3,6 +3,7 @@ import { useTraineeData } from '../../context/TraineeDataContext';
 import { TraineeTab } from '../../types';
 import { Award, Plus, Download, Eye, FileText, CheckCircle2, Clock, X, Upload } from 'lucide-react';
 import { TableSkeleton } from '../common/Skeleton';
+import { traineeApi } from '../../services/traineeApi';
 
 interface TraineeCertificatesPageProps {
   onSelectTab: (tab: TraineeTab) => void;
@@ -13,26 +14,35 @@ export const TraineeCertificatesPage: React.FC<TraineeCertificatesPageProps> = (
   onSelectTab,
   showToast,
 }) => {
-  const { earnedCertificates, uploadedEvidence, addEvidence, isLoading } = useTraineeData();
+  const { earnedCertificates, uploadedEvidence, addEvidence, profile, isLoading } = useTraineeData();
   const [uploadModalOpen, setUploadModalOpen] = useState(false);
-  const [viewCertificateModal, setViewCertificateModal] = useState<string | null>(null);
+  const [viewCertificateModal, setViewCertificateModal] = useState<(typeof earnedCertificates)[number] | null>(null);
 
   // Upload Form State
-  const [fileName, setFileName] = useState('');
+  const [file, setFile] = useState<File | null>(null);
   const [provider, setProvider] = useState('IMD Training Institute');
-  const [year, setYear] = useState('2026');
+  const [year, setYear] = useState(String(new Date().getFullYear()));
 
-  const handleUploadSubmit = (e: React.FormEvent) => {
+  const handleUploadSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!fileName.trim()) return;
-    addEvidence(fileName.trim(), provider, year);
-    setUploadModalOpen(false);
-    setFileName('');
-    showToast('Evidence uploaded and queued for MoES registry verification');
+    if (!file) return;
+    try {
+      await addEvidence(file, provider, year);
+      setUploadModalOpen(false);
+      setFile(null);
+      showToast('Certificate uploaded to secure storage and queued for review.');
+    } catch (error: any) {
+      showToast(error?.message || 'Unable to upload certificate.');
+    }
   };
 
-  const handleDownloadCertificate = (title: string) => {
-    showToast(`Downloading certified PDF for "${title}" (Digital Signature Verified)`);
+  const handleDownloadCertificate = async (certificate: (typeof earnedCertificates)[number]) => {
+    try {
+      const url = await traineeApi.getCertificateDownloadUrl(certificate.id);
+      window.open(url, '_blank', 'noopener,noreferrer');
+    } catch (error: any) {
+      showToast(error?.message || 'Certificate file is unavailable.');
+    }
   };
 
   if (isLoading) {
@@ -104,14 +114,14 @@ export const TraineeCertificatesPage: React.FC<TraineeCertificatesPageProps> = (
             <div className="flex items-center gap-2 pt-2">
               <button
                 type="button"
-                onClick={() => setViewCertificateModal(cert.title)}
+                onClick={() => setViewCertificateModal(cert)}
                 className="flex-1 py-2 px-3 rounded-xl border border-slate-200 hover:bg-slate-50 text-xs font-semibold text-[#1c2333] transition-colors cursor-pointer text-center"
               >
                 View
               </button>
               <button
                 type="button"
-                onClick={() => handleDownloadCertificate(cert.title)}
+                onClick={() => void handleDownloadCertificate(cert)}
                 className="flex-1 py-2 px-3 rounded-xl border border-slate-200 hover:bg-slate-50 text-xs font-semibold text-[#1c2333] transition-colors cursor-pointer text-center"
               >
                 Download
@@ -199,13 +209,12 @@ export const TraineeCertificatesPage: React.FC<TraineeCertificatesPageProps> = (
             <form onSubmit={handleUploadSubmit} className="mt-4 space-y-4">
               <div>
                 <label className="block text-xs font-semibold text-[#1c2333] mb-1">
-                  Document File Name
+                  Certificate File (PDF, PNG, or JPEG; max 10 MB)
                 </label>
                 <input
-                  type="text"
-                  placeholder="e.g. Doppler_Radar_Techniques.pdf"
-                  value={fileName}
-                  onChange={(e) => setFileName(e.target.value)}
+                  type="file"
+                  accept="application/pdf,image/png,image/jpeg"
+                  onChange={(e) => setFile(e.target.files?.[0] || null)}
                   className="w-full p-2.5 rounded-xl border border-slate-200 text-xs text-[#1c2333] focus:outline-hidden focus:ring-2 focus:ring-blue-600/30"
                   required
                 />
@@ -277,16 +286,16 @@ export const TraineeCertificatesPage: React.FC<TraineeCertificatesPageProps> = (
               </h2>
               <p className="text-xs text-slate-600 mb-4">This certifies that</p>
               <h3 className="text-lg font-bold text-[#1f5eff] underline decoration-dotted mb-4">
-                Asha Verma
+                {profile.name || 'Trainee'}
               </h3>
               <p className="text-xs text-slate-600 max-w-sm mx-auto leading-relaxed">
                 has successfully fulfilled all operational curriculum and assessment criteria for{' '}
-                <strong>{viewCertificateModal}</strong>.
+                <strong>{viewCertificateModal.title}</strong>.
               </p>
 
               <div className="mt-8 pt-4 border-t border-slate-200 flex items-center justify-between text-[10px] text-slate-500 font-mono">
-                <span>Verified: MoES-REG-2026</span>
-                <span>Dr. Ravi Menon · Training Director</span>
+                <span>Verification: {viewCertificateModal.verificationCode}</span>
+                <span>{viewCertificateModal.issuer || 'Issuer unavailable'}</span>
               </div>
             </div>
 
@@ -301,7 +310,7 @@ export const TraineeCertificatesPage: React.FC<TraineeCertificatesPageProps> = (
               <button
                 type="button"
                 onClick={() => {
-                  handleDownloadCertificate(viewCertificateModal);
+                  void handleDownloadCertificate(viewCertificateModal);
                   setViewCertificateModal(null);
                 }}
                 className="px-5 py-2 bg-[#1f5eff] hover:bg-blue-600 text-white text-xs font-semibold rounded-xl shadow-xs"

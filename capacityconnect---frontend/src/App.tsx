@@ -16,6 +16,7 @@ import { PendingApprovalScreen } from './components/screens/PendingApprovalScree
 import { AccessDeniedScreen } from './components/screens/AccessDeniedScreen';
 import { EmailModal } from './components/EmailModal';
 import { authApi } from './services/authApi';
+import { traineeApi } from './services/traineeApi';
 
 // Admin Portal Pages
 import { AdminLayout } from './components/admin/AdminLayout';
@@ -59,7 +60,7 @@ import { TraineeCertificatesPage } from './components/trainee/TraineeCertificate
 import { TraineeLibraryPage } from './components/trainee/TraineeLibraryPage';
 import { TraineeSetupModal } from './components/trainee/TraineeSetupModal';
 
-import { Check, X, CloudSun } from 'lucide-react';
+import { Check, X } from 'lucide-react';
 
 export default function App() {
   // Synchronize initial screen with URL pathname / query parameter (e.g. reset-password link from email)
@@ -266,9 +267,14 @@ export default function App() {
             setCurrentScreen('trainer-portal');
             localStorage.setItem('cc_active_screen', 'trainer-portal');
           } else {
-            // Trainee: Check if 4-step onboarding has been completed
-            const hasOnboarded = localStorage.getItem(`cc_onboarding_completed_${user.email}`) === 'true';
-            if (hasOnboarded) {
+            // Trainee: resolve onboarding state from the authenticated backend profile.
+            let onboarding: { completed: boolean };
+            try {
+              onboarding = await traineeApi.getOnboardingState();
+            } catch {
+              onboarding = { completed: false };
+            }
+            if (onboarding.completed) {
               setCurrentScreen('trainee-portal');
               localStorage.setItem('cc_active_screen', 'trainee-portal');
             } else {
@@ -317,9 +323,7 @@ export default function App() {
     return (
       <div className="min-h-screen bg-[#fafbfc] flex flex-col items-center justify-center p-4 selection:bg-blue-600 selection:text-white">
         <div className="flex flex-col items-center gap-4 text-center max-w-sm animate-in fade-in duration-300">
-          <div className="w-14 h-14 rounded-2xl bg-gradient-to-tr from-blue-600 to-cyan-500 text-white flex items-center justify-center shadow-lg shadow-blue-500/20">
-            <CloudSun className="w-7 h-7 animate-pulse" />
-          </div>
+          <img src="/Capacity_connect_Logo.png" alt="Capacity Connect" className="h-14 w-14 object-contain animate-pulse" />
           <div className="space-y-1">
             <h2 className="text-lg font-semibold text-slate-900 tracking-tight">Capacity Connect</h2>
             <p className="text-xs text-slate-500 font-medium">India Meteorological Department • MoES</p>
@@ -415,9 +419,6 @@ export default function App() {
               /* Gated 4-Step Trainee Profile Setup Flow (Screens 01-04: No sidebar/navbar) */
               <TraineeSetupModal
                 onComplete={() => {
-                  if (currentUser?.email) {
-                    localStorage.setItem(`cc_onboarding_completed_${currentUser.email}`, 'true');
-                  }
                   setCurrentScreen('trainee-portal');
                   setCurrentTraineeTab('dashboard');
                   showToast('Profile setup complete! Welcome to Capacity Connect.');
@@ -576,7 +577,6 @@ export default function App() {
                     <PendingApprovalScreen
                       onNavigate={handleNavigate}
                       currentUser={currentUser}
-                      setCurrentUser={setCurrentUser}
                       showToast={showToast}
                     />
                   )}

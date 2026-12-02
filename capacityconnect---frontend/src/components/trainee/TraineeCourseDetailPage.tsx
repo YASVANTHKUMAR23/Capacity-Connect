@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useTraineeData } from '../../context/TraineeDataContext';
 import { TraineeTab } from '../../types';
 import { HeroVideoDialog } from '../magicui/hero-video-dialog';
@@ -21,6 +21,7 @@ import {
   Loader2,
 } from 'lucide-react';
 import { useRowActionLoading } from '../../hooks/useRowActionLoading';
+import { traineeApi, TraineeCourseDetails } from '../../services/traineeApi';
 
 interface TraineeCourseDetailPageProps {
   onSelectTab: (tab: TraineeTab) => void;
@@ -38,26 +39,23 @@ export const TraineeCourseDetailPage: React.FC<TraineeCourseDetailPageProps> = (
   const [activeTab, setActiveTab] = useState<'overview' | 'curriculum' | 'instructor' | 'reviews' | 'faq'>('overview');
   const [isSaved, setIsSaved] = useState(false);
 
-  // Find the selected course or default to first
-  const course = courses.find((c) => c.id === selectedCourseId) || courses[0] || {
-    id: 'course-1',
-    title: 'Cyclone Track Analysis & Dvorak Technique',
-    subject: 'Meteorology',
-    trainer: 'Dr. Ravi Menon',
-    duration: '24 hours',
-    level: 'Intermediate',
-    rating: 4.8,
-    reviewsCount: 1240,
-    modulesCount: 6,
-    enrolled: false,
-    progress: 0,
-    languages: ['English', 'Hindi'],
-    institution: 'IMD Training Directorate',
-    description:
-      'A hands-on training course on cyclonic system analysis, track forecasting, and intensity estimation using the Dvorak technique and satellite data.',
-    imageUrl:
-      'https://images.unsplash.com/photo-1527482797697-8795b05a13fe?w=1200&auto=format&fit=crop&q=80',
-  };
+  const course = courses.find((c) => c.id === selectedCourseId);
+  const [courseDetails, setCourseDetails] = useState<TraineeCourseDetails | null>(null);
+  useEffect(() => {
+    let active = true;
+    setCourseDetails(null);
+    if (!course) return () => { active = false; };
+    traineeApi.getCourseDetails(course.id).then((data) => {
+      if (active) setCourseDetails(data);
+    }).catch(() => {
+      if (active) setCourseDetails(null);
+    });
+    return () => { active = false; };
+  }, [course?.id, course?.enrolled]);
+
+  if (!course) {
+    return <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-600">Select a course from the catalog to view its details.</div>;
+  }
 
   const handleEnrollNow = async () => {
     if (course.enrolled) {
@@ -68,7 +66,7 @@ export const TraineeCourseDetailPage: React.FC<TraineeCourseDetailPageProps> = (
 
     try {
       await executeRowAction(course.id, 'enroll', async () => {
-        enrollCourse(course.id);
+        await enrollCourse(course.id);
       });
       showToast(`Successfully enrolled in "${course.title}"! Course added to your portal.`);
     } catch {
@@ -116,15 +114,9 @@ export const TraineeCourseDetailPage: React.FC<TraineeCourseDetailPageProps> = (
         <div className="lg:col-span-7 space-y-6">
           {/* Hero Video Dialog Preview (Course Video Player Dialoger) */}
           <div className="bg-white rounded-2xl border border-[#e6e9f2] p-3 shadow-2xs">
-            <HeroVideoDialog
-              animationStyle="from-center"
-              videoSrc="https://www.youtube.com/embed/qh3NGpYRG3I?si=4rb-zSdDkVK9qxxb"
-              thumbnailSrc={
-                course.imageUrl ||
-                'https://images.unsplash.com/photo-1527482797697-8795b05a13fe?w=1200&auto=format&fit=crop&q=80'
-              }
-              thumbnailAlt={`Preview ${course.title}`}
-            />
+            {course.imageUrl
+              ? <img src={course.imageUrl} alt={course.title} className="w-full rounded-xl object-cover aspect-video" />
+              : <div className="aspect-video rounded-xl bg-slate-100 flex items-center justify-center text-sm text-slate-500">No course thumbnail provided.</div>}
           </div>
 
           {/* Tab Navigation matching image_ee9f16cc.png */}
@@ -172,7 +164,7 @@ export const TraineeCourseDetailPage: React.FC<TraineeCourseDetailPageProps> = (
                     : 'text-[#5b6478] hover:text-slate-900'
                 }`}
               >
-                Reviews (1,240)
+                Reviews ({course.reviewsCount || 0})
               </button>
               <button
                 type="button"
@@ -194,12 +186,7 @@ export const TraineeCourseDetailPage: React.FC<TraineeCourseDetailPageProps> = (
                   <h3 className="text-base font-bold text-[#1c2333] mb-2.5">
                     About this course
                   </h3>
-                  <p className="text-xs sm:text-sm text-[#5b6478] leading-relaxed">
-                    This course provides a practical understanding of tropical cyclones, their
-                    life cycle, and standard techniques used for track and intensity estimation. It
-                    combines theoretical concepts with operational case studies from the Indian Ocean
-                    region.
-                  </p>
+                  <p className="text-xs sm:text-sm text-[#5b6478] leading-relaxed">{course.description || 'The trainer has not provided a course description.'}</p>
                 </div>
 
                 <div className="pt-2 border-t border-slate-100">
@@ -207,18 +194,12 @@ export const TraineeCourseDetailPage: React.FC<TraineeCourseDetailPageProps> = (
                     What you will learn
                   </h3>
                   <div className="space-y-2.5">
-                    {[
-                      'Structure and evolution of tropical cyclones',
-                      'Cyclone track forecasting using NWP models',
-                      'Dvorak technique for intensity estimation',
-                      'Satellite data interpretation and analysis',
-                      'Operational best practices and case studies',
-                    ].map((item, idx) => (
-                      <div key={idx} className="flex items-start gap-2.5 text-xs sm:text-sm text-slate-700">
+                    {(courseDetails?.modules || []).map((module) => (
+                      <div key={module.id} className="flex items-start gap-2.5 text-xs sm:text-sm text-slate-700">
                         <span className="flex size-5 rounded-full bg-emerald-50 text-emerald-600 items-center justify-center shrink-0 mt-0.5">
                           <Check className="size-3.5 stroke-[2.5]" />
                         </span>
-                        <span>{item}</span>
+                        <span>{module.title}</span>
                       </div>
                     ))}
                   </div>
@@ -288,29 +269,22 @@ export const TraineeCourseDetailPage: React.FC<TraineeCourseDetailPageProps> = (
             {activeTab === 'curriculum' && (
               <div className="space-y-3">
                 <h3 className="text-base font-bold text-[#1c2333] mb-2">Curriculum Breakdown</h3>
-                {[
-                  { code: 'M1', title: 'Introduction to Cyclones', lessons: '4 lessons · 42 min' },
-                  { code: 'M2', title: 'Satellite imagery basics', lessons: '5 lessons · 58 min' },
-                  { code: 'M3', title: 'Track prediction models', lessons: '6 lessons · 75 min' },
-                  { code: 'M4', title: 'Intensity estimation (Dvorak Technique)', lessons: '4 lessons · 50 min' },
-                  { code: 'M5', title: 'Issuing operational warnings & advisories', lessons: '3 lessons · 35 min' },
-                  { code: 'M6', title: 'Operational case studies & evaluation', lessons: '2 lessons · 40 min' },
-                ].map((mod) => (
-                  <div key={mod.code} className="p-3.5 rounded-xl border border-slate-200/80 flex items-center justify-between">
+                {courseDetails?.enrolled ? courseDetails.modules.map((mod) => (
+                  <div key={mod.id} className="p-3.5 rounded-xl border border-slate-200/80 flex items-center justify-between">
                     <div className="flex items-center gap-3">
                       <span className="px-2 py-1 rounded-md text-xs font-bold bg-blue-50 text-[#1f5eff]">
-                        {mod.code}
+                        {`M${mod.sequenceNumber}`}
                       </span>
                       <div>
                         <h4 className="text-xs sm:text-sm font-bold text-slate-800">{mod.title}</h4>
-                        <p className="text-[11px] text-slate-500 mt-0.5">{mod.lessons}</p>
+                        <p className="text-[11px] text-slate-500 mt-0.5">{mod.lessons.length} lessons</p>
                       </div>
                     </div>
                     <span className="text-xs font-semibold text-emerald-600 bg-emerald-50 px-2 py-0.5 rounded-full">
                       Included
                     </span>
                   </div>
-                ))}
+                )) : <p className="text-sm text-slate-500">Enroll in this course to view its published modules and lessons.</p>}
               </div>
             )}
 
@@ -323,35 +297,26 @@ export const TraineeCourseDetailPage: React.FC<TraineeCourseDetailPageProps> = (
                   </div>
                   <div>
                     <h4 className="text-base font-bold text-slate-900">{course.trainer}</h4>
-                    <p className="text-xs text-blue-600 font-semibold">Senior Trainer & Chief Meteorologist</p>
-                    <p className="text-[11px] text-slate-400">Cyclone Warning Division · IMD New Delhi</p>
+                    <p className="text-xs text-blue-600 font-semibold">Course trainer</p>
+                    <p className="text-[11px] text-slate-400">{course.institution || 'Institution not provided'}</p>
                   </div>
                 </div>
-                <p className="text-xs sm:text-sm text-[#5b6478] leading-relaxed">
-                  Dr. Ravi Menon has led cyclone forecasting operations at IMD Headquarters for over 18 years, overseeing warning disseminations during major Bay of Bengal and Arabian Sea systems.
-                </p>
               </div>
             )}
 
             {/* TAB CONTENT: Reviews */}
             {activeTab === 'reviews' && (
               <div className="space-y-3">
-                <div className="flex items-center gap-3 p-3 bg-slate-50 rounded-xl mb-2">
-                  <Star className="w-6 h-6 fill-amber-500 text-amber-500" />
-                  <div>
-                    <div className="text-base font-bold text-slate-900">4.8 out of 5 stars</div>
-                    <div className="text-xs text-slate-500">Based on 1,240 ratings from verified trainee officers</div>
+                {(courseDetails?.reviews || []).map((review) => (
+                  <div key={review.id} className="p-3 border border-slate-100 rounded-xl">
+                    <div className="flex items-center justify-between text-xs mb-1">
+                      <span className="font-bold text-slate-800">{review.name}</span>
+                      <span className="text-amber-600 font-semibold">{review.rating}/5</span>
+                    </div>
+                    <p className="text-xs text-slate-600">{review.comment || 'No written comment.'}</p>
                   </div>
-                </div>
-                <div className="p-3 border border-slate-100 rounded-xl">
-                  <div className="flex items-center justify-between text-xs mb-1">
-                    <span className="font-bold text-slate-800">Suresh K. · Meteorological Officer (Chennai)</span>
-                    <span className="text-amber-600 font-semibold">★★★★★</span>
-                  </div>
-                  <p className="text-xs text-slate-600">
-                    The radar simulation and Dvorak spiral charts are identical to what we use on live night shifts. Highly recommended.
-                  </p>
-                </div>
+                ))}
+                {(!courseDetails || courseDetails.reviews.length === 0) && <p className="text-sm text-slate-500">No course reviews have been submitted yet.</p>}
               </div>
             )}
 
@@ -359,12 +324,12 @@ export const TraineeCourseDetailPage: React.FC<TraineeCourseDetailPageProps> = (
             {activeTab === 'faq' && (
               <div className="space-y-2.5 text-xs sm:text-sm">
                 <div className="p-3 rounded-xl border border-slate-100">
-                  <p className="font-bold text-slate-800">Is this course accredited by IMD & MoES?</p>
-                  <p className="text-slate-600 mt-1">Yes, passing the final assessment issues a verified MoES / IMD digital certificate.</p>
+                  <p className="font-bold text-slate-800">How do I access the lessons?</p>
+                  <p className="text-slate-600 mt-1">Enroll while the course is available, then open the course player to access published lessons.</p>
                 </div>
                 <div className="p-3 rounded-xl border border-slate-100">
                   <p className="font-bold text-slate-800">Can I access lessons on mobile?</p>
-                  <p className="text-slate-600 mt-1">Yes, all video dialogs and interactive lessons are optimized for smartphone browsers.</p>
+                  <p className="text-slate-600 mt-1">Published course materials follow the access permissions set for this course.</p>
                 </div>
               </div>
             )}
@@ -383,8 +348,7 @@ export const TraineeCourseDetailPage: React.FC<TraineeCourseDetailPageProps> = (
                 {course.title}
               </h2>
               <p className="text-xs sm:text-sm text-[#5b6478] mt-2.5 leading-relaxed">
-                {course.description ||
-                  'A hands-on training course on cyclonic system analysis, track forecasting, and intensity estimation using the Dvorak technique and satellite data.'}
+                {course.description || 'The trainer has not provided a course description.'}
               </p>
             </div>
 
@@ -392,17 +356,17 @@ export const TraineeCourseDetailPage: React.FC<TraineeCourseDetailPageProps> = (
             <div className="flex items-center gap-3 text-xs font-medium text-[#5b6478] pt-1">
               <div className="flex items-center gap-1 font-bold text-amber-600">
                 <Star className="w-4 h-4 fill-amber-500 text-amber-500" />
-                <span>{course.rating || 4.8}</span>
+                <span>{course.rating ? course.rating.toFixed(1) : '—'}</span>
                 <span className="font-normal text-slate-400">
-                  ({(course.reviewsCount || 1240).toLocaleString()})
+                  ({course.reviewsCount || 0})
                 </span>
               </div>
               <span className="text-slate-300">·</span>
-              <span className="font-semibold text-slate-700">{course.level || 'Intermediate'}</span>
+              <span className="font-semibold text-slate-700">{course.level || 'Level not set'}</span>
               <span className="text-slate-300">·</span>
               <div className="flex items-center gap-1">
                 <Clock className="w-3.5 h-3.5 text-slate-400" />
-                <span>{course.hours || '24 hours'}</span>
+                <span>{course.hours || 'Duration not set'}</span>
               </div>
             </div>
 

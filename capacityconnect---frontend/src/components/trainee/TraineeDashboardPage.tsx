@@ -32,46 +32,33 @@ export const TraineeDashboardPage: React.FC<TraineeDashboardPageProps> = ({
   onSelectTab,
   showToast,
 }) => {
-  const { courses, assessments, earnedCertificates, monthlyProgress, weeklyEngagement, setSelectedCourseId, isLoading } = useTraineeData();
+  const { courses, assessments, earnedCertificates, monthlyProgress, weeklyEngagement, mentors, competencies, setSelectedCourseId, profile, isLoading } = useTraineeData();
   const { announcements } = useAdminData();
   const [announcementModalOpen, setAnnouncementModalOpen] = useState(false);
-  const [hoveredProgressMonth, setHoveredProgressMonth] = useState<number | null>(5); // Oct default
-  const [hoveredStudyDay, setHoveredStudyDay] = useState<number | null>(3); // Thu default
+  const [hoveredProgressMonth, setHoveredProgressMonth] = useState<number | null>(null);
+  const [hoveredStudyDay, setHoveredStudyDay] = useState<number | null>(null);
+  const currentYear = new Date().getFullYear();
+  const [announcementIndex, setAnnouncementIndex] = useState(0);
 
   // Dynamic calculations from live application store
   const inProgressCourses = courses.filter((c) => c.status === 'Enrolled' || c.status === 'Completed');
   const overallCompletion = inProgressCourses.length > 0
     ? Math.round(inProgressCourses.reduce((sum, c) => sum + (c.progress || 0), 0) / inProgressCourses.length)
-    : 53;
+    : 0;
 
   const completedAssessments = assessments.filter((a) => a.score !== undefined);
   const overallAvgScore = completedAssessments.length > 0
     ? Math.round(completedAssessments.reduce((sum, a) => sum + (a.score || 0), 0) / completedAssessments.length)
-    : 71;
+    : 0;
 
-  if (isLoading) {
-    return <DashboardSkeleton />;
-  }
-
-  const activeCourseCount = courses.filter((c) => c.status === 'Enrolled').length || 3;
-  const dueAssessmentsCount = assessments.filter((a) => a.status === 'Live' || a.status === 'Upcoming').length || 2;
-  const certificatesCount = earnedCertificates.length || 4;
+  const activeCourseCount = courses.filter((c) => c.status === 'Enrolled').length;
+  const dueAssessmentsCount = assessments.filter((a) => a.status === 'Live' || a.status === 'Upcoming').length;
+  const certificatesCount = earnedCertificates.length;
+  const competencyAverage = competencies.length ? Math.round(competencies.reduce((sum, item) => sum + item.currentScore, 0) / competencies.length) : null;
 
   // Shared announcement loop
-  const [announcementIndex, setAnnouncementIndex] = useState(0);
   const activeAnnouncements = announcements.length > 0 ? announcements : [];
-  const currentAnnouncement = activeAnnouncements.length > 0
-    ? activeAnnouncements[announcementIndex % activeAnnouncements.length]
-    : {
-        id: 'default',
-        type: 'Announcement',
-        title: 'Cyclone season training begins 1 Nov',
-        message: 'Complete pending modules before the season briefing. Dr. Ravi Menon leading live radar sessions.',
-        date: 'Today',
-        publishOn: '24 Oct 2026',
-        isPinned: true,
-        imageUrl: '',
-      };
+  const currentAnnouncement = activeAnnouncements[announcementIndex % Math.max(activeAnnouncements.length, 1)];
 
   const handleNextAnnouncement = () => {
     if (activeAnnouncements.length <= 1) return;
@@ -91,6 +78,10 @@ export const TraineeDashboardPage: React.FC<TraineeDashboardPageProps> = ({
     return () => clearInterval(timer);
   }, [activeAnnouncements.length]);
 
+  if (isLoading) {
+    return <DashboardSkeleton />;
+  }
+
   return (
     <div className="space-y-6 max-w-7xl mx-auto">
       {/* Page Title */}
@@ -99,7 +90,7 @@ export const TraineeDashboardPage: React.FC<TraineeDashboardPageProps> = ({
           Dashboard
         </h1>
         <p className="text-xs sm:text-sm text-[#5b6478] mt-1">
-          Welcome back, Asha. Here is your learning overview
+          {profile.name ? `Welcome back, ${profile.name}. Here is your learning overview` : 'Your learning overview'}
         </p>
       </div>
 
@@ -169,13 +160,13 @@ export const TraineeDashboardPage: React.FC<TraineeDashboardPageProps> = ({
             </div>
             <div>
               <span className="text-xl sm:text-2xl font-bold text-[#1c2333] block">
-                66%
+                {competencyAverage == null ? '—' : `${competencyAverage}%`}
               </span>
               <span className="text-[11px] font-semibold text-[#15803d] mt-1 flex items-center gap-1">
-                <span>↗ 5.2% vs last 30 days</span>
+                <span>{competencies.length} competency areas recorded</span>
               </span>
             </div>
-            <p className="text-[11px] text-slate-400 mt-1">Level 2 Operational Met</p>
+            <p className="text-[11px] text-slate-400 mt-1">{competencies.length ? 'Current diagnostic baseline' : 'No competency baseline yet'}</p>
           </div>
 
           {/* Card 4: Study streak */}
@@ -288,7 +279,7 @@ export const TraineeDashboardPage: React.FC<TraineeDashboardPageProps> = ({
                       Learning progress & module mastery
                     </h3>
                     <p className="text-xs text-[#5b6478] mt-0.5">
-                      Cumulative modules completed across 2026 cycles
+                      Cumulative modules completed across the last six months
                     </p>
                   </div>
                   <span className="text-[11px] font-semibold text-[#15803d] bg-[#e7f7ee] px-2.5 py-1 rounded-full border border-[#15803d]/20">
@@ -300,7 +291,7 @@ export const TraineeDashboardPage: React.FC<TraineeDashboardPageProps> = ({
                 {hoveredProgressMonth !== null && monthlyProgress[hoveredProgressMonth] && (
                   <div className="mt-3.5 flex items-center justify-between bg-blue-50/60 border border-blue-100 rounded-xl px-3 py-1.5 text-xs">
                     <span className="font-semibold text-slate-700">
-                      {monthlyProgress[hoveredProgressMonth].m} 2026
+                      {monthlyProgress[hoveredProgressMonth].m} {currentYear}
                     </span>
                     <span className="font-bold text-[#1f5eff]">
                       {monthlyProgress[hoveredProgressMonth].mod} Modules Cleared
@@ -547,8 +538,8 @@ export const TraineeDashboardPage: React.FC<TraineeDashboardPageProps> = ({
                 </div>
 
                 <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-xs text-[#5b6478]">
-                  <span>Streak: <strong className="text-slate-800">9 active days</strong></span>
-                  <span className="text-emerald-600 font-semibold">Exceeding weekly benchmark by 1.7 hrs</span>
+                  <span>Recorded hours this week: <strong className="text-slate-800">{weeklyEngagement.reduce((total, item) => total + item.h, 0).toFixed(1)} hrs</strong></span>
+                  <span className="text-slate-500">Based on your logged study activity</span>
                 </div>
               </div>
             </div>
@@ -556,152 +547,30 @@ export const TraineeDashboardPage: React.FC<TraineeDashboardPageProps> = ({
         })()}
       </div>
 
-      {/* Recommended for You + Mentor Recommendation Showcase */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        {/* Recommended Courses based on skill gaps */}
-        <div className="p-5 sm:p-6 rounded-[14px] bg-white border border-[#e6e9f2] shadow-2xs flex flex-col justify-between">
-          <div>
-            <h3 className="text-sm font-bold text-[#1c2333]">
-              Recommended for you
-            </h3>
-            <p className="text-xs text-[#5b6478] mt-0.5">
-              Targeted courses to close priority skill gaps
-            </p>
-          </div>
-
+        <section className="p-5 sm:p-6 rounded-[14px] bg-white border border-[#e6e9f2] shadow-2xs">
+          <h3 className="text-sm font-bold text-[#1c2333]">Available courses</h3>
+          <p className="text-xs text-[#5b6478] mt-0.5">Published courses from the training team</p>
           <div className="space-y-3 mt-4">
-            {/* Storm Surge Basics */}
-            <div
-              onClick={() => {
-                onSelectTab('course-catalog');
-                showToast('Opening Storm Surge Basics in catalog');
-              }}
-              className="p-3.5 rounded-xl border border-[#e6e9f2] hover:border-blue-300 hover:bg-slate-50/50 transition-all flex items-center justify-between cursor-pointer group"
-            >
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-xl bg-amber-50 text-amber-700 font-bold text-xs flex items-center justify-center shrink-0 border border-amber-200">
-                  SS
-                </div>
-                <div>
-                  <h4 className="text-xs sm:text-sm font-bold text-[#1c2333] group-hover:text-blue-600 transition-colors">
-                    Storm Surge Basics & Coastal Modeling
-                  </h4>
-                  <p className="text-[11px] text-[#5b6478]">Oceanography · 4.8★ · 16 hrs</p>
-                </div>
-              </div>
-              <span className="px-2.5 py-1 rounded-full text-[11px] font-semibold bg-[#fff1e0] text-[#b45309]">
-                Gap match
-              </span>
-            </div>
-
-            {/* Numerical Weather Models */}
-            <div
-              onClick={() => {
-                onSelectTab('course-catalog');
-                showToast('Opening Numerical Weather Models in catalog');
-              }}
-              className="p-3.5 rounded-xl border border-[#e6e9f2] hover:border-blue-300 hover:bg-slate-50/50 transition-all flex items-center justify-between cursor-pointer group"
-            >
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-xl bg-blue-50 text-blue-700 font-bold text-xs flex items-center justify-center shrink-0 border border-blue-200">
-                  NW
-                </div>
-                <div>
-                  <h4 className="text-xs sm:text-sm font-bold text-[#1c2333] group-hover:text-blue-600 transition-colors">
-                    Numerical Weather Models & Ensembles
-                  </h4>
-                  <p className="text-[11px] text-[#5b6478]">Forecasting · 4.9★ · 24 hrs</p>
-                </div>
-              </div>
-              <span className="px-2.5 py-1 rounded-full text-[11px] font-semibold bg-[#e8efff] text-[#1d4ed8]">
-                Priority
-              </span>
-            </div>
+            {courses.filter((course) => !course.enrolled).slice(0, 2).map((course) => (
+              <button key={course.id} type="button" onClick={() => { setSelectedCourseId(course.id); onSelectTab('course-catalog'); }} className="w-full text-left p-3.5 rounded-xl border border-[#e6e9f2] hover:border-blue-300 flex items-center justify-between gap-3">
+                <span><strong className="block text-sm text-[#1c2333]">{course.title}</strong><span className="text-[11px] text-[#5b6478]">{course.subject} · {course.trainer}</span></span>
+                <ArrowRight className="w-4 h-4 text-blue-600 shrink-0" />
+              </button>
+            ))}
+            {!courses.some((course) => !course.enrolled) && <p className="text-xs text-slate-500">No available courses right now.</p>}
           </div>
-
-          <div className="pt-3">
-            <button
-              type="button"
-              onClick={() => onSelectTab('course-catalog')}
-              className="text-xs font-semibold text-[#1f5eff] hover:underline flex items-center gap-1 cursor-pointer"
-            >
-              <span>Explore all courses in catalog</span>
-              <ArrowRight className="w-3.5 h-3.5" />
-            </button>
+          <button type="button" onClick={() => onSelectTab('course-catalog')} className="text-xs font-semibold text-[#1f5eff] mt-4">Explore course catalog</button>
+        </section>
+        <section className="p-5 sm:p-6 rounded-[14px] bg-white border border-[#e6e9f2] shadow-2xs">
+          <h3 className="text-sm font-bold text-[#1c2333]">Available mentors</h3>
+          <p className="text-xs text-[#5b6478] mt-0.5">Mentors managed by the training team</p>
+          <div className="space-y-3 mt-4">
+            {mentors.slice(0, 2).map((mentor) => <div key={mentor.id} className="p-3.5 rounded-xl border border-[#e6e9f2]"><strong className="block text-sm text-[#1c2333]">{mentor.name}</strong><span className="text-[11px] text-[#5b6478]">{mentor.designation || mentor.specialization} · {mentor.domain || mentor.division || ''}</span></div>)}
+            {!mentors.length && <p className="text-xs text-slate-500">No mentors are currently available.</p>}
           </div>
-        </div>
-
-        {/* AI Mentor Recommendation Card */}
-        <div className="p-5 sm:p-6 rounded-[14px] bg-gradient-to-br from-white via-blue-50/30 to-indigo-50/40 border border-[#e6e9f2] shadow-2xs flex flex-col justify-between">
-          <div>
-            <div className="flex items-center justify-between">
-              <div>
-                <h3 className="text-sm font-bold text-[#1c2333] flex items-center gap-1.5">
-                  <Sparkles className="w-4 h-4 text-[#1f5eff]" />
-                  <span>Mentor recommendation</span>
-                </h3>
-                <p className="text-xs text-[#5b6478] mt-0.5">
-                  AI-mapped senior scientist based on your Cyclone Track domain
-                </p>
-              </div>
-              <span className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">
-                98% Niche Match
-              </span>
-            </div>
-
-            <div className="mt-4 p-4 rounded-xl bg-white border border-blue-100 shadow-2xs">
-              <div className="flex items-start gap-3.5">
-                <img
-                  src="https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150&auto=format&fit=crop&q=80"
-                  alt="Dr. Anita Rao"
-                  className="w-12 h-12 rounded-xl object-cover ring-2 ring-blue-100 shrink-0"
-                />
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center justify-between">
-                    <h4 className="text-sm font-bold text-[#1c2333] truncate">Dr. Anita Rao</h4>
-                    <span className="text-xs font-semibold text-amber-600 flex items-center gap-0.5">
-                      ★ 4.9 <span className="text-slate-400 font-normal">(42 reviews)</span>
-                    </span>
-                  </div>
-                  <p className="text-xs text-blue-600 font-medium">Head of NWP Division · RMC Chennai</p>
-                  <p className="text-[11px] text-[#5b6478] mt-1 leading-relaxed">
-                    Specialized in Tropical Cyclone Dynamics & WRF Grid simulations. Available for 1-on-1 guidance on your Module 3 track analysis.
-                  </p>
-                </div>
-              </div>
-
-              <div className="flex items-center gap-2 mt-3 pt-3 border-t border-slate-100 flex-wrap">
-                <span className="text-[10.5px] px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 font-medium">
-                  Cyclone Dynamics
-                </span>
-                <span className="text-[10.5px] px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 font-medium">
-                  Dvorak Analysis
-                </span>
-                <span className="text-[10.5px] px-2 py-0.5 rounded-md bg-blue-50 text-blue-700 font-medium">
-                  Next slot: Tomorrow, 3:30 PM
-                </span>
-              </div>
-            </div>
-          </div>
-
-          <div className="pt-3 flex items-center justify-between">
-            <button
-              type="button"
-              onClick={() => onSelectTab('mentors')}
-              className="text-xs font-semibold text-[#1f5eff] hover:underline flex items-center gap-1 cursor-pointer"
-            >
-              <span>Explore all mentors</span>
-              <ArrowRight className="w-3.5 h-3.5" />
-            </button>
-            <button
-              type="button"
-              onClick={() => onSelectTab('mentors')}
-              className="px-3.5 py-1.5 bg-[#1f5eff] hover:bg-blue-600 text-white rounded-xl text-xs font-semibold shadow-xs transition-colors cursor-pointer"
-            >
-              Book 1-on-1 session
-            </button>
-          </div>
-        </div>
+          <button type="button" onClick={() => onSelectTab('mentors')} className="text-xs font-semibold text-[#1f5eff] mt-4">Explore mentors</button>
+        </section>
       </div>
 
       {/* Continue learning Table */}
@@ -776,7 +645,7 @@ export const TraineeDashboardPage: React.FC<TraineeDashboardPageProps> = ({
       </div>
 
       {/* Full Announcement Modal */}
-      {announcementModalOpen && (
+      {announcementModalOpen && currentAnnouncement && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-xs">
           <div className="w-full max-w-lg bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden animate-in zoom-in-95 duration-150">
             {currentAnnouncement.imageUrl && (
@@ -813,8 +682,8 @@ export const TraineeDashboardPage: React.FC<TraineeDashboardPageProps> = ({
               <div className="mt-4 text-xs sm:text-sm text-slate-700 space-y-3 leading-relaxed border-t border-slate-100 pt-4">
                 <p>{currentAnnouncement.message}</p>
                 <div className="p-3 bg-blue-50/60 rounded-xl border border-blue-100 text-xs text-blue-900">
-                  <span className="font-semibold block mb-0.5">Notice to All IMD Personnel</span>
-                  Please review updated operational guidelines before next shift briefing.
+                  <span className="font-semibold block mb-0.5">Announcement</span>
+                  Review the full notice from your administrator.
                 </div>
               </div>
 

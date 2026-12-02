@@ -32,6 +32,7 @@ export const TraineeMyCoursesPage: React.FC<TraineeMyCoursesPageProps> = ({
     setSelectedCourseId,
     savedCourseIds,
     toggleSaveCourse,
+    earnedCertificates,
     isLoading,
   } = useTraineeData();
 
@@ -46,6 +47,9 @@ export const TraineeMyCoursesPage: React.FC<TraineeMyCoursesPageProps> = ({
     (c) => c.enrolled && (c.progress ?? 0) >= 100
   );
   const savedCourses = courses.filter((c) => savedCourseIds.includes(c.id));
+  const overallProgress = courses.filter((course) => course.enrolled).length
+    ? Math.round(courses.filter((course) => course.enrolled).reduce((sum, course) => sum + (course.progress || 0), 0) / courses.filter((course) => course.enrolled).length)
+    : 0;
 
   const currentList =
     filter === 'progress'
@@ -192,7 +196,7 @@ export const TraineeMyCoursesPage: React.FC<TraineeMyCoursesPageProps> = ({
                       </h3>
 
                       <p className="text-xs text-[#5b6478] mt-0.5">
-                        {c.modulesCount || 6} Modules · 24 Lessons · {c.hours || '24 hrs'}
+                        {c.modulesCount} Modules · {c.lessonsCount ?? 0} Lessons · {c.hours || 'Duration not set'}
                       </p>
 
                       {/* Progress bar row */}
@@ -279,7 +283,7 @@ export const TraineeMyCoursesPage: React.FC<TraineeMyCoursesPageProps> = ({
           <div className="p-5 sm:p-6 rounded-[14px] bg-white border border-[#e6e9f2] shadow-2xs space-y-4">
             <h3 className="font-bold text-[#1c2333] text-sm">Overall progress</h3>
 
-            {/* Circular Ring Gauge (53% as in mockup) */}
+            {/* Circular ring based on enrolled course progress */}
             <div className="flex flex-col items-center justify-center py-2">
               <div className="relative w-28 h-28 flex items-center justify-center">
                 <svg className="w-full h-full -rotate-90" viewBox="0 0 100 100">
@@ -299,12 +303,12 @@ export const TraineeMyCoursesPage: React.FC<TraineeMyCoursesPageProps> = ({
                     stroke="#1f5eff"
                     strokeWidth="9"
                     strokeDasharray={2 * Math.PI * 40}
-                    strokeDashoffset={2 * Math.PI * 40 * (1 - 0.53)}
+                    strokeDashoffset={2 * Math.PI * 40 * (1 - overallProgress / 100)}
                     strokeLinecap="round"
                   />
                 </svg>
                 <div className="absolute inset-0 flex flex-col items-center justify-center">
-                  <span className="text-2xl font-extrabold text-[#1c2333]">53%</span>
+                  <span className="text-2xl font-extrabold text-[#1c2333]">{overallProgress}%</span>
                 </div>
               </div>
               <span className="text-xs font-medium text-[#5b6478] mt-2">
@@ -319,7 +323,7 @@ export const TraineeMyCoursesPage: React.FC<TraineeMyCoursesPageProps> = ({
                   <BookOpen className="w-3.5 h-3.5 text-blue-500" />
                   <span>Total courses</span>
                 </span>
-                <strong className="text-[#1c2333] font-bold">7</strong>
+                <strong className="text-[#1c2333] font-bold">{courses.filter((course) => course.enrolled).length}</strong>
               </div>
 
               <div className="flex items-center justify-between text-[#5b6478]">
@@ -327,7 +331,7 @@ export const TraineeMyCoursesPage: React.FC<TraineeMyCoursesPageProps> = ({
                   <Clock className="w-3.5 h-3.5 text-amber-500" />
                   <span>In progress</span>
                 </span>
-                <strong className="text-[#1c2333] font-bold">3</strong>
+                <strong className="text-[#1c2333] font-bold">{inProgressCourses.length}</strong>
               </div>
 
               <div className="flex items-center justify-between text-[#5b6478]">
@@ -335,7 +339,7 @@ export const TraineeMyCoursesPage: React.FC<TraineeMyCoursesPageProps> = ({
                   <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500" />
                   <span>Completed</span>
                 </span>
-                <strong className="text-[#1c2333] font-bold">4</strong>
+                <strong className="text-[#1c2333] font-bold">{completedCourses.length}</strong>
               </div>
 
               <div className="flex items-center justify-between text-[#5b6478]">
@@ -343,7 +347,7 @@ export const TraineeMyCoursesPage: React.FC<TraineeMyCoursesPageProps> = ({
                   <Award className="w-3.5 h-3.5 text-purple-500" />
                   <span>Certificates</span>
                 </span>
-                <strong className="text-[#1c2333] font-bold">4</strong>
+                <strong className="text-[#1c2333] font-bold">{earnedCertificates.length}</strong>
               </div>
             </div>
           </div>
@@ -353,25 +357,16 @@ export const TraineeMyCoursesPage: React.FC<TraineeMyCoursesPageProps> = ({
             <h3 className="font-bold text-[#1c2333] text-sm">Recent completions</h3>
 
             <div className="space-y-3 text-xs">
-              <div className="p-3 rounded-xl bg-slate-50 border border-slate-100 flex items-start gap-2.5">
+              {completedCourses.slice(0, 2).map((course) => <div key={course.id} className="p-3 rounded-xl bg-slate-50 border border-slate-100 flex items-start gap-2.5">
                 <div className="w-5 h-5 rounded-full bg-emerald-100 text-emerald-700 grid place-items-center shrink-0 mt-0.5">
                   <CheckCircle2 className="w-3.5 h-3.5" />
                 </div>
                 <div>
-                  <h4 className="font-bold text-[#1c2333]">Monsoon Onset Review</h4>
-                  <p className="text-[11px] text-[#5b6478] mt-0.5">Completed on 12 Oct 2026</p>
+                  <h4 className="font-bold text-[#1c2333]">{course.title}</h4>
+                  <p className="text-[11px] text-[#5b6478] mt-0.5">Course completed</p>
                 </div>
-              </div>
-
-              <div className="p-3 rounded-xl bg-slate-50 border border-slate-100 flex items-start gap-2.5">
-                <div className="w-5 h-5 rounded-full bg-emerald-100 text-emerald-700 grid place-items-center shrink-0 mt-0.5">
-                  <CheckCircle2 className="w-3.5 h-3.5" />
-                </div>
-                <div>
-                  <h4 className="font-bold text-[#1c2333]">Satellite Imagery Interpretation</h4>
-                  <p className="text-[11px] text-[#5b6478] mt-0.5">Completed on 05 Oct 2026</p>
-                </div>
-              </div>
+              </div>)}
+              {completedCourses.length === 0 && <p className="text-xs text-slate-500">Completed courses will appear here.</p>}
             </div>
 
             <button

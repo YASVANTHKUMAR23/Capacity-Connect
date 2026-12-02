@@ -1,6 +1,6 @@
 // Centralized Authentication API Service for Capacity Connect
 
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:3000/api/v1';
+export const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:3000/api/v1';
 
 let inMemoryAccessToken: string | null =
   typeof window !== 'undefined' ? localStorage.getItem('cc_access_token') : null;
