@@ -68,12 +68,24 @@ enum AssessmentType {
   MIDTERM
   FINAL
   CERTIFICATION
+  ASSIGNMENT
+  PRACTICE
+}
+
+enum AssessmentStatus {
+  DRAFT
+  SCHEDULED
+  LIVE
+  COMPLETED
+  ARCHIVED
 }
 
 enum QuestionType {
   MCQ
   MULTI_SELECT
   TRUE_FALSE
+  SHORT_ANSWER
+  DESCRIPTIVE
 }
 
 enum MentorshipStatus {
@@ -88,6 +100,11 @@ enum AnnouncementStatus {
   DRAFT
   PUBLISHED
   ARCHIVED
+}
+
+enum MaterialCollection {
+  COURSE_BOOK
+  TRAINER_LIBRARY
 }
 
 // ----------------------------------------------------
@@ -139,6 +156,7 @@ model User {
   notificationRecipients NotificationRecipient[]
   issuedCertificates     Certificate[]          @relation("TraineeCertificates")
   authoredAnnouncements  Announcement[]         @relation("AnnouncementAuthor")
+  uploadedMaterials      LearningMaterial[]     @relation("MaterialUploader")
 
   @@index([email])
   @@index([role])
@@ -416,9 +434,10 @@ model CourseModule {
   createdAt       DateTime       @default(now()) @db.Timestamptz(6)
   updatedAt       DateTime       @updatedAt @db.Timestamptz(6)
 
-  course      Course         @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  course      Course             @relation(fields: [courseId], references: [id], onDelete: Cascade)
   lessons     CourseLesson[]
   assessments Assessment[]
+  materials   LearningMaterial[]
 
   @@index([courseId])
   @@map("course_modules")
@@ -500,18 +519,26 @@ model StudyActivity {
 // ----------------------------------------------------
 
 model Assessment {
-  id               String         @id @default(uuid()) @db.Uuid
-  courseId         String?        @db.Uuid
-  moduleId         String?        @db.Uuid
-  authorId         String         @db.Uuid
-  title            String
-  type             AssessmentType @default(QUIZ)
-  timeLimitMinutes Int            @default(30)
-  totalMarks       Int            @default(100)
-  passMarks        Int            @default(60)
-  maxAttempts      Int            @default(3)
-  createdAt        DateTime       @default(now()) @db.Timestamptz(6)
-  updatedAt        DateTime       @updatedAt @db.Timestamptz(6)
+  id                       String           @id @default(uuid()) @db.Uuid
+  courseId                 String?          @db.Uuid
+  moduleId                 String?          @db.Uuid
+  authorId                 String           @db.Uuid
+  title                    String
+  instructions             String?
+  type                     AssessmentType   @default(QUIZ)
+  status                   AssessmentStatus @default(DRAFT)
+  timeLimitMinutes         Int              @default(30)
+  totalMarks               Int              @default(100)
+  passMarks                Int              @default(60)
+  maxAttempts              Int              @default(3)
+  deadline                 DateTime?        @db.Timestamptz(6)
+  scheduledAt              DateTime?        @db.Timestamptz(6)
+  publishedAt              DateTime?        @db.Timestamptz(6)
+  shuffleQuestions         Boolean          @default(false)
+  detectTabSwitching       Boolean          @default(true)
+  showAnswersAfterDeadline Boolean          @default(false)
+  createdAt                DateTime         @default(now()) @db.Timestamptz(6)
+  updatedAt                DateTime         @updatedAt @db.Timestamptz(6)
 
   course    Course?              @relation(fields: [courseId], references: [id], onDelete: SetNull)
   module    CourseModule?        @relation(fields: [moduleId], references: [id], onDelete: SetNull)
@@ -520,18 +547,23 @@ model Assessment {
   attempts  AssessmentAttempt[]
 
   @@index([courseId])
+  @@index([authorId])
+  @@index([status])
   @@map("assessments")
 }
 
 model AssessmentQuestion {
-  id             String             @id @default(uuid()) @db.Uuid
-  assessmentId   String             @db.Uuid
-  prompt         String
-  explanation    String?
-  type           QuestionType       @default(MCQ)
-  points         Int                @default(10)
-  sequenceNumber Int                @default(1)
-  createdAt      DateTime           @default(now()) @db.Timestamptz(6)
+  id                String       @id @default(uuid()) @db.Uuid
+  assessmentId      String       @db.Uuid
+  prompt            String
+  explanation       String?
+  type              QuestionType @default(MCQ)
+  points            Int          @default(10)
+  sequenceNumber    Int          @default(1)
+  correctAnswerText String?
+  topic             String?
+  isReusable        Boolean      @default(true)
+  createdAt         DateTime     @default(now()) @db.Timestamptz(6)
 
   assessment Assessment         @relation(fields: [assessmentId], references: [id], onDelete: Cascade)
   options    AssessmentOption[]
@@ -555,14 +587,18 @@ model AssessmentOption {
 }
 
 model AssessmentAttempt {
-  id              String             @id @default(uuid()) @db.Uuid
-  assessmentId    String             @db.Uuid
-  userId          String             @db.Uuid
-  attemptNumber   Int                @default(1)
-  score           Float              @default(0.0)
-  passed          Boolean            @default(false)
-  timeTakenSec    Int                @default(0)
-  submittedAt     DateTime           @default(now()) @db.Timestamptz(6)
+  id             String   @id @default(uuid()) @db.Uuid
+  assessmentId   String   @db.Uuid
+  userId         String   @db.Uuid
+  attemptNumber  Int      @default(1)
+  score          Float    @default(0.0)
+  maxScore       Float    @default(100.0)
+  percentage     Float    @default(0.0)
+  passed         Boolean  @default(false)
+  timeTakenSec   Int      @default(0)
+  tabSwitchCount Int      @default(0)
+  gradingStatus  String   @default("GRADED")
+  submittedAt    DateTime @default(now()) @db.Timestamptz(6)
 
   assessment Assessment         @relation(fields: [assessmentId], references: [id], onDelete: Cascade)
   user       User               @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -574,11 +610,14 @@ model AssessmentAttempt {
 }
 
 model AssessmentAnswer {
-  id         String  @id @default(uuid()) @db.Uuid
-  attemptId  String  @db.Uuid
-  questionId String  @db.Uuid
-  selectedId String? @db.Uuid
-  isCorrect  Boolean @default(false)
+  id           String  @id @default(uuid()) @db.Uuid
+  attemptId    String  @db.Uuid
+  questionId   String  @db.Uuid
+  selectedId   String? @db.Uuid
+  textAnswer   String?
+  isCorrect    Boolean @default(false)
+  marksAwarded Float   @default(0.0)
+  feedback     String?
 
   attempt  AssessmentAttempt  @relation(fields: [attemptId], references: [id], onDelete: Cascade)
   question AssessmentQuestion @relation(fields: [questionId], references: [id], onDelete: Cascade)
@@ -671,18 +710,36 @@ model MentorRequest {
 // ----------------------------------------------------
 
 model LearningMaterial {
-  id          String   @id @default(uuid()) @db.Uuid
-  courseId    String?  @db.Uuid
-  title       String
-  category    String   @default("Manual")
-  fileFormat  String   @default("PDF")
-  fileSize    String   @default("4.2 MB")
-  fileUrl     String
-  downloads   Int      @default(0)
-  createdAt   DateTime @default(now()) @db.Timestamptz(6)
+  id           String             @id @default(uuid()) @db.Uuid
+  courseId     String?            @db.Uuid
+  moduleId     String?            @db.Uuid
+  uploaderId   String?            @db.Uuid
+  collection   MaterialCollection @default(TRAINER_LIBRARY)
+  title        String
+  description  String?
+  chapterTitle String?
+  topicTitle   String?
+  category     String             @default("Documents")
+  fileFormat   String             @default("PDF")
+  fileName     String?
+  mimeType     String?
+  fileSize     String             @default("4.2 MB")
+  fileUrl      String
+  fileHash     String?
+  version      String             @default("v1.0")
+  tags         String[]           @default([])
+  viewsCount   Int                @default(0)
+  downloads    Int                @default(0)
+  createdAt    DateTime           @default(now()) @db.Timestamptz(6)
+  updatedAt    DateTime           @default(now()) @updatedAt @db.Timestamptz(6)
 
-  course Course? @relation(fields: [courseId], references: [id], onDelete: SetNull)
+  course   Course?       @relation(fields: [courseId], references: [id], onDelete: SetNull)
+  module   CourseModule? @relation(fields: [moduleId], references: [id], onDelete: SetNull)
+  uploader User?         @relation("MaterialUploader", fields: [uploaderId], references: [id], onDelete: SetNull)
 
+  @@unique([courseId, collection, fileHash])
+  @@index([courseId, collection])
+  @@index([collection])
   @@map("learning_materials")
 }
 

@@ -85,32 +85,103 @@ export interface TrainerCourseModule {
   }[];
 }
 
+export type AssessmentQuestionType = 'MCQ' | 'TRUE_FALSE' | 'SHORT_ANSWER' | 'DESCRIPTIVE' | 'MULTI_SELECT';
+export type AssessmentStatusType = 'DRAFT' | 'SCHEDULED' | 'LIVE' | 'COMPLETED' | 'ARCHIVED';
+export type AssessmentTypeLabel = 'Quick Quiz' | 'Assignment' | 'Practice Test' | 'Final Evaluation' | 'Mid-term' | 'Quiz' | 'Final';
+
+export interface AssessmentQuestionItem {
+  id: string;
+  prompt: string;
+  type: AssessmentQuestionType;
+  options: string[];
+  correctIndex: number;
+  correctAnswerText?: string;
+  points: number;
+  sequenceNumber?: number;
+  explanation?: string;
+  topic?: string;
+  isReusable?: boolean;
+}
+
 export interface TrainerAssessment {
   id: string;
   title: string;
+  instructions?: string;
   courseId: string;
   courseTitle: string;
+  moduleId?: string | null;
   moduleTitle: string;
-  type: 'Quiz' | 'Mid-term' | 'Final' | 'Assignment';
+  type: AssessmentTypeLabel | string;
+  rawType?: string;
   submissions: number;
   totalEnrolled: number;
   submissionRate: number;
   passRate: number;
   avgScore: number;
   avgTimeMins: number;
-  deadline: string;
-  status: 'Live' | 'Scheduled' | 'Closed' | 'Draft';
+  deadline: string | null;
+  scheduledAt?: string | null;
+  publishedAt?: string | null;
+  status: AssessmentStatusType;
   timeLimitMinutes: number;
   totalMarks: number;
   passMarks: number;
+  maxAttempts?: number;
+  shuffleQuestions?: boolean;
+  detectTabSwitching?: boolean;
+  showAnswersAfterDeadline?: boolean;
   questionsCount: number;
-  questions?: {
-    id: string;
+  questions?: AssessmentQuestionItem[];
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface QuestionBankItem extends AssessmentQuestionItem {
+  sourceAssessmentTitle?: string;
+  sourceCourseTitle?: string;
+}
+
+export interface AssessmentResultsResponse {
+  assessment: TrainerAssessment;
+  distribution: { range: string; count: number; pct: number }[];
+  hardestQuestions: {
+    questionId: string;
+    questionNumber: number;
     prompt: string;
-    options: string[];
-    correctIndex: number;
-    points: number;
-    explanation?: string;
+    topic: string;
+    totalResponses: number;
+    correctPct: number;
+  }[];
+  submissions: {
+    attemptId: string;
+    traineeId: string;
+    traineeName: string;
+    traineeEmail: string;
+    division: string;
+    attemptNumber: number;
+    score: number;
+    maxScore: number;
+    percentage: number;
+    passed: boolean;
+    timeTakenMins: number;
+    timeTakenSec: number;
+    tabSwitchCount: number;
+    gradingStatus: string;
+    submittedAt: string;
+    answers: {
+      answerId: string | null;
+      questionId: string;
+      questionNumber: number;
+      prompt: string;
+      type: AssessmentQuestionType;
+      points: number;
+      chosen: string;
+      correct: string;
+      isCorrect: boolean;
+      marksAwarded: number;
+      feedback: string;
+      explanation: string;
+    }[];
   }[];
 }
 
@@ -346,19 +417,31 @@ export interface TraineeCourseItem {
   institution?: string;
   imageUrl?: string;
   description?: string;
+  assessments?: any[];
 }
 
 export interface TraineeAssessmentItem {
   id: string;
   title: string;
+  instructions?: string;
+  type?: string;
   courseTitle: string;
   courseId: string;
-  deadline: string;
+  moduleTitle?: string;
+  deadline: string | null;
+  scheduledAt?: string | null;
   attemptsUsed: number;
   maxAttempts: number;
   status: 'Live' | 'Upcoming' | 'Completed';
+  backendStatus?: AssessmentStatusType;
+  canAttempt?: boolean;
+  isEnrolled?: boolean;
   score?: number;
+  rawScore?: number;
+  totalMarks?: number;
   passMark?: number;
+  passed?: boolean;
+  gradingStatus?: string;
   timeLimitMinutes: number;
   completedDate?: string;
   timeTakenMinutes?: number;

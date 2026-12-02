@@ -2,9 +2,29 @@ import {
   Injectable,
   NotFoundException,
   BadRequestException,
+  ForbiddenException,
+  ConflictException,
 } from '@nestjs/common';
+import { createHash } from 'crypto';
+import { createReadStream, promises as fsPromises } from 'fs';
+import { join } from 'path';
 import { PrismaService } from '../../database/prisma.service';
-import { CourseLevel, CourseStatus, Role } from '@prisma/client';
+import {
+  AssessmentStatus,
+  AssessmentType,
+  CourseLevel,
+  CourseStatus,
+  MaterialCollection,
+  QuestionType,
+  Role,
+} from '@prisma/client';
+import {
+  CreateAssessmentDto,
+  GradeAttemptDto,
+  UpdateAssessmentDto,
+  UpdateAssessmentStatusDto,
+} from './dto/assessment.dto';
+import { LibraryQueryDto, UpdateLibraryItemDto } from './dto/library.dto';
 
 @Injectable()
 export class TrainerService {
@@ -687,168 +707,960 @@ export class TrainerService {
     return { success: true, lessonIds };
   }
 
-  // 3. Assessments CRUD
-  async getAssessments(trainerId: string) {
-    const courseIds = await this.getTrainerCourseIds(trainerId);
+  // 3. Assessments CRUD, Question Bank, Scheduling & Analytics
 
-    const assessments = await this.prisma.assessment.findMany({
+  private mapAssessmentType(input?: string): AssessmentType {
+    const normalized = (input || 'QUIZ').toUpperCase().trim();
+    if (normalized === 'QUIZ' || normalized === 'QUICK QUIZ') return AssessmentType.QUIZ;
+    if (normalized === 'ASSIGNMENT' || normalized === 'PRACTICAL CASE ASSIGNMENT') return AssessmentType.ASSIGNMENT;
+    if (normalized === 'PRACTICE' || normalized === 'PRACTICE TEST') return AssessmentType.PRACTICE;
+    if (normalized === 'FINAL' || normalized === 'FINAL EVALUATION') return AssessmentType.FINAL;
+    if (normalized === 'MIDTERM' || normalized === 'MID-TERM') return AssessmentType.MIDTERM;
+    if (normalized === 'CERTIFICATION') return AssessmentType.CERTIFICATION;
+    if (normalized === 'DIAGNOSTIC') return AssessmentType.DIAGNOSTIC;
+    return AssessmentType.QUIZ;
+  }
+
+  private formatAssessmentTypeLabel(type: AssessmentType): string {
+    switch (type) {
+      case AssessmentType.QUIZ:
+      case AssessmentType.DIAGNOSTIC:
+        return 'Quick Quiz';
+      case AssessmentType.ASSIGNMENT:
+        return 'Assignment';
+      case AssessmentType.PRACTICE:
+        return 'Practice Test';
+      case AssessmentType.FINAL:
+      case AssessmentType.CERTIFICATION:
+        return 'Final Evaluation';
+      case AssessmentType.MIDTERM:
+        return 'Mid-term';
+      default:
+        return 'Quick Quiz';
+    }
+  }
+
+  async syncDueAssessmentStatuses() {
+    const now = new Date();
+    await this.prisma.assessment.updateMany({
       where: {
-        OR: [
-          { authorId: trainerId },
-          { courseId: { in: courseIds } },
-          { courseId: null },
-        ],
+        status: AssessmentStatus.SCHEDULED,
+        scheduledAt: { lte: now },
+        OR: [{ deadline: null }, { deadline: { gt: now } }],
       },
-      include: {
-        course: { select: { title: true } },
-        questions: {
-          include: { options: true },
-          orderBy: { sequenceNumber: 'asc' },
-        },
-        attempts: {
-          select: { id: true, score: true, passed: true, timeTakenSec: true },
-        },
+      data: {
+        status: AssessmentStatus.LIVE,
+        publishedAt: now,
       },
-      orderBy: { createdAt: 'desc' },
     });
 
-    return assessments.map((a) => {
-      const submissions = a.attempts.length;
-      const passCount = a.attempts.filter((att) => att.passed).length;
-      const passRate = submissions > 0 ? Math.round((passCount / submissions) * 100) : 85;
-      const avgScore =
-        submissions > 0
-          ? Math.round(a.attempts.reduce((sum, att) => sum + (att.score || 0), 0) / submissions)
-          : 78;
-      const avgTimeMins =
-        submissions > 0
-          ? Math.round(
-              a.attempts.reduce((sum, att) => sum + (att.timeTakenSec || 1800), 0) /
-                submissions /
-                60,
-            )
-          : Math.round((a.timeLimitMinutes || 45) * 0.7);
-
-      return {
-        id: a.id,
-        title: a.title,
-        course: a.course?.title || 'Operational Meteorology Core',
-        type: a.type === 'MIDTERM' ? 'Mid-Term Exam' : 'Weekly Quiz',
-        totalQuestions: a.questions.length,
-        duration: `${a.timeLimitMinutes || 45} mins`,
-        passingScore: a.passMarks || 70,
-        submissions,
-        submissionRate: 92,
-        passRate,
-        avgScore,
-        avgTimeMins,
-        status: 'Active',
-        dueDate: 'Rolling',
-        questions: a.questions.map((q) => {
-          const correctOpt = q.options.find((o) => o.isCorrect);
-          return {
-            id: q.id,
-            text: q.prompt,
-            options: q.options.map((o) => o.text),
-            correctAnswer: correctOpt ? q.options.indexOf(correctOpt) : 0,
-            explanation: q.explanation || '',
-          };
-        }),
-      };
+    await this.prisma.assessment.updateMany({
+      where: {
+        status: { in: [AssessmentStatus.LIVE, AssessmentStatus.SCHEDULED] },
+        deadline: { lte: now },
+      },
+      data: {
+        status: AssessmentStatus.COMPLETED,
+      },
     });
   }
 
-  async createAssessment(trainerId: string, data: any) {
-    let course = await this.prisma.course.findFirst({
-      where: { title: data.course },
+  private async verifyAssessmentOwnership(assessmentId: string, userId: string, role?: string) {
+    const assessment = await this.prisma.assessment.findUnique({
+      where: { id: assessmentId },
+      include: { course: { include: { trainers: true } } },
     });
-    if (!course) {
-      course = await this.prisma.course.findFirst();
+    if (!assessment) {
+      throw new NotFoundException(`Assessment ${assessmentId} not found`);
     }
 
-    const durationMins = parseInt(data.duration) || 45;
+    if (role === Role.ADMIN) return assessment;
 
-    const created = await this.prisma.assessment.create({
-      data: {
-        title: data.title,
-        courseId: course?.id,
-        authorId: trainerId,
-        type: 'QUIZ',
-        timeLimitMinutes: durationMins,
-        passMarks: data.passingScore || 70,
-        totalMarks: 100,
-        questions: {
-          create: (data.questions || []).map((q: any, qIdx: number) => ({
-            prompt: q.text,
-            explanation: q.explanation || '',
-            sequenceNumber: qIdx + 1,
-            options: {
-              create: (q.options || []).map((optText: string, oIdx: number) => ({
-                text: optText,
-                isCorrect: oIdx === q.correctAnswer,
-                indexNum: oIdx,
-              })),
-            },
-          })),
-        },
-      },
-      include: {
-        course: true,
-        questions: { include: { options: true } },
-      },
+    const isAuthor = assessment.authorId === userId;
+    const isCourseAuthor = assessment.course?.authorId === userId;
+    const isAssignedTrainer = assessment.course?.trainers?.some((t) => t.userId === userId);
+
+    if (!isAuthor && !isCourseAuthor && !isAssignedTrainer) {
+      throw new ForbiddenException('You do not have permission to manage this assessment');
+    }
+
+    return assessment;
+  }
+
+  private normalizeAndValidateQuestions(questionsInput: any[] | undefined, isPublishing: boolean, totalMarks: number) {
+    const questions = Array.isArray(questionsInput) ? questionsInput : [];
+
+    if (isPublishing && questions.length === 0) {
+      throw new BadRequestException('At least one valid question is required before publishing or scheduling an assessment.');
+    }
+
+    const normalized = questions.map((q, idx) => {
+      const prompt = (q.prompt ?? q.text ?? '').toString().trim();
+      if (!prompt) {
+        throw new BadRequestException(`Question ${idx + 1} must have a non-empty prompt.`);
+      }
+
+      const rawType = (q.type || 'MCQ').toString().toUpperCase().trim();
+      const qType: QuestionType =
+        rawType === 'TRUE_FALSE'
+          ? QuestionType.TRUE_FALSE
+          : rawType === 'SHORT_ANSWER'
+          ? QuestionType.SHORT_ANSWER
+          : rawType === 'DESCRIPTIVE'
+          ? QuestionType.DESCRIPTIVE
+          : rawType === 'MULTI_SELECT'
+          ? QuestionType.MULTI_SELECT
+          : QuestionType.MCQ;
+
+      const points = Number(q.points ?? 1);
+      if (!Number.isInteger(points) || points <= 0) {
+        throw new BadRequestException(`Question ${idx + 1} must have positive integer marks.`);
+      }
+
+      let options: string[] = [];
+      let correctIndex = Number(q.correctIndex ?? q.correctAnswer ?? 0);
+      let correctAnswerText = (q.correctAnswerText ?? '').toString().trim();
+
+      if (qType === QuestionType.MCQ || qType === QuestionType.MULTI_SELECT) {
+        options = (Array.isArray(q.options) ? q.options : []).map((o: any) => (o ?? '').toString().trim());
+        if (options.length < 2 || options.some((o) => !o)) {
+          throw new BadRequestException(`Question ${idx + 1} (${qType}) must have valid non-empty options.`);
+        }
+        if (Number.isNaN(correctIndex) || correctIndex < 0 || correctIndex >= options.length) {
+          throw new BadRequestException(`Question ${idx + 1} must have a valid correct answer selected.`);
+        }
+      } else if (qType === QuestionType.TRUE_FALSE) {
+        options = ['True', 'False'];
+        if (correctIndex !== 0 && correctIndex !== 1) {
+          correctIndex = 0;
+        }
+      } else if (qType === QuestionType.SHORT_ANSWER) {
+        options = [];
+        if (isPublishing && !correctAnswerText) {
+          throw new BadRequestException(`Question ${idx + 1} (Short Answer) must include an expected answer key before publishing.`);
+        }
+      } else if (qType === QuestionType.DESCRIPTIVE) {
+        options = [];
+      }
+
+      return {
+        prompt,
+        explanation: (q.explanation ?? '').toString().trim() || null,
+        type: qType,
+        points,
+        sequenceNumber: idx + 1,
+        correctAnswerText: correctAnswerText || null,
+        topic: (q.topic ?? '').toString().trim() || null,
+        isReusable: q.isReusable !== false,
+        options,
+        correctIndex,
+      };
     });
 
+    if (isPublishing) {
+      const sumMarks = normalized.reduce((s, q) => s + q.points, 0);
+      if (sumMarks !== totalMarks) {
+        throw new BadRequestException(
+          `Sum of question marks (${sumMarks}) must match the configured Total Marks (${totalMarks}) before publishing.`,
+        );
+      }
+    }
+
+    return normalized;
+  }
+
+  private formatAssessmentResponse(a: any, enrolledCountOverride?: number) {
+    const enrolledCount = enrolledCountOverride ?? a.course?._count?.enrollments ?? 0;
+    const attempts = a.attempts || [];
+    const submissions = attempts.length;
+    const passCount = attempts.filter((att: any) => att.passed).length;
+    const submissionRate =
+      enrolledCount > 0 ? Math.min(100, Math.round((submissions / enrolledCount) * 100)) : submissions > 0 ? 100 : 0;
+    const passRate = submissions > 0 ? Math.round((passCount / submissions) * 100) : 0;
+    const avgScore =
+      submissions > 0
+        ? Number((attempts.reduce((sum: number, att: any) => sum + (att.percentage ?? att.score ?? 0), 0) / submissions).toFixed(1))
+        : 0;
+    const avgTimeMins =
+      submissions > 0
+        ? Math.round(
+            attempts.reduce((sum: number, att: any) => sum + (att.timeTakenSec || 0), 0) /
+              submissions /
+              60,
+          )
+        : 0;
+
     return {
-      id: created.id,
-      title: created.title,
-      course: created.course?.title || data.course,
-      type: data.type || 'Weekly Quiz',
-      totalQuestions: created.questions.length,
-      duration: `${created.timeLimitMinutes} mins`,
-      passingScore: created.passMarks,
-      submissions: 0,
-      submissionRate: 0,
-      passRate: 0,
-      avgScore: 0,
-      avgTimeMins: 0,
-      status: 'Active',
-      dueDate: 'Rolling',
-      questions: data.questions || [],
+      id: a.id,
+      title: a.title,
+      instructions: a.instructions || '',
+      courseId: a.courseId || '',
+      courseTitle: a.course?.title || 'Unassigned Course',
+      moduleId: a.moduleId || null,
+      moduleTitle: a.module?.title || '',
+      type: this.formatAssessmentTypeLabel(a.type),
+      rawType: a.type,
+      status: a.status,
+      timeLimitMinutes: a.timeLimitMinutes,
+      totalMarks: a.totalMarks,
+      passMarks: a.passMarks,
+      maxAttempts: a.maxAttempts,
+      deadline: a.deadline ? a.deadline.toISOString() : null,
+      scheduledAt: a.scheduledAt ? a.scheduledAt.toISOString() : null,
+      publishedAt: a.publishedAt ? a.publishedAt.toISOString() : null,
+      shuffleQuestions: a.shuffleQuestions,
+      detectTabSwitching: a.detectTabSwitching,
+      showAnswersAfterDeadline: a.showAnswersAfterDeadline,
+      submissions,
+      totalEnrolled: enrolledCount,
+      submissionRate,
+      passRate,
+      avgScore,
+      avgTimeMins,
+      questionsCount: a.questions?.length || 0,
+      questions: (a.questions || []).map((q: any) => {
+        const sortedOpts = [...(q.options || [])].sort((x, y) => x.indexNum - y.indexNum);
+        const correctOptIdx = sortedOpts.findIndex((o) => o.isCorrect);
+        return {
+          id: q.id,
+          prompt: q.prompt,
+          type: q.type,
+          points: q.points,
+          sequenceNumber: q.sequenceNumber,
+          explanation: q.explanation || '',
+          topic: q.topic || '',
+          isReusable: q.isReusable,
+          correctAnswerText: q.correctAnswerText || '',
+          options: sortedOpts.map((o) => o.text),
+          correctIndex: correctOptIdx >= 0 ? correctOptIdx : 0,
+        };
+      }),
+      createdAt: a.createdAt ? a.createdAt.toISOString() : undefined,
+      updatedAt: a.updatedAt ? a.updatedAt.toISOString() : undefined,
     };
   }
 
-  async updateAssessment(trainerId: string, id: string, updates: any) {
-    const assessment = await this.prisma.assessment.findUnique({ where: { id } });
-    if (!assessment) throw new NotFoundException(`Assessment ${id} not found`);
+  async getAssessments(trainerId: string, role?: string) {
+    await this.syncDueAssessmentStatuses();
+
+    const courseIds = await this.getTrainerCourseIds(trainerId);
+    const whereClause =
+      role === Role.ADMIN
+        ? {}
+        : {
+            OR: [
+              { authorId: trainerId },
+              { courseId: { in: courseIds } },
+            ],
+          };
+
+    const assessments = await this.prisma.assessment.findMany({
+      where: whereClause,
+      include: {
+        course: {
+          select: {
+            id: true,
+            title: true,
+            _count: { select: { enrollments: true } },
+          },
+        },
+        module: { select: { id: true, title: true } },
+        questions: {
+          include: { options: { orderBy: { indexNum: 'asc' } } },
+          orderBy: { sequenceNumber: 'asc' },
+        },
+        attempts: {
+          select: { id: true, score: true, maxScore: true, percentage: true, passed: true, timeTakenSec: true },
+        },
+      },
+      orderBy: { updatedAt: 'desc' },
+    });
+
+    return assessments.map((a) => this.formatAssessmentResponse(a));
+  }
+
+  async getQuestionBank(trainerId: string, role?: string, filters?: { type?: string; search?: string; courseId?: string }) {
+    const courseIds = await this.getTrainerCourseIds(trainerId);
+
+    const whereClause: any = {
+      isReusable: true,
+      assessment:
+        role === Role.ADMIN
+          ? {}
+          : {
+              OR: [
+                { authorId: trainerId },
+                { courseId: { in: courseIds } },
+              ],
+            },
+    };
+
+    if (filters?.type && filters.type !== 'ALL') {
+      whereClause.type = filters.type as QuestionType;
+    }
+    if (filters?.courseId && filters.courseId !== 'ALL') {
+      whereClause.assessment = { ...whereClause.assessment, courseId: filters.courseId };
+    }
+    if (filters?.search?.trim()) {
+      whereClause.OR = [
+        { prompt: { contains: filters.search.trim(), mode: 'insensitive' } },
+        { topic: { contains: filters.search.trim(), mode: 'insensitive' } },
+      ];
+    }
+
+    const questions = await this.prisma.assessmentQuestion.findMany({
+      where: whereClause,
+      include: {
+        options: { orderBy: { indexNum: 'asc' } },
+        assessment: {
+          select: {
+            id: true,
+            title: true,
+            course: { select: { id: true, title: true } },
+          },
+        },
+      },
+      orderBy: { createdAt: 'desc' },
+      take: 100,
+    });
+
+    // Deduplicate identical prompt+type so the bank stays clean
+    const seen = new Set<string>();
+    const results: any[] = [];
+    for (const q of questions) {
+      const key = `${q.type}::${q.prompt.trim().toLowerCase()}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+
+      const correctOptIdx = q.options.findIndex((o) => o.isCorrect);
+      results.push({
+        id: q.id,
+        prompt: q.prompt,
+        type: q.type,
+        points: q.points,
+        explanation: q.explanation || '',
+        topic: q.topic || '',
+        correctAnswerText: q.correctAnswerText || '',
+        options: q.options.map((o) => o.text),
+        correctIndex: correctOptIdx >= 0 ? correctOptIdx : 0,
+        sourceAssessmentTitle: q.assessment.title,
+        sourceCourseTitle: q.assessment.course?.title || '',
+      });
+    }
+
+    return results;
+  }
+
+  async getAssessmentById(trainerId: string, role: string | undefined, id: string) {
+    await this.syncDueAssessmentStatuses();
+    await this.verifyAssessmentOwnership(id, trainerId, role);
+
+    const a = await this.prisma.assessment.findUnique({
+      where: { id },
+      include: {
+        course: {
+          select: {
+            id: true,
+            title: true,
+            _count: { select: { enrollments: true } },
+          },
+        },
+        module: { select: { id: true, title: true } },
+        questions: {
+          include: { options: { orderBy: { indexNum: 'asc' } } },
+          orderBy: { sequenceNumber: 'asc' },
+        },
+        attempts: {
+          select: { id: true, score: true, maxScore: true, percentage: true, passed: true, timeTakenSec: true },
+        },
+      },
+    });
+    if (!a) throw new NotFoundException(`Assessment ${id} not found`);
+
+    return this.formatAssessmentResponse(a);
+  }
+
+  async getAssessmentResults(trainerId: string, role: string | undefined, id: string) {
+    await this.syncDueAssessmentStatuses();
+    await this.verifyAssessmentOwnership(id, trainerId, role);
+
+    const a = await this.prisma.assessment.findUnique({
+      where: { id },
+      include: {
+        course: {
+          select: {
+            id: true,
+            title: true,
+            _count: { select: { enrollments: true } },
+          },
+        },
+        module: { select: { id: true, title: true } },
+        questions: {
+          include: { options: { orderBy: { indexNum: 'asc' } } },
+          orderBy: { sequenceNumber: 'asc' },
+        },
+        attempts: {
+          include: {
+            user: {
+              select: {
+                id: true,
+                fullName: true,
+                email: true,
+                profile: { include: { division: true } },
+              },
+            },
+            answers: true,
+          },
+          orderBy: { submittedAt: 'desc' },
+        },
+      },
+    });
+    if (!a) throw new NotFoundException(`Assessment ${id} not found`);
+
+    const formatted = this.formatAssessmentResponse(a);
+    const totalAttempts = a.attempts.length;
+
+    // Real score distribution histogram across 6 bands matching UI reference
+    const bands = [
+      { label: '<40', min: 0, max: 39.999, count: 0 },
+      { label: '40-49', min: 40, max: 49.999, count: 0 },
+      { label: '50-59', min: 50, max: 59.999, count: 0 },
+      { label: '60-69', min: 60, max: 69.999, count: 0 },
+      { label: '70-79', min: 70, max: 79.999, count: 0 },
+      { label: '80+', min: 80, max: 101, count: 0 },
+    ];
+    for (const att of a.attempts) {
+      const pct = att.maxScore > 0 ? (att.score / att.maxScore) * 100 : att.percentage || 0;
+      const band = bands.find((b) => pct >= b.min && pct <= b.max) || bands[0];
+      band.count += 1;
+    }
+
+    // Real hardest questions analytics computed from AssessmentAnswer rows
+    const hardestQuestions = a.questions
+      .map((q, idx) => {
+        const answersForQ = a.attempts.flatMap((att) =>
+          att.answers.filter((ans) => ans.questionId === q.id),
+        );
+        const totalAns = answersForQ.length;
+        const correctAns = answersForQ.filter((ans) => ans.isCorrect).length;
+        const correctPct = totalAns > 0 ? Math.round((correctAns / totalAns) * 100) : 0;
+        return {
+          questionId: q.id,
+          questionNumber: idx + 1,
+          prompt: q.prompt,
+          topic: q.topic || 'General',
+          totalResponses: totalAns,
+          correctPct,
+        };
+      })
+      .filter((hq) => hq.totalResponses > 0)
+      .sort((x, y) => x.correctPct - y.correctPct)
+      .slice(0, 5);
+
+    const submissionsList = a.attempts.map((att) => {
+      const answerDetails = a.questions.map((q, qIdx) => {
+        const ans = att.answers.find((x) => x.questionId === q.id);
+        const sortedOpts = [...q.options].sort((x, y) => x.indexNum - y.indexNum);
+        const selectedOpt = ans?.selectedId ? sortedOpts.find((o) => o.id === ans.selectedId) : null;
+        const correctOpt = sortedOpts.find((o) => o.isCorrect);
+
+        return {
+          answerId: ans?.id || null,
+          questionId: q.id,
+          questionNumber: qIdx + 1,
+          prompt: q.prompt,
+          type: q.type,
+          points: q.points,
+          chosen: selectedOpt ? selectedOpt.text : ans?.textAnswer || 'No response',
+          correct: correctOpt ? correctOpt.text : q.correctAnswerText || 'Subjective / Rubric graded',
+          isCorrect: ans?.isCorrect ?? false,
+          marksAwarded: ans?.marksAwarded ?? 0,
+          feedback: ans?.feedback || '',
+          explanation: q.explanation || '',
+        };
+      });
+
+      return {
+        attemptId: att.id,
+        traineeId: att.user.id,
+        traineeName: att.user.fullName,
+        traineeEmail: att.user.email,
+        division: att.user.profile?.division?.name || 'HQ New Delhi',
+        attemptNumber: att.attemptNumber,
+        score: att.score,
+        maxScore: att.maxScore,
+        percentage: Math.round(att.percentage),
+        passed: att.passed,
+        timeTakenMins: Math.max(1, Math.round((att.timeTakenSec || 60) / 60)),
+        timeTakenSec: att.timeTakenSec,
+        tabSwitchCount: att.tabSwitchCount,
+        gradingStatus: att.gradingStatus,
+        submittedAt: att.submittedAt.toISOString(),
+        answers: answerDetails,
+      };
+    });
+
+    return {
+      assessment: formatted,
+      distribution: bands.map((b) => ({
+        range: b.label,
+        count: b.count,
+        pct: totalAttempts > 0 ? Number(((b.count / totalAttempts) * 100).toFixed(1)) : 0,
+      })),
+      hardestQuestions,
+      submissions: submissionsList,
+    };
+  }
+
+  async createAssessment(trainerId: string, role: string | undefined, data: CreateAssessmentDto) {
+    const course = await this.prisma.course.findUnique({
+      where: { id: data.courseId },
+      include: { trainers: true, _count: { select: { enrollments: true } } },
+    });
+    if (!course) {
+      throw new NotFoundException(`Associated course ${data.courseId} not found`);
+    }
+
+    if (
+      role !== Role.ADMIN &&
+      course.authorId !== trainerId &&
+      !course.trainers.some((t) => t.userId === trainerId)
+    ) {
+      throw new ForbiddenException('You can only create assessments for courses assigned to you.');
+    }
+
+    if (data.moduleId) {
+      const mod = await this.prisma.courseModule.findFirst({
+        where: { id: data.moduleId, courseId: course.id },
+      });
+      if (!mod) {
+        throw new BadRequestException('Selected module does not belong to the chosen course.');
+      }
+    }
+
+    if (data.passMarks > data.totalMarks) {
+      throw new BadRequestException('Pass marks cannot exceed total marks.');
+    }
+
+    const status = data.status || AssessmentStatus.DRAFT;
+    const isPublishing = status === AssessmentStatus.LIVE || status === AssessmentStatus.SCHEDULED;
+
+    const now = new Date();
+    const deadlineDate = data.deadline ? new Date(data.deadline) : null;
+    const scheduledDate = data.scheduledAt ? new Date(data.scheduledAt) : null;
+
+    if (deadlineDate && Number.isNaN(deadlineDate.getTime())) {
+      throw new BadRequestException('Invalid submission deadline format.');
+    }
+    if (scheduledDate && Number.isNaN(scheduledDate.getTime())) {
+      throw new BadRequestException('Invalid scheduled publication date format.');
+    }
+
+    if (status === AssessmentStatus.SCHEDULED) {
+      if (!scheduledDate || scheduledDate <= now) {
+        throw new BadRequestException('Scheduled publication date must be in the future.');
+      }
+    }
+    if (isPublishing && deadlineDate && deadlineDate <= now) {
+      throw new BadRequestException('Submission deadline must be in the future.');
+    }
+    if (scheduledDate && deadlineDate && deadlineDate <= scheduledDate) {
+      throw new BadRequestException('Submission deadline must be after the scheduled start date.');
+    }
+
+    const normalizedQuestions = this.normalizeAndValidateQuestions(
+      data.questions,
+      isPublishing,
+      data.totalMarks,
+    );
+
+    const created = await this.prisma.$transaction(
+      async (tx) => {
+        return await tx.assessment.create({
+          data: {
+            title: data.title.trim(),
+            instructions: data.instructions?.trim() || null,
+            courseId: course.id,
+            moduleId: data.moduleId || null,
+            authorId: trainerId,
+            type: this.mapAssessmentType(data.type),
+            status,
+            timeLimitMinutes: data.timeLimitMinutes,
+            totalMarks: data.totalMarks,
+            passMarks: data.passMarks,
+            maxAttempts: data.maxAttempts || 1,
+            deadline: deadlineDate,
+            scheduledAt: scheduledDate,
+            publishedAt: status === AssessmentStatus.LIVE ? now : null,
+            shuffleQuestions: Boolean(data.shuffleQuestions),
+            detectTabSwitching: data.detectTabSwitching !== false,
+            showAnswersAfterDeadline: Boolean(data.showAnswersAfterDeadline),
+            questions: {
+              create: normalizedQuestions.map((q) => ({
+                prompt: q.prompt,
+                explanation: q.explanation,
+                type: q.type,
+                points: q.points,
+                sequenceNumber: q.sequenceNumber,
+                correctAnswerText: q.correctAnswerText,
+                topic: q.topic,
+                isReusable: q.isReusable,
+                options:
+                  q.options.length > 0
+                    ? {
+                        create: q.options.map((optText, oIdx) => ({
+                          text: optText,
+                          isCorrect: oIdx === q.correctIndex,
+                          indexNum: oIdx,
+                        })),
+                      }
+                    : undefined,
+              })),
+            },
+          },
+          include: {
+            course: { select: { id: true, title: true, _count: { select: { enrollments: true } } } },
+            module: { select: { id: true, title: true } },
+            questions: {
+              include: { options: { orderBy: { indexNum: 'asc' } } },
+              orderBy: { sequenceNumber: 'asc' },
+            },
+            attempts: true,
+          },
+        });
+      },
+      { maxWait: 10000, timeout: 30000 },
+    );
+
+    return this.formatAssessmentResponse(created);
+  }
+
+  async updateAssessment(trainerId: string, role: string | undefined, id: string, updates: UpdateAssessmentDto) {
+    const existing = await this.verifyAssessmentOwnership(id, trainerId, role);
+
+    const targetCourseId = updates.courseId || existing.courseId;
+    if (updates.courseId && updates.courseId !== existing.courseId) {
+      const course = await this.prisma.course.findUnique({
+        where: { id: updates.courseId },
+        include: { trainers: true },
+      });
+      if (!course) throw new NotFoundException(`Course ${updates.courseId} not found`);
+      if (
+        role !== Role.ADMIN &&
+        course.authorId !== trainerId &&
+        !course.trainers.some((t) => t.userId === trainerId)
+      ) {
+        throw new ForbiddenException('You do not have permission to assign this assessment to that course.');
+      }
+    }
+
+    if (updates.moduleId && targetCourseId) {
+      const mod = await this.prisma.courseModule.findFirst({
+        where: { id: updates.moduleId, courseId: targetCourseId },
+      });
+      if (!mod) {
+        throw new BadRequestException('Selected module does not belong to the chosen course.');
+      }
+    }
+
+    const nextTotalMarks = updates.totalMarks ?? existing.totalMarks;
+    const nextPassMarks = updates.passMarks ?? existing.passMarks;
+    if (nextPassMarks > nextTotalMarks) {
+      throw new BadRequestException('Pass marks cannot exceed total marks.');
+    }
+
+    const nextStatus = updates.status ?? existing.status;
+    const isPublishing =
+      nextStatus === AssessmentStatus.LIVE || nextStatus === AssessmentStatus.SCHEDULED;
+
+    const now = new Date();
+    const nextDeadline =
+      updates.deadline !== undefined
+        ? updates.deadline
+          ? new Date(updates.deadline)
+          : null
+        : existing.deadline;
+    const nextScheduledAt =
+      updates.scheduledAt !== undefined
+        ? updates.scheduledAt
+          ? new Date(updates.scheduledAt)
+          : null
+        : existing.scheduledAt;
+
+    if (nextDeadline && Number.isNaN(nextDeadline.getTime())) {
+      throw new BadRequestException('Invalid submission deadline format.');
+    }
+    if (nextScheduledAt && Number.isNaN(nextScheduledAt.getTime())) {
+      throw new BadRequestException('Invalid scheduled publication date format.');
+    }
+    if (nextStatus === AssessmentStatus.SCHEDULED && (!nextScheduledAt || nextScheduledAt <= now)) {
+      throw new BadRequestException('Scheduled publication date must be in the future.');
+    }
+    if (isPublishing && nextDeadline && nextDeadline <= now) {
+      throw new BadRequestException('Submission deadline must be in the future.');
+    }
+    if (nextScheduledAt && nextDeadline && nextDeadline <= nextScheduledAt) {
+      throw new BadRequestException('Submission deadline must be after scheduled publication date.');
+    }
+
+    let normalizedQuestions: ReturnType<TrainerService['normalizeAndValidateQuestions']> | null = null;
+    if (updates.questions !== undefined) {
+      normalizedQuestions = this.normalizeAndValidateQuestions(
+        updates.questions,
+        isPublishing,
+        nextTotalMarks,
+      );
+    } else if (isPublishing) {
+      const existingQuestionsCount = await this.prisma.assessmentQuestion.count({
+        where: { assessmentId: id },
+      });
+      if (existingQuestionsCount === 0) {
+        throw new BadRequestException('Cannot publish an assessment with zero questions.');
+      }
+    }
 
     const dataToUpdate: any = {};
-    if (updates.title) dataToUpdate.title = updates.title;
-    if (updates.passingScore) dataToUpdate.passMarks = updates.passingScore;
+    if (updates.title !== undefined) dataToUpdate.title = updates.title.trim();
+    if (updates.instructions !== undefined) dataToUpdate.instructions = updates.instructions.trim() || null;
+    if (updates.courseId !== undefined) dataToUpdate.courseId = updates.courseId;
+    if (updates.moduleId !== undefined) dataToUpdate.moduleId = updates.moduleId || null;
+    if (updates.type !== undefined) dataToUpdate.type = this.mapAssessmentType(updates.type);
+    if (updates.status !== undefined) {
+      dataToUpdate.status = updates.status;
+      if (updates.status === AssessmentStatus.LIVE && !existing.publishedAt) {
+        dataToUpdate.publishedAt = now;
+      }
+    }
+    if (updates.timeLimitMinutes !== undefined) dataToUpdate.timeLimitMinutes = updates.timeLimitMinutes;
+    if (updates.totalMarks !== undefined) dataToUpdate.totalMarks = updates.totalMarks;
+    if (updates.passMarks !== undefined) dataToUpdate.passMarks = updates.passMarks;
+    if (updates.maxAttempts !== undefined) dataToUpdate.maxAttempts = updates.maxAttempts;
+    if (updates.deadline !== undefined) dataToUpdate.deadline = nextDeadline;
+    if (updates.scheduledAt !== undefined) dataToUpdate.scheduledAt = nextScheduledAt;
+    if (updates.shuffleQuestions !== undefined) dataToUpdate.shuffleQuestions = updates.shuffleQuestions;
+    if (updates.detectTabSwitching !== undefined) dataToUpdate.detectTabSwitching = updates.detectTabSwitching;
+    if (updates.showAnswersAfterDeadline !== undefined) {
+      dataToUpdate.showAnswersAfterDeadline = updates.showAnswersAfterDeadline;
+    }
+
+    const updated = await this.prisma.$transaction(
+      async (tx) => {
+        if (normalizedQuestions !== null) {
+          // Delete old answers referencing old questions ONLY if questions are replaced, or clear old questions safely
+          await tx.assessmentAnswer.deleteMany({
+            where: { question: { assessmentId: id } },
+          });
+          await tx.assessmentOption.deleteMany({
+            where: { question: { assessmentId: id } },
+          });
+          await tx.assessmentQuestion.deleteMany({
+            where: { assessmentId: id },
+          });
+
+          dataToUpdate.questions = {
+            create: normalizedQuestions.map((q) => ({
+              prompt: q.prompt,
+              explanation: q.explanation,
+              type: q.type,
+              points: q.points,
+              sequenceNumber: q.sequenceNumber,
+              correctAnswerText: q.correctAnswerText,
+              topic: q.topic,
+              isReusable: q.isReusable,
+              options:
+                q.options.length > 0
+                  ? {
+                      create: q.options.map((optText, oIdx) => ({
+                        text: optText,
+                        isCorrect: oIdx === q.correctIndex,
+                        indexNum: oIdx,
+                      })),
+                    }
+                  : undefined,
+            })),
+          };
+        }
+
+        return await tx.assessment.update({
+          where: { id },
+          data: dataToUpdate,
+          include: {
+            course: { select: { id: true, title: true, _count: { select: { enrollments: true } } } },
+            module: { select: { id: true, title: true } },
+            questions: {
+              include: { options: { orderBy: { indexNum: 'asc' } } },
+              orderBy: { sequenceNumber: 'asc' },
+            },
+            attempts: {
+              select: { id: true, score: true, maxScore: true, percentage: true, passed: true, timeTakenSec: true },
+            },
+          },
+        });
+      },
+      { maxWait: 10000, timeout: 30000 },
+    );
+
+    return this.formatAssessmentResponse(updated);
+  }
+
+  async updateAssessmentStatus(
+    trainerId: string,
+    role: string | undefined,
+    id: string,
+    dto: UpdateAssessmentStatusDto,
+  ) {
+    const existing = await this.verifyAssessmentOwnership(id, trainerId, role);
+
+    const questions = await this.prisma.assessmentQuestion.findMany({
+      where: { assessmentId: id },
+      include: { options: true },
+    });
+
+    const now = new Date();
+    const nextDeadline =
+      dto.deadline !== undefined
+        ? dto.deadline
+          ? new Date(dto.deadline)
+          : null
+        : existing.deadline;
+    const nextScheduledAt =
+      dto.scheduledAt !== undefined
+        ? dto.scheduledAt
+          ? new Date(dto.scheduledAt)
+          : null
+        : existing.scheduledAt;
+
+    if (dto.status === AssessmentStatus.LIVE || dto.status === AssessmentStatus.SCHEDULED) {
+      if (questions.length === 0) {
+        throw new BadRequestException('Cannot publish or schedule an assessment with no questions.');
+      }
+      const sumMarks = questions.reduce((s, q) => s + q.points, 0);
+      if (sumMarks !== existing.totalMarks) {
+        throw new BadRequestException(
+          `Question marks total (${sumMarks}) must match assessment Total Marks (${existing.totalMarks}) before publishing.`,
+        );
+      }
+      if (nextDeadline && nextDeadline <= now) {
+        throw new BadRequestException('Submission deadline must be in the future.');
+      }
+    }
+
+    if (dto.status === AssessmentStatus.SCHEDULED) {
+      if (!nextScheduledAt || nextScheduledAt <= now) {
+        throw new BadRequestException('Scheduled publication date must be in the future.');
+      }
+      if (nextDeadline && nextDeadline <= nextScheduledAt) {
+        throw new BadRequestException('Submission deadline must be after the scheduled start date.');
+      }
+    }
 
     const updated = await this.prisma.assessment.update({
       where: { id },
-      data: dataToUpdate,
+      data: {
+        status: dto.status,
+        deadline: nextDeadline,
+        scheduledAt: nextScheduledAt,
+        publishedAt: dto.status === AssessmentStatus.LIVE ? now : existing.publishedAt,
+      },
+      include: {
+        course: { select: { id: true, title: true, _count: { select: { enrollments: true } } } },
+        module: { select: { id: true, title: true } },
+        questions: {
+          include: { options: { orderBy: { indexNum: 'asc' } } },
+          orderBy: { sequenceNumber: 'asc' },
+        },
+        attempts: {
+          select: { id: true, score: true, maxScore: true, percentage: true, passed: true, timeTakenSec: true },
+        },
+      },
     });
 
-    return updated;
+    return this.formatAssessmentResponse(updated);
   }
 
-  async deleteAssessment(trainerId: string, id: string) {
-    const assessment = await this.prisma.assessment.findUnique({ where: { id } });
-    if (!assessment) throw new NotFoundException(`Assessment ${id} not found`);
+  async gradeAttempt(trainerId: string, role: string | undefined, attemptId: string, dto: GradeAttemptDto) {
+    const attempt = await this.prisma.assessmentAttempt.findUnique({
+      where: { id: attemptId },
+      include: {
+        assessment: { include: { questions: true } },
+        answers: true,
+      },
+    });
+    if (!attempt) {
+      throw new NotFoundException(`Attempt ${attemptId} not found`);
+    }
 
-    await this.prisma.assessmentOption.deleteMany({
-      where: { question: { assessmentId: id } },
-    });
-    await this.prisma.assessmentQuestion.deleteMany({
-      where: { assessmentId: id },
-    });
-    await this.prisma.assessmentAttempt.deleteMany({
-      where: { assessmentId: id },
-    });
-    await this.prisma.assessment.delete({
-      where: { id },
-    });
+    await this.verifyAssessmentOwnership(attempt.assessmentId, trainerId, role);
+
+    const questionMap = new Map<string, (typeof attempt.assessment.questions)[number]>(
+      attempt.assessment.questions.map((q) => [q.id, q]),
+    );
+
+    const updatedAttempt = await this.prisma.$transaction(
+      async (tx) => {
+        for (const grade of dto.grades) {
+          const answer = attempt.answers.find((a) => a.id === grade.answerId);
+          if (!answer) continue;
+          const question = questionMap.get(answer.questionId);
+          const maxPts = question?.points || 10;
+          const clampedMarks = Math.min(Math.max(0, grade.marksAwarded), maxPts);
+          await tx.assessmentAnswer.update({
+            where: { id: answer.id },
+            data: {
+              marksAwarded: clampedMarks,
+              isCorrect: clampedMarks >= maxPts * 0.5,
+              feedback: grade.feedback ?? answer.feedback,
+            },
+          });
+        }
+
+        const refreshedAnswers = await tx.assessmentAnswer.findMany({
+          where: { attemptId },
+        });
+        const newScore = refreshedAnswers.reduce((s, a) => s + (a.marksAwarded || 0), 0);
+        const maxScore = attempt.maxScore || attempt.assessment.totalMarks || 100;
+        const percentage = maxScore > 0 ? Number(((newScore / maxScore) * 100).toFixed(1)) : 0;
+        const passed = newScore >= attempt.assessment.passMarks;
+
+        return await tx.assessmentAttempt.update({
+          where: { id: attemptId },
+          data: {
+            score: newScore,
+            percentage,
+            passed,
+            gradingStatus: 'GRADED',
+          },
+        });
+      },
+      { maxWait: 10000, timeout: 30000 },
+    );
+
+    return updatedAttempt;
+  }
+
+  async deleteAssessment(trainerId: string, role: string | undefined, id: string) {
+    await this.verifyAssessmentOwnership(id, trainerId, role);
+
+    await this.prisma.$transaction(
+      async (tx) => {
+        await tx.assessmentAnswer.deleteMany({
+          where: { attempt: { assessmentId: id } },
+        });
+        await tx.assessmentAttempt.deleteMany({
+          where: { assessmentId: id },
+        });
+        await tx.assessmentOption.deleteMany({
+          where: { question: { assessmentId: id } },
+        });
+        await tx.assessmentQuestion.deleteMany({
+          where: { assessmentId: id },
+        });
+        await tx.assessment.delete({
+          where: { id },
+        });
+      },
+      { maxWait: 10000, timeout: 30000 },
+    );
 
     return { success: true, id };
   }
@@ -963,82 +1775,504 @@ export class TrainerService {
     };
   }
 
-  // 5. Materials / Library CRUD
-  async getMaterials(trainerId: string) {
-    const courseIds = await this.getTrainerCourseIds(trainerId);
+  // 5. Course Book & Trainer Library (Strictly Separated Collections + SHA-256 Deduplication)
 
-    const materials = await this.prisma.learningMaterial.findMany({
-      where: {
-        OR: [
-          { courseId: { in: courseIds } },
-          { courseId: null },
-        ],
-      },
-      include: {
-        course: { select: { title: true } },
-      },
-      orderBy: { createdAt: 'desc' },
-    });
-
-    return materials.map((m) => ({
-      id: m.id,
-      title: m.title,
-      type: m.category ? m.category.toLowerCase() : 'document',
-      course: m.course?.title || 'Operational Meteorology Core',
-      size: m.fileSize || '3.5 MB',
-      downloadsCount: m.downloads || 0,
-      uploadDate: m.createdAt.toISOString().split('T')[0],
-      status: 'Active',
-      description: `Training material for ${m.course?.title || 'meteorology course'}`,
-      url: m.fileUrl,
-    }));
+  private formatBytes(bytes: number): string {
+    if (bytes < 1024) return `${bytes} B`;
+    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
   }
 
-  // File upload for Trainer Library materials (Supports up to 500MB without requiring course)
-  async uploadMaterialFile(trainerId: string, file: Express.Multer.File, body: any) {
-    const sizeInBytes = file.size;
-    let formattedSize = `${(sizeInBytes / (1024 * 1024)).toFixed(1)} MB`;
-    if (sizeInBytes < 1024 * 1024) {
-      formattedSize = `${(sizeInBytes / 1024).toFixed(1)} KB`;
+  private async computeFileSha256(filePath: string): Promise<string> {
+    return await new Promise((resolve, reject) => {
+      const hash = createHash('sha256');
+      const stream = createReadStream(filePath);
+      stream.on('data', (chunk) => hash.update(chunk));
+      stream.on('end', () => resolve(hash.digest('hex')));
+      stream.on('error', (err) => reject(err));
+    });
+  }
+
+  private async safeUnlink(filePath: string) {
+    try {
+      await fsPromises.unlink(filePath);
+    } catch {
+      // Ignore missing files
+    }
+  }
+
+  private async cleanupUnreferencedFile(fileUrl: string) {
+    if (!fileUrl || !fileUrl.startsWith('/uploads/materials/')) return;
+    const refs = await this.prisma.learningMaterial.count({
+      where: { fileUrl },
+    });
+    if (refs === 0) {
+      const filename = fileUrl.replace('/uploads/materials/', '');
+      const fullPath = join(process.cwd(), 'uploads', 'materials', filename);
+      await this.safeUnlink(fullPath);
+    }
+  }
+
+  private async verifyCourseAccess(courseId: string, userId: string, role?: string) {
+    const course = await this.prisma.course.findUnique({
+      where: { id: courseId },
+      include: { trainers: true },
+    });
+    if (!course) {
+      throw new NotFoundException(`Course ${courseId} not found`);
+    }
+    if (role === Role.ADMIN) return course;
+
+    const isOwner =
+      course.authorId === userId || course.trainers.some((t) => t.userId === userId);
+    if (!isOwner) {
+      throw new ForbiddenException('You are not authorized to manage materials for this course.');
+    }
+    return course;
+  }
+
+  private formatLibraryItem(m: any) {
+    return {
+      id: m.id,
+      collection: m.collection,
+      courseId: m.courseId || null,
+      course: m.course?.title || 'Unassigned',
+      moduleId: m.moduleId || null,
+      moduleTitle: m.module?.title || '',
+      chapterTitle: m.chapterTitle || '',
+      topicTitle: m.topicTitle || '',
+      title: m.title,
+      description: m.description || '',
+      category: m.category || 'Documents',
+      type: m.category ? m.category.toLowerCase() : 'documents',
+      format: m.fileFormat || 'PDF',
+      fileName: m.fileName || m.title,
+      mimeType: m.mimeType || '',
+      size: m.fileSize || '0 KB',
+      url: m.fileUrl,
+      fileHash: m.fileHash || '',
+      version: m.version || 'v1.0',
+      tags: Array.isArray(m.tags) ? m.tags : [],
+      viewsCount: m.viewsCount || 0,
+      downloadsCount: m.downloads || 0,
+      uploadDate: m.createdAt ? m.createdAt.toISOString().split('T')[0] : '',
+      createdAt: m.createdAt ? m.createdAt.toISOString() : '',
+      updatedAt: m.updatedAt ? m.updatedAt.toISOString() : '',
+      status: 'Active',
+    };
+  }
+
+  async getLibrary(trainerId: string, role: string | undefined, query: LibraryQueryDto) {
+    const courseIds =
+      role === Role.ADMIN
+        ? (await this.prisma.course.findMany({ select: { id: true } })).map((c) => c.id)
+        : await this.getTrainerCourseIds(trainerId);
+
+    const baseAccessWhere =
+      role === Role.ADMIN
+        ? {}
+        : {
+            OR: [
+              { courseId: { in: courseIds } },
+              { uploaderId: trainerId },
+            ],
+          };
+
+    const page = query.page || 1;
+    const limit = Math.min(100, query.limit || 50);
+    const skip = (page - 1) * limit;
+
+    const filterWhere: any = { ...baseAccessWhere };
+    if (query.collection) {
+      filterWhere.collection = query.collection;
+    }
+    if (query.courseId && query.courseId !== 'All' && query.courseId !== 'ALL') {
+      filterWhere.courseId = query.courseId;
+    }
+    if (query.category && query.category !== 'All' && query.category !== 'ALL') {
+      filterWhere.category = { equals: query.category, mode: 'insensitive' };
+    }
+    if (query.search?.trim()) {
+      const q = query.search.trim();
+      filterWhere.AND = [
+        {
+          OR: [
+            { title: { contains: q, mode: 'insensitive' } },
+            { fileName: { contains: q, mode: 'insensitive' } },
+            { description: { contains: q, mode: 'insensitive' } },
+            { chapterTitle: { contains: q, mode: 'insensitive' } },
+            { topicTitle: { contains: q, mode: 'insensitive' } },
+            { tags: { has: q } },
+          ],
+        },
+      ];
     }
 
-    // Determine normalized file format from extension or body
-    const ext = file.originalname.split('.').pop()?.toUpperCase() || 'FILE';
-    const format = body.format || ext;
-    const title = body.title || file.originalname.replace(/\.[^/.]+$/, '');
-    const category = body.category || 'Manuals & SOPs';
+    const [items, total, allMaterialsForStats, trainerModules] = await Promise.all([
+      this.prisma.learningMaterial.findMany({
+        where: filterWhere,
+        include: {
+          course: { select: { id: true, title: true } },
+          module: { select: { id: true, title: true, sequenceNumber: true } },
+        },
+        orderBy: { createdAt: 'desc' },
+        skip,
+        take: limit,
+      }),
+      this.prisma.learningMaterial.count({ where: filterWhere }),
+      this.prisma.learningMaterial.findMany({
+        where: baseAccessWhere,
+        select: {
+          id: true,
+          collection: true,
+          category: true,
+          moduleId: true,
+          viewsCount: true,
+          downloads: true,
+        },
+      }),
+      this.prisma.courseModule.findMany({
+        where: { courseId: { in: courseIds } },
+        select: { id: true },
+      }),
+    ]);
 
-    // File URL accessible via static assets route
-    const fileUrl = `/uploads/materials/${file.filename}`;
+    const courseBookItems = allMaterialsForStats.filter(
+      (m) => m.collection === MaterialCollection.COURSE_BOOK,
+    );
+    const libraryItems = allMaterialsForStats.filter(
+      (m) => m.collection === MaterialCollection.TRAINER_LIBRARY,
+    );
 
-    const created = await this.prisma.learningMaterial.create({
-      data: {
-        title,
-        courseId: null, // Uploaded directly into Trainer Library without required course association
-        category,
-        fileFormat: format,
-        fileSize: formattedSize,
-        fileUrl,
-        downloads: 0,
-      },
-      include: { course: true },
-    });
+    const coveredModuleIds = new Set(
+      courseBookItems.map((m) => m.moduleId).filter(Boolean),
+    );
+    const totalModulesCount = trainerModules.length;
+    const curriculumCoverage =
+      totalModulesCount > 0
+        ? Math.min(100, Math.round((coveredModuleIds.size / totalModulesCount) * 100))
+        : courseBookItems.length > 0
+        ? 100
+        : 0;
+
+    const categoryCounts: Record<string, number> = {
+      Notes: 0,
+      Documents: 0,
+      Presentations: 0,
+      Videos: 0,
+      References: 0,
+    };
+    for (const item of libraryItems) {
+      const cat = item.category || 'Documents';
+      if (categoryCounts[cat] !== undefined) {
+        categoryCounts[cat] += 1;
+      } else {
+        categoryCounts.Documents += 1;
+      }
+    }
+
+    const totalViews = allMaterialsForStats.reduce((s, m) => s + (m.viewsCount || 0), 0);
+    const totalDownloads = allMaterialsForStats.reduce((s, m) => s + (m.downloads || 0), 0);
 
     return {
-      id: created.id,
-      title: created.title,
-      type: category.toLowerCase(),
-      course: 'Trainer Course Library',
-      size: created.fileSize,
-      downloadsCount: 0,
-      uploadDate: created.createdAt.toISOString().split('T')[0],
-      status: 'Active',
-      description: body.description || `${title} - ${category}`,
-      url: created.fileUrl,
-      format,
-      version: body.version || 'v1.0',
-      tags: body.tags ? (typeof body.tags === 'string' ? body.tags.split(',').map((t: string) => t.trim()) : body.tags) : ['Training', 'Library'],
+      items: items.map((m) => this.formatLibraryItem(m)),
+      pagination: {
+        total,
+        page,
+        limit,
+        totalPages: Math.max(1, Math.ceil(total / limit)),
+      },
+      analytics: {
+        totalCourses: courseIds.length,
+        totalCourseBookFiles: courseBookItems.length,
+        totalTrainerLibraryResources: libraryItems.length,
+        curriculumCoverage,
+        categoryCounts,
+        totalViews,
+        totalDownloads,
+      },
     };
+  }
+
+  async uploadLibraryFile(
+    trainerId: string,
+    role: string | undefined,
+    file: Express.Multer.File,
+    body: any,
+  ) {
+    const collection: MaterialCollection =
+      body.collection === MaterialCollection.COURSE_BOOK
+        ? MaterialCollection.COURSE_BOOK
+        : MaterialCollection.TRAINER_LIBRARY;
+
+    const courseId: string | null = body.courseId && body.courseId.trim() ? body.courseId.trim() : null;
+
+    if (!courseId) {
+      await this.safeUnlink(file.path);
+      throw new BadRequestException('A target course must be selected for uploading.');
+    }
+
+    await this.verifyCourseAccess(courseId, trainerId, role);
+
+    const moduleId: string | null = body.moduleId && body.moduleId.trim() ? body.moduleId.trim() : null;
+    if (moduleId) {
+      const mod = await this.prisma.courseModule.findFirst({
+        where: { id: moduleId, courseId },
+      });
+      if (!mod) {
+        await this.safeUnlink(file.path);
+        throw new BadRequestException('Selected module does not belong to the chosen course.');
+      }
+    }
+
+    const fileHash = await this.computeFileSha256(file.path);
+
+    // Scoped SHA-256 duplicate check: only within the same courseId + collection
+    const duplicate = await this.prisma.learningMaterial.findFirst({
+      where: {
+        courseId,
+        collection,
+        fileHash,
+      },
+    });
+    if (duplicate) {
+      await this.safeUnlink(file.path);
+      const colLabel = collection === MaterialCollection.COURSE_BOOK ? 'Course Book' : 'Trainer Library';
+      throw new ConflictException(
+        `Duplicate file detected: identical file content already exists as "${duplicate.title}" in this course's ${colLabel}.`,
+      );
+    }
+
+    const ext = file.originalname.split('.').pop()?.toUpperCase() || 'FILE';
+    const format = body.format || ext;
+    const title = (body.title || '').trim() || file.originalname.replace(/\.[^/.]+$/, '');
+    const category =
+      collection === MaterialCollection.COURSE_BOOK
+        ? body.category || 'Course Book'
+        : body.category || 'Documents';
+
+    const parsedTags: string[] = body.tags
+      ? Array.isArray(body.tags)
+        ? body.tags
+        : String(body.tags)
+            .split(',')
+            .map((t) => t.trim())
+            .filter(Boolean)
+      : [];
+
+    const fileUrl = `/uploads/materials/${file.filename}`;
+
+    try {
+      const created = await this.prisma.learningMaterial.create({
+        data: {
+          courseId,
+          moduleId,
+          uploaderId: trainerId,
+          collection,
+          title,
+          description: (body.description || '').trim() || null,
+          chapterTitle: (body.chapterTitle || '').trim() || null,
+          topicTitle: (body.topicTitle || '').trim() || null,
+          category,
+          fileFormat: format,
+          fileName: file.originalname,
+          mimeType: file.mimetype,
+          fileSize: this.formatBytes(file.size),
+          fileUrl,
+          fileHash,
+          version: (body.version || 'v1.0').trim(),
+          tags: parsedTags,
+          downloads: 0,
+          viewsCount: 0,
+        },
+        include: {
+          course: { select: { id: true, title: true } },
+          module: { select: { id: true, title: true, sequenceNumber: true } },
+        },
+      });
+
+      return this.formatLibraryItem(created);
+    } catch (err: any) {
+      if (err?.code === 'P2002') {
+        await this.safeUnlink(file.path);
+        throw new ConflictException(
+          'Duplicate file detected in this course collection (concurrent upload).',
+        );
+      }
+      await this.safeUnlink(file.path);
+      throw err;
+    }
+  }
+
+  async updateLibraryItem(
+    trainerId: string,
+    role: string | undefined,
+    id: string,
+    dto: UpdateLibraryItemDto,
+  ) {
+    const existing = await this.prisma.learningMaterial.findUnique({ where: { id } });
+    if (!existing) throw new NotFoundException(`Material ${id} not found`);
+
+    if (existing.courseId) {
+      await this.verifyCourseAccess(existing.courseId, trainerId, role);
+    } else if (role !== Role.ADMIN && existing.uploaderId !== trainerId) {
+      throw new ForbiddenException('You do not have permission to edit this resource.');
+    }
+
+    if (dto.moduleId && existing.courseId) {
+      const mod = await this.prisma.courseModule.findFirst({
+        where: { id: dto.moduleId, courseId: existing.courseId },
+      });
+      if (!mod) {
+        throw new BadRequestException('Selected module does not belong to this course.');
+      }
+    }
+
+    const updated = await this.prisma.learningMaterial.update({
+      where: { id },
+      data: {
+        ...(dto.title !== undefined ? { title: dto.title.trim() } : {}),
+        ...(dto.description !== undefined ? { description: dto.description.trim() || null } : {}),
+        ...(dto.category !== undefined ? { category: dto.category } : {}),
+        ...(dto.version !== undefined ? { version: dto.version.trim() } : {}),
+        ...(dto.moduleId !== undefined ? { moduleId: dto.moduleId || null } : {}),
+        ...(dto.chapterTitle !== undefined ? { chapterTitle: dto.chapterTitle.trim() || null } : {}),
+        ...(dto.topicTitle !== undefined ? { topicTitle: dto.topicTitle.trim() || null } : {}),
+        ...(dto.tags !== undefined ? { tags: dto.tags } : {}),
+      },
+      include: {
+        course: { select: { id: true, title: true } },
+        module: { select: { id: true, title: true, sequenceNumber: true } },
+      },
+    });
+
+    return this.formatLibraryItem(updated);
+  }
+
+  async replaceLibraryFile(
+    trainerId: string,
+    role: string | undefined,
+    id: string,
+    file: Express.Multer.File,
+  ) {
+    const existing = await this.prisma.learningMaterial.findUnique({ where: { id } });
+    if (!existing) {
+      await this.safeUnlink(file.path);
+      throw new NotFoundException(`Material ${id} not found`);
+    }
+
+    if (existing.courseId) {
+      await this.verifyCourseAccess(existing.courseId, trainerId, role);
+    } else if (role !== Role.ADMIN && existing.uploaderId !== trainerId) {
+      await this.safeUnlink(file.path);
+      throw new ForbiddenException('You do not have permission to replace this file.');
+    }
+
+    const newHash = await this.computeFileSha256(file.path);
+    if (existing.courseId) {
+      const duplicate = await this.prisma.learningMaterial.findFirst({
+        where: {
+          courseId: existing.courseId,
+          collection: existing.collection,
+          fileHash: newHash,
+          id: { not: id },
+        },
+      });
+      if (duplicate) {
+        await this.safeUnlink(file.path);
+        throw new ConflictException(
+          `Duplicate file detected: identical file content already exists as "${duplicate.title}" in this course collection.`,
+        );
+      }
+    }
+
+    const oldFileUrl = existing.fileUrl;
+    const ext = file.originalname.split('.').pop()?.toUpperCase() || 'FILE';
+    const newFileUrl = `/uploads/materials/${file.filename}`;
+
+    const updated = await this.prisma.learningMaterial.update({
+      where: { id },
+      data: {
+        fileUrl: newFileUrl,
+        fileHash: newHash,
+        fileName: file.originalname,
+        mimeType: file.mimetype,
+        fileFormat: ext,
+        fileSize: this.formatBytes(file.size),
+      },
+      include: {
+        course: { select: { id: true, title: true } },
+        module: { select: { id: true, title: true, sequenceNumber: true } },
+      },
+    });
+
+    if (oldFileUrl && oldFileUrl !== newFileUrl) {
+      await this.cleanupUnreferencedFile(oldFileUrl);
+    }
+
+    return this.formatLibraryItem(updated);
+  }
+
+  async deleteLibraryItem(trainerId: string, role: string | undefined, id: string) {
+    const existing = await this.prisma.learningMaterial.findUnique({ where: { id } });
+    if (!existing) throw new NotFoundException(`Material ${id} not found`);
+
+    if (existing.courseId) {
+      await this.verifyCourseAccess(existing.courseId, trainerId, role);
+    } else if (role !== Role.ADMIN && existing.uploaderId !== trainerId) {
+      throw new ForbiddenException('You do not have permission to delete this resource.');
+    }
+
+    await this.prisma.learningMaterial.delete({ where: { id } });
+    await this.cleanupUnreferencedFile(existing.fileUrl);
+    return { success: true, id };
+  }
+
+  async getLibraryFileForDownload(userId: string, role: string | undefined, id: string) {
+    const material = await this.prisma.learningMaterial.findUnique({ where: { id } });
+    if (!material) throw new NotFoundException(`Material ${id} not found`);
+
+    if (material.courseId && role !== Role.ADMIN && role !== Role.TRAINER) {
+      const enrolled = await this.prisma.courseEnrollment.findUnique({
+        where: { courseId_userId: { courseId: material.courseId, userId } },
+      });
+      if (!enrolled) {
+        throw new ForbiddenException('You must be enrolled in this course to download its materials.');
+      }
+    }
+
+    await this.prisma.learningMaterial.update({
+      where: { id },
+      data: { downloads: { increment: 1 } },
+    });
+
+    const filename = material.fileUrl.replace('/uploads/materials/', '');
+    const filePath = join(process.cwd(), 'uploads', 'materials', filename);
+    return {
+      filePath,
+      fileName: material.fileName || `${material.title}.${material.fileFormat.toLowerCase()}`,
+      mimeType: material.mimeType || 'application/octet-stream',
+    };
+  }
+
+  async recordLibraryView(id: string) {
+    const material = await this.prisma.learningMaterial.findUnique({ where: { id } });
+    if (!material) throw new NotFoundException(`Material ${id} not found`);
+    return await this.prisma.learningMaterial.update({
+      where: { id },
+      data: { viewsCount: { increment: 1 } },
+      select: { id: true, viewsCount: true },
+    });
+  }
+
+  // Legacy / Materials Aliases
+  async getMaterials(trainerId: string) {
+    const res = await this.getLibrary(trainerId, undefined, {});
+    return res.items;
+  }
+
+  async uploadMaterialFile(trainerId: string, file: Express.Multer.File, body: any) {
+    return await this.uploadLibraryFile(trainerId, undefined, file, body);
   }
 
   async createMaterial(trainerId: string, data: any) {
@@ -1052,39 +2286,23 @@ export class TrainerService {
     const created = await this.prisma.learningMaterial.create({
       data: {
         title: data.title,
-        courseId: course?.id || null, // Optional, can be null for direct library upload
-        category: data.category || data.type || 'Manual',
+        courseId: course?.id || null,
+        uploaderId: trainerId,
+        collection: MaterialCollection.TRAINER_LIBRARY,
+        category: data.category || data.type || 'Documents',
         fileFormat: data.format || 'PDF',
         fileSize: data.size || '3.0 MB',
         fileUrl: data.url || `/uploads/materials/${data.title.toLowerCase().replace(/\s+/g, '-')}`,
         downloads: 0,
       },
-      include: { course: true },
+      include: { course: true, module: true },
     });
 
-    return {
-      id: created.id,
-      title: created.title,
-      type: created.category.toLowerCase(),
-      course: created.course?.title || 'Trainer Course Library',
-      size: created.fileSize,
-      downloadsCount: 0,
-      uploadDate: created.createdAt.toISOString().split('T')[0],
-      status: 'Active',
-      description: data.description || '',
-      url: created.fileUrl,
-      format: created.fileFormat,
-      version: data.version || 'v1.0',
-      tags: data.tags || ['Library', 'Training'],
-    };
+    return this.formatLibraryItem(created);
   }
 
   async deleteMaterial(trainerId: string, id: string) {
-    const material = await this.prisma.learningMaterial.findUnique({ where: { id } });
-    if (!material) throw new NotFoundException(`Material ${id} not found`);
-
-    await this.prisma.learningMaterial.delete({ where: { id } });
-    return { success: true, id };
+    return await this.deleteLibraryItem(trainerId, undefined, id);
   }
 
   // 6. Feedback & Reviews

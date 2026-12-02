@@ -1,77 +1,141 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useTraineeData } from '../../context/TraineeDataContext';
-import { TraineeTab } from '../../types';
+import { traineeApi, TraineeAttemptPaper } from '../../services/traineeApi';
 import {
   Clock,
-  ChevronDown,
   Flag,
-  AlertTriangle,
   ShieldAlert,
-  CheckCircle2,
-  X,
+  Loader2,
+  AlertTriangle,
+  ArrowLeft,
 } from 'lucide-react';
 
 interface TraineeTakeAssessmentPageProps {
   assessmentId: string;
   onFinishTest: () => void;
+  onCancel?: () => void;
   showToast: (msg: string) => void;
 }
 
 export const TraineeTakeAssessmentPage: React.FC<TraineeTakeAssessmentPageProps> = ({
   assessmentId,
   onFinishTest,
+  onCancel,
   showToast,
 }) => {
-  const { submitAssessment } = useTraineeData();
+  const { setSelectedResultAssessmentId, refreshTraineeData } = useTraineeData();
 
-  // 20 questions definition
-  const totalQuestions = 20;
-  const [currentQIndex, setCurrentQIndex] = useState(5); // 0-indexed, shows Question 6 of 20
-  const [answers, setAnswers] = useState<Record<number, number>>({
-    0: 1,
-    1: 2,
-    2: 0,
-    3: 3,
-    4: 1,
-    5: 1, // Question 6: Option 2 (Mid-level steering flow)
-  });
+  const [paper, setPaper] = useState<TraineeAttemptPaper | null>(null);
+  const [isLoadingPaper, setIsLoadingPaper] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+
+  const [currentQIndex, setCurrentQIndex] = useState(0);
+  // Map questionId -> { selectedOptionId?, textAnswer? }
+  const [answers, setAnswers] = useState<
+    Record<string, { selectedOptionId?: string; textAnswer?: string }>
+  >({});
   const [flagged, setFlagged] = useState<Record<number, boolean>>({});
-  const [secondsLeft, setSecondsLeft] = useState(1935); // 32 min 15 sec
+  const [secondsLeft, setSecondsLeft] = useState(1800);
+  const [totalDurationSec, setTotalDurationSec] = useState(1800);
   const [tabSwitchWarnings, setTabSwitchWarnings] = useState(0);
   const [showConfirmSubmit, setShowConfirmSubmit] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
   const [warningToast, setWarningToast] = useState<string | null>(null);
+  const hasAutoSubmittedRef = useRef(false);
+
+  // Fetch real assessment paper from DB
+  useEffect(() => {
+    let mounted = true;
+    const load = async () => {
+      setIsLoadingPaper(true);
+      setLoadError(null);
+      try {
+        const data = await traineeApi.getAssessmentForAttempt(assessmentId);
+        if (!mounted) return;
+        setPaper(data);
+        const durSecs = Math.max(60, (data.timeLimitMinutes || 30) * 60);
+        setSecondsLeft(durSecs);
+        setTotalDurationSec(durSecs);
+      } catch (err: any) {
+        if (!mounted) return;
+        setLoadError(err?.message || 'Unable to load this assessment.');
+      } finally {
+        if (mounted) setIsLoadingPaper(false);
+      }
+    };
+    load();
+    return () => {
+      mounted = false;
+    };
+  }, [assessmentId]);
+
+  const handleSubmitTest = async () => {
+    if (!paper || isSubmitting) return;
+    setIsSubmitting(true);
+    try {
+      const timeTakenSec = Math.max(1, totalDurationSec - secondsLeft);
+      const formattedAnswers = paper.questions.map((q) => {
+        const entry = answers[q.id];
+        return {
+          questionId: q.id,
+          selectedOptionId: entry?.selectedOptionId || null,
+          textAnswer: entry?.textAnswer || null,
+        };
+      });
+
+      await traineeApi.submitAssessment(paper.id, {
+        answers: formattedAnswers,
+        timeTakenSec,
+        tabSwitchCount: tabSwitchWarnings,
+      });
+
+      setSelectedResultAssessmentId(paper.id);
+      await refreshTraineeData();
+      showToast('Assessment submitted and evaluated successfully!');
+      onFinishTest();
+    } catch (err: any) {
+      showToast(err?.message || 'Failed to submit assessment. Please retry.');
+      setShowConfirmSubmit(false);
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
 
   // Countdown timer
   useEffect(() => {
+    if (!paper || isLoadingPaper || loadError) return;
     const timer = setInterval(() => {
       setSecondsLeft((prev) => {
         if (prev <= 1) {
           clearInterval(timer);
-          handleSubmitTest();
+          if (!hasAutoSubmittedRef.current) {
+            hasAutoSubmittedRef.current = true;
+            handleSubmitTest();
+          }
           return 0;
         }
         return prev - 1;
       });
     }, 1000);
     return () => clearInterval(timer);
-  }, []);
+  }, [paper, isLoadingPaper, loadError]);
 
-  // Secure mode: Tab switch detection
+  // Tab switch monitoring
   useEffect(() => {
+    if (!paper?.detectTabSwitching) return;
     const handleVisibilityChange = () => {
       if (document.hidden) {
         setTabSwitchWarnings((prev) => prev + 1);
-        setWarningToast('Tab switch detected! IMD Secure Mode monitors all focus changes.');
+        setWarningToast('Tab switch detected! Assessment focus changes are logged.');
       }
     };
     document.addEventListener('visibilitychange', handleVisibilityChange);
     return () => document.removeEventListener('visibilitychange', handleVisibilityChange);
-  }, []);
+  }, [paper?.detectTabSwitching]);
 
-  // Secure mode: Block copy/paste
   const handleCopyPaste = (e: React.ClipboardEvent) => {
     e.preventDefault();
-    setWarningToast('Copying question content is disabled during secure examination.');
+    setWarningToast('Copying question content is disabled during the examination.');
   };
 
   const formatTimer = (totalSecs: number) => {
@@ -80,70 +144,54 @@ export const TraineeTakeAssessmentPage: React.FC<TraineeTakeAssessmentPageProps>
     return `${mins}:${secs < 10 ? '0' : ''}${secs}`;
   };
 
-  const questions = [
-    {
-      prompt: 'What constitutes the primary thermodynamic reservoir for cyclogenesis over the Bay of Bengal?',
-      options: ['Mixed layer ocean heat content', 'Middle tropospheric dry air', 'Sea surface salinity', 'Trade inversion depth'],
-    },
-    {
-      prompt: 'Which satellite spectral band is most effective in tracking upper-level moisture troughs steering a cyclone?',
-      options: ['Thermal infrared 10.8 µm', 'Visible 0.65 µm', 'Water vapour 6.7 µm', 'Shortwave infrared 3.9 µm'],
-    },
-    {
-      prompt: 'In Dvorak analysis, a central cold cover (CCC) pattern often indicates:',
-      options: ['Temporary arrest in intensification', 'Rapid deepening into super cyclone', 'Landfall interaction', 'Eye formation'],
-    },
-    {
-      prompt: 'Which Doppler radar product provides instantaneous radial velocity of the cyclonic eyewall?',
-      options: ['Reflectivity (Z)', 'Spectrum Width (W)', 'Radial Velocity (V)', 'Differential Reflectivity (ZDR)'],
-    },
-    {
-      prompt: 'What vertical wind shear threshold between 850 hPa and 200 hPa is typically favourable for storm intensification?',
-      options: ['Greater than 35 knots', 'Less than 10-15 knots', 'Exact 25 knots', 'Zero wind shear only'],
-    },
-    {
-      prompt: 'Which factor mainly steers a tropical cyclone track?',
-      options: [
-        'Sea surface temperature',
-        'Mid-level steering flow',
-        'Coastal topography',
-        'Surface roughness',
-      ],
-    },
-  ];
-
-  // Fill remainder up to 20 questions
-  for (let i = 6; i < 20; i++) {
-    questions.push({
-      prompt: `Question ${i + 1}: Regarding operational cyclone track analysis and numerical guidance integration...`,
-      options: [
-        'Ensemble mean trajectory consensus',
-        'High-resolution non-hydrostatic WRF core',
-        'Barotropic track extrapolation model',
-        'Empirical analogue track database',
-      ],
-    });
+  if (isLoadingPaper) {
+    return (
+      <div className="min-h-screen bg-[#f4f6fb] flex items-center justify-center p-6">
+        <div className="bg-white rounded-2xl border border-[#e6e9f2] p-8 text-center space-y-3 max-w-sm w-full">
+          <Loader2 className="w-7 h-7 text-[#1f5eff] animate-spin mx-auto" />
+          <h2 className="text-sm font-bold text-[#1c2333]">Loading Assessment...</h2>
+          <p className="text-xs text-[#5b6478]">Fetching questions and starting your timed session.</p>
+        </div>
+      </div>
+    );
   }
 
-  const currentQ = questions[currentQIndex];
+  if (loadError || !paper || paper.questions.length === 0) {
+    return (
+      <div className="min-h-screen bg-[#f4f6fb] flex items-center justify-center p-6">
+        <div className="bg-white rounded-2xl border border-[#e6e9f2] p-8 text-center space-y-4 max-w-md w-full">
+          <AlertTriangle className="w-8 h-8 text-amber-500 mx-auto" />
+          <h2 className="text-base font-bold text-[#1c2333]">Cannot Start Assessment</h2>
+          <p className="text-xs text-[#5b6478]">
+            {loadError || 'This assessment currently has no published questions.'}
+          </p>
+          <button
+            type="button"
+            onClick={() => (onCancel ? onCancel() : onFinishTest())}
+            className="px-4 py-2 rounded-xl bg-[#1f5eff] text-white text-xs font-semibold cursor-pointer inline-flex items-center gap-1.5"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            <span>Back to Assessments</span>
+          </button>
+        </div>
+      </div>
+    );
+  }
 
-  const handleSelectOption = (optIndex: number) => {
-    setAnswers((prev) => ({ ...prev, [currentQIndex]: optIndex }));
-  };
+  const totalQuestions = paper.questions.length;
+  const currentQ = paper.questions[currentQIndex] || paper.questions[0];
+  const currentAnswer = answers[currentQ.id] || {};
+
+  const answeredCount = paper.questions.filter((q) => {
+    const a = answers[q.id];
+    return Boolean(a?.selectedOptionId || a?.textAnswer?.trim());
+  }).length;
+  const notVisitedCount = totalQuestions - answeredCount;
 
   const toggleFlag = () => {
     setFlagged((prev) => ({ ...prev, [currentQIndex]: !prev[currentQIndex] }));
     showToast(flagged[currentQIndex] ? 'Flag removed' : 'Question flagged for review');
   };
-
-  const handleSubmitTest = () => {
-    submitAssessment('asmt-1', 76, 32);
-    showToast('Assessment submitted successfully!');
-    onFinishTest();
-  };
-
-  const answeredCount = Object.keys(answers).length;
-  const notVisitedCount = totalQuestions - answeredCount;
 
   return (
     <div
@@ -151,96 +199,142 @@ export const TraineeTakeAssessmentPage: React.FC<TraineeTakeAssessmentPageProps>
       onCut={handleCopyPaste}
       className="min-h-screen bg-[#f4f6fb] text-[#1c2333] select-none font-sans antialiased flex flex-col justify-between"
     >
-      {/* Top Header matching 12-take-assessment */}
+      {/* Top Header */}
       <header className="bg-white border-b border-[#e6e9f2] px-6 py-4 sticky top-0 z-20 shadow-2xs">
         <div className="max-w-7xl mx-auto flex items-center justify-between">
           <div>
-            <h1 className="text-base sm:text-lg font-bold text-[#1c2333]">
-              Cyclone Track mid-term
-            </h1>
+            <h1 className="text-base sm:text-lg font-bold text-[#1c2333]">{paper.title}</h1>
             <p className="text-xs text-[#5b6478] mt-0.5">
-              Secure mode · Question {currentQIndex + 1} of {totalQuestions}
+              {paper.courseTitle} · Question {currentQIndex + 1} of {totalQuestions}
             </p>
           </div>
 
           <div className="flex items-center gap-3">
-            {/* Countdown Timer */}
             <div className="px-3.5 py-1.5 rounded-full bg-[#fff1e0] text-[#b45309] font-bold text-xs sm:text-sm flex items-center gap-1.5 border border-amber-200 shadow-2xs">
               <Clock className="w-4 h-4 text-[#b45309]" />
               <span>{formatTimer(secondsLeft)} left</span>
             </div>
 
-            {/* Language dropdown */}
-            <div className="relative hidden sm:block">
+            {onCancel && (
               <button
                 type="button"
-                className="h-9 px-3 rounded-xl bg-white border border-[#e6e9f2] text-xs font-semibold text-[#1c2333] flex items-center gap-1"
+                onClick={onCancel}
+                className="h-9 px-3 rounded-xl bg-white border border-[#e6e9f2] text-xs font-semibold text-[#5b6478] hover:text-[#1c2333] cursor-pointer"
               >
-                <span>English</span>
-                <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
+                Exit
               </button>
-            </div>
+            )}
           </div>
         </div>
       </header>
 
-      {/* Tab switch warning alert */}
-      {tabSwitchWarnings > 0 && (
+      {(tabSwitchWarnings > 0 || warningToast) && (
         <div className="bg-[#fde8ea] border-b border-[#b91c1c]/20 px-6 py-2.5 text-xs text-[#b91c1c] font-semibold flex items-center justify-center gap-2">
           <ShieldAlert className="w-4 h-4 shrink-0" />
           <span>
-            Notice: {tabSwitchWarnings} tab focus switch(es) recorded. Examination session is audited.
+            {warningToast ||
+              `Notice: ${tabSwitchWarnings} tab focus switch(es) recorded. Examination session is audited.`}
           </span>
         </div>
       )}
 
-      {/* Main Content Area */}
+      {/* Main Content */}
       <main className="max-w-7xl mx-auto p-4 sm:p-6 lg:p-8 flex-1 w-full">
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-          {/* Left Question Card (2 cols) matching 12-take-assessment */}
+          {/* Question Card */}
           <div className="lg:col-span-2 p-6 sm:p-8 rounded-[14px] bg-white border border-[#e6e9f2] shadow-2xs flex flex-col justify-between space-y-6">
             <div className="space-y-4">
-              <span className="text-[11px] font-bold tracking-wider text-[#5b6478] uppercase block">
-                QUESTION {currentQIndex + 1}
-              </span>
+              <div className="flex items-center justify-between text-[11px] font-bold tracking-wider text-[#5b6478] uppercase">
+                <span>
+                  QUESTION {currentQIndex + 1} · {currentQ.type.replace('_', ' ')}
+                </span>
+                <span className="font-mono text-[#1f5eff]">{currentQ.points} marks</span>
+              </div>
+
               <h2 className="text-base sm:text-lg font-bold text-[#1c2333] leading-snug">
                 {currentQ.prompt}
               </h2>
 
-              {/* Radio Options */}
-              <div className="space-y-3 pt-2">
-                {currentQ.options.map((opt, optIdx) => {
-                  const isSelected = answers[currentQIndex] === optIdx;
-                  return (
-                    <button
-                      key={optIdx}
-                      type="button"
-                      onClick={() => handleSelectOption(optIdx)}
-                      className={`w-full p-4 rounded-xl text-left text-xs sm:text-sm font-medium transition-all flex items-center gap-3.5 cursor-pointer border ${
-                        isSelected
-                          ? 'border-[#1f5eff] bg-[#e8efff]/30 text-[#1c2333] shadow-xs'
-                          : 'border-[#e6e9f2] hover:border-slate-300 text-slate-800 bg-white'
-                      }`}
-                    >
-                      <span
-                        className={`w-5 h-5 rounded-full border flex items-center justify-center shrink-0 ${
+              {/* MCQ / TRUE_FALSE */}
+              {(currentQ.type === 'MCQ' ||
+                currentQ.type === 'TRUE_FALSE' ||
+                currentQ.type === 'MULTI_SELECT') && (
+                <div className="space-y-3 pt-2">
+                  {currentQ.options.map((opt) => {
+                    const isSelected = currentAnswer.selectedOptionId === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() =>
+                          setAnswers((prev) => ({
+                            ...prev,
+                            [currentQ.id]: { selectedOptionId: opt.id },
+                          }))
+                        }
+                        className={`w-full p-4 rounded-xl text-left text-xs sm:text-sm font-medium transition-all flex items-center gap-3.5 cursor-pointer border ${
                           isSelected
-                            ? 'border-[#1f5eff] bg-white'
-                            : 'border-slate-300'
+                            ? 'border-[#1f5eff] bg-[#e8efff]/30 text-[#1c2333] shadow-xs'
+                            : 'border-[#e6e9f2] hover:border-slate-300 text-slate-800 bg-white'
                         }`}
                       >
-                        {isSelected && (
-                          <span className="w-2.5 h-2.5 rounded-full bg-[#1f5eff]" />
-                        )}
-                      </span>
-                      <span>{opt}</span>
-                    </button>
-                  );
-                })}
-              </div>
+                        <span
+                          className={`w-5 h-5 rounded-full border flex items-center justify-center shrink-0 ${
+                            isSelected ? 'border-[#1f5eff] bg-white' : 'border-slate-300'
+                          }`}
+                        >
+                          {isSelected && <span className="w-2.5 h-2.5 rounded-full bg-[#1f5eff]" />}
+                        </span>
+                        <span>{opt.text}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              {/* SHORT_ANSWER */}
+              {currentQ.type === 'SHORT_ANSWER' && (
+                <div className="pt-2">
+                  <label className="block text-xs font-semibold text-[#5b6478] mb-1.5">
+                    Your Short Answer
+                  </label>
+                  <input
+                    type="text"
+                    value={currentAnswer.textAnswer || ''}
+                    onChange={(e) =>
+                      setAnswers((prev) => ({
+                        ...prev,
+                        [currentQ.id]: { textAnswer: e.target.value },
+                      }))
+                    }
+                    placeholder="Type a concise answer..."
+                    className="w-full px-4 py-3 rounded-xl border border-[#e6e9f2] text-sm focus:outline-hidden focus:border-[#1f5eff] select-text"
+                  />
+                </div>
+              )}
+
+              {/* DESCRIPTIVE */}
+              {currentQ.type === 'DESCRIPTIVE' && (
+                <div className="pt-2">
+                  <label className="block text-xs font-semibold text-[#5b6478] mb-1.5">
+                    Your Detailed Response
+                  </label>
+                  <textarea
+                    rows={6}
+                    value={currentAnswer.textAnswer || ''}
+                    onChange={(e) =>
+                      setAnswers((prev) => ({
+                        ...prev,
+                        [currentQ.id]: { textAnswer: e.target.value },
+                      }))
+                    }
+                    placeholder="Write your comprehensive response here..."
+                    className="w-full px-4 py-3 rounded-xl border border-[#e6e9f2] text-sm focus:outline-hidden focus:border-[#1f5eff] select-text"
+                  />
+                </div>
+              )}
             </div>
 
-            {/* Bottom Actions Row */}
             <div className="pt-6 border-t border-slate-100 flex items-center justify-between">
               <button
                 type="button"
@@ -267,9 +361,7 @@ export const TraineeTakeAssessmentPage: React.FC<TraineeTakeAssessmentPageProps>
                 <button
                   type="button"
                   disabled={currentQIndex === totalQuestions - 1}
-                  onClick={() =>
-                    setCurrentQIndex((prev) => Math.min(totalQuestions - 1, prev + 1))
-                  }
+                  onClick={() => setCurrentQIndex((prev) => Math.min(totalQuestions - 1, prev + 1))}
                   className="h-10 px-5 rounded-xl bg-[#1f5eff] hover:bg-blue-600 disabled:opacity-40 text-white text-xs font-semibold transition-colors cursor-pointer shadow-xs"
                 >
                   Next
@@ -278,18 +370,16 @@ export const TraineeTakeAssessmentPage: React.FC<TraineeTakeAssessmentPageProps>
             </div>
           </div>
 
-          {/* Right Question Navigator Card matching 12-take-assessment */}
+          {/* Right Question Navigator */}
           <div className="p-6 rounded-[14px] bg-white border border-[#e6e9f2] shadow-2xs space-y-5">
             <div>
-              <h3 className="text-sm font-bold text-[#1c2333]">
-                Question navigator
-              </h3>
+              <h3 className="text-sm font-bold text-[#1c2333]">Question navigator</h3>
             </div>
 
-            {/* 1 to 20 Grid (4 columns x 5 rows) */}
             <div className="grid grid-cols-5 gap-2.5">
-              {Array.from({ length: totalQuestions }, (_, i) => {
-                const isAnswered = answers[i] !== undefined;
+              {paper.questions.map((q, i) => {
+                const a = answers[q.id];
+                const isAnswered = Boolean(a?.selectedOptionId || a?.textAnswer?.trim());
                 const isCurrent = i === currentQIndex;
                 const isFlagged = flagged[i];
 
@@ -304,7 +394,7 @@ export const TraineeTakeAssessmentPage: React.FC<TraineeTakeAssessmentPageProps>
 
                 return (
                   <button
-                    key={i}
+                    key={q.id}
                     type="button"
                     onClick={() => setCurrentQIndex(i)}
                     className={`h-10 rounded-xl text-xs font-semibold flex items-center justify-center transition-all cursor-pointer relative ${btnStyle}`}
@@ -318,21 +408,20 @@ export const TraineeTakeAssessmentPage: React.FC<TraineeTakeAssessmentPageProps>
               })}
             </div>
 
-            {/* Summary Legend */}
             <div className="text-[11px] text-[#5b6478] pt-2 border-t border-slate-100 flex items-center justify-between">
               <span>Answered {answeredCount}</span>
               <span>·</span>
-              <span>Current 1</span>
+              <span>Current {currentQIndex + 1}</span>
               <span>·</span>
-              <span>Not visited {notVisitedCount}</span>
+              <span>Unanswered {notVisitedCount}</span>
             </div>
 
-            {/* Submit test button */}
             <div className="pt-2">
               <button
                 type="button"
+                disabled={isSubmitting}
                 onClick={() => setShowConfirmSubmit(true)}
-                className="w-full py-3 bg-[#1f5eff] hover:bg-blue-600 text-white rounded-xl font-semibold text-xs sm:text-sm transition-all shadow-xs cursor-pointer"
+                className="w-full py-3 bg-[#1f5eff] hover:bg-blue-600 disabled:opacity-60 text-white rounded-xl font-semibold text-xs sm:text-sm transition-all shadow-xs cursor-pointer"
               >
                 Submit test
               </button>
@@ -344,17 +433,20 @@ export const TraineeTakeAssessmentPage: React.FC<TraineeTakeAssessmentPageProps>
       {/* Confirmation Modal */}
       {showConfirmSubmit && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-xs">
-          <div className="w-full max-w-md bg-white rounded-2xl shadow-2xl border border-slate-200 p-6 animate-in zoom-in-95 duration-150">
-            <h3 className="text-base font-bold text-[#1c2333]">
-              Submit examination?
-            </h3>
+          <div className="w-full max-w-md bg-white rounded-2xl shadow-2xl border border-slate-200 p-6">
+            <h3 className="text-base font-bold text-[#1c2333]">Submit examination?</h3>
             <p className="text-xs text-[#5b6478] mt-2 leading-relaxed">
-              You have answered <strong className="text-slate-900">{answeredCount} of {totalQuestions}</strong> questions. Once submitted, your score will be computed and your attempt recorded.
+              You have answered{' '}
+              <strong className="text-slate-900">
+                {answeredCount} of {totalQuestions}
+              </strong>{' '}
+              questions. Once submitted, your score will be computed and your attempt recorded.
             </p>
 
             <div className="mt-6 flex items-center justify-end gap-2.5">
               <button
                 type="button"
+                disabled={isSubmitting}
                 onClick={() => setShowConfirmSubmit(false)}
                 className="px-4 py-2 rounded-xl border border-slate-200 hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer"
               >
@@ -362,10 +454,12 @@ export const TraineeTakeAssessmentPage: React.FC<TraineeTakeAssessmentPageProps>
               </button>
               <button
                 type="button"
+                disabled={isSubmitting}
                 onClick={handleSubmitTest}
-                className="px-5 py-2 rounded-xl bg-[#1f5eff] hover:bg-blue-600 text-white text-xs font-semibold cursor-pointer shadow-xs"
+                className="px-5 py-2 rounded-xl bg-[#1f5eff] hover:bg-blue-600 disabled:opacity-60 text-white text-xs font-semibold cursor-pointer shadow-xs flex items-center gap-1.5"
               >
-                Confirm & submit
+                {isSubmitting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                <span>{isSubmitting ? 'Submitting...' : 'Confirm & submit'}</span>
               </button>
             </div>
           </div>

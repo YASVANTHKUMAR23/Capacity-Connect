@@ -436,6 +436,10 @@ export default function App() {
                   setCurrentScreen('trainee-portal');
                   setCurrentTraineeTab('assessment-result');
                 }}
+                onCancel={() => {
+                  setCurrentScreen('trainee-portal');
+                  setCurrentTraineeTab('assessments');
+                }}
                 showToast={showToast}
               />
             ) : currentScreen === 'trainee-portal' ? (
@@ -453,7 +457,14 @@ export default function App() {
                   <TraineeCourseCatalogPage onSelectTab={handleSelectTraineeTab} showToast={showToast} />
                 )}
                 {currentTraineeTab === 'course-detail' && (
-                  <TraineeCourseDetailPage onSelectTab={handleSelectTraineeTab} showToast={showToast} />
+                  <TraineeCourseDetailPage
+                    onSelectTab={handleSelectTraineeTab}
+                    onStartAssessment={(asmtId) => {
+                      setActiveAssessmentId(asmtId);
+                      setCurrentScreen('trainee-take-assessment');
+                    }}
+                    showToast={showToast}
+                  />
                 )}
                 {currentTraineeTab === 'my-courses' && (
                   <TraineeMyCoursesPage onSelectTab={handleSelectTraineeTab} showToast={showToast} />
@@ -475,7 +486,11 @@ export default function App() {
                   />
                 )}
                 {currentTraineeTab === 'assessment-result' && (
-                  <TraineeAssessmentResultPage onSelectTab={handleSelectTraineeTab} showToast={showToast} />
+                  <TraineeAssessmentResultPage
+                    assessmentId={activeAssessmentId}
+                    onSelectTab={handleSelectTraineeTab}
+                    showToast={showToast}
+                  />
                 )}
                 {currentTraineeTab === 'my-competency' && (
                   <TraineeCompetencyPage onSelectTab={handleSelectTraineeTab} showToast={showToast} />

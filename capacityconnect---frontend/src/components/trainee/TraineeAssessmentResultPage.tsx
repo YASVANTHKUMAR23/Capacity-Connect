@@ -1,26 +1,100 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { TraineeTab } from '../../types';
-import { CheckCircle2, XCircle, ArrowLeft, TrendingUp } from 'lucide-react';
+import { useTraineeData } from '../../context/TraineeDataContext';
+import { traineeApi, TraineeAssessmentResultDetail } from '../../services/traineeApi';
+import { Loader2, AlertCircle } from 'lucide-react';
 
 interface TraineeAssessmentResultPageProps {
+  assessmentId?: string;
   onSelectTab: (tab: TraineeTab) => void;
   showToast: (msg: string) => void;
 }
 
 export const TraineeAssessmentResultPage: React.FC<TraineeAssessmentResultPageProps> = ({
+  assessmentId,
   onSelectTab,
   showToast,
 }) => {
+  const { selectedResultAssessmentId, assessments } = useTraineeData();
+  const targetId =
+    selectedResultAssessmentId ||
+    assessmentId ||
+    assessments.find((a) => a.attemptsUsed > 0)?.id;
+
+  const [result, setResult] = useState<TraineeAssessmentResultDetail | null>(null);
+  const [isLoading, setIsLoading] = useState(true);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    let mounted = true;
+    const loadResult = async () => {
+      if (!targetId) {
+        setIsLoading(false);
+        setErrorMsg('No completed assessment selected.');
+        return;
+      }
+      setIsLoading(true);
+      setErrorMsg(null);
+      try {
+        const data = await traineeApi.getAssessmentResult(targetId);
+        if (mounted) setResult(data);
+      } catch (err: any) {
+        if (mounted) setErrorMsg(err?.message || 'Unable to load assessment results.');
+      } finally {
+        if (mounted) setIsLoading(false);
+      }
+    };
+    loadResult();
+    return () => {
+      mounted = false;
+    };
+  }, [targetId]);
+
+  if (isLoading) {
+    return (
+      <div className="max-w-7xl mx-auto py-16 text-center space-y-3">
+        <Loader2 className="w-7 h-7 text-[#1f5eff] animate-spin mx-auto" />
+        <p className="text-xs text-[#5b6478]">Loading evaluation report...</p>
+      </div>
+    );
+  }
+
+  if (errorMsg || !result) {
+    return (
+      <div className="max-w-7xl mx-auto py-12">
+        <div className="bg-white rounded-[14px] border border-[#e6e9f2] p-8 text-center space-y-3">
+          <AlertCircle className="w-8 h-8 text-amber-500 mx-auto" />
+          <h2 className="text-base font-bold text-[#1c2333]">Result Unavailable</h2>
+          <p className="text-xs text-[#5b6478]">{errorMsg || 'Attempt record not found.'}</p>
+          <button
+            type="button"
+            onClick={() => onSelectTab('assessments')}
+            className="h-10 px-4 rounded-xl bg-[#1f5eff] text-white text-xs font-semibold cursor-pointer"
+          >
+            Back to assessments
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  const submittedDateStr = new Date(result.submittedAt).toLocaleDateString('en-IN', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+  });
+  const diffAvg = result.percentage - result.classAvgScore;
+
   return (
     <div className="space-y-6 max-w-7xl mx-auto">
-      {/* Title & Back button matching 13-assessment-result */}
-      <div className="flex items-center justify-between">
+      {/* Title & Back button */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl sm:text-3xl font-bold text-[#1c2333] tracking-tight">
-            Monsoon review test
+            {result.title}
           </h1>
           <p className="text-xs sm:text-sm text-[#5b6478] mt-0.5">
-            Result · submitted 10 Sep
+            {result.courseTitle} · Attempt #{result.attemptNumber} · submitted {submittedDateStr}
           </p>
         </div>
 
@@ -33,122 +107,117 @@ export const TraineeAssessmentResultPage: React.FC<TraineeAssessmentResultPagePr
         </button>
       </div>
 
-      {/* 4 KPI Cards matching 13-assessment-result */}
+      {/* 4 KPI Cards */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        {/* Score */}
         <div className="p-5 rounded-[14px] bg-white border border-[#e6e9f2] shadow-2xs">
           <span className="text-xs font-medium text-[#5b6478] block">Score</span>
           <span className="text-2xl sm:text-3xl font-bold text-[#1c2333] mt-1 block">
-            72%
+            {result.percentage}%
           </span>
-          <span className="text-xs text-[#5b6478] mt-1 block">18 of 25 correct</span>
+          <span className="text-xs text-[#5b6478] mt-1 block">
+            {result.score} / {result.maxScore} marks ({result.correctCount} of {result.totalQuestions} correct)
+          </span>
         </div>
 
-        {/* Result */}
         <div className="p-5 rounded-[14px] bg-white border border-[#e6e9f2] shadow-2xs">
           <span className="text-xs font-medium text-[#5b6478] block">Result</span>
           <span className="text-2xl sm:text-3xl font-bold text-[#1c2333] mt-1 block">
-            Pass
+            {result.gradingStatus === 'PENDING_REVIEW'
+              ? 'Pending'
+              : result.passed
+              ? 'Pass'
+              : 'Fail'}
           </span>
-          <span className="text-xs font-semibold text-[#15803d] mt-1 block">
-            pass mark 50%
+          <span
+            className={`text-xs font-semibold mt-1 block ${
+              result.gradingStatus === 'PENDING_REVIEW'
+                ? 'text-amber-600'
+                : result.passed
+                ? 'text-[#15803d]'
+                : 'text-[#b91c1c]'
+            }`}
+          >
+            {result.gradingStatus === 'PENDING_REVIEW'
+              ? 'Descriptive review pending'
+              : `Pass mark ${result.passMarks} (${result.passPercentage}%)`}
           </span>
         </div>
 
-        {/* Time taken */}
         <div className="p-5 rounded-[14px] bg-white border border-[#e6e9f2] shadow-2xs">
           <span className="text-xs font-medium text-[#5b6478] block">Time taken</span>
           <span className="text-2xl sm:text-3xl font-bold text-[#1c2333] mt-1 block">
-            31 min
+            {result.timeTakenMinutes} min
           </span>
-          <span className="text-xs text-[#5b6478] mt-1 block">of 40 min</span>
+          <span className="text-xs text-[#5b6478] mt-1 block">of {result.timeLimitMinutes} min</span>
         </div>
 
-        {/* Class average */}
         <div className="p-5 rounded-[14px] bg-white border border-[#e6e9f2] shadow-2xs">
           <span className="text-xs font-medium text-[#5b6478] block">Class average</span>
           <span className="text-2xl sm:text-3xl font-bold text-[#1c2333] mt-1 block">
-            66%
+            {result.classAvgScore}%
           </span>
-          <span className="text-xs font-semibold text-[#15803d] mt-1 block">
-            ↗ 6% above average
+          <span
+            className={`text-xs font-semibold mt-1 block ${
+              diffAvg >= 0 ? 'text-[#15803d]' : 'text-[#b45309]'
+            }`}
+          >
+            {diffAvg >= 0 ? `↗ ${diffAvg}% above average` : `↘ ${Math.abs(diffAvg)}% below average`}
           </span>
         </div>
       </div>
 
       {/* Two Column Layout: Answer Review & Weak Topics */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        {/* Left Card: Answer Review (2 cols) */}
         <div className="lg:col-span-2 p-6 rounded-[14px] bg-white border border-[#e6e9f2] shadow-2xs space-y-4">
           <div>
             <h3 className="text-sm font-bold text-[#1c2333]">Answer review</h3>
-            <p className="text-xs text-[#5b6478] mt-0.5">Incorrect answers first</p>
+            <p className="text-xs text-[#5b6478] mt-0.5">
+              Incorrect answers first {!result.canRevealAnswers && '· Answer keys hidden until deadline'}
+            </p>
           </div>
 
           <div className="divide-y divide-slate-100 text-xs sm:text-sm">
-            {/* Q3 */}
-            <div className="py-3.5 flex items-center justify-between gap-4">
-              <div>
-                <p className="font-bold text-[#1c2333]">
-                  Q3 · Centre of a mature cyclone
-                </p>
-                <p className="text-xs text-[#5b6478] mt-0.5">
-                  Your answer: <span className="font-medium text-slate-800">Eye</span>
-                </p>
+            {result.answerReview.map((item) => (
+              <div key={item.questionId} className="py-3.5 flex items-start justify-between gap-4">
+                <div className="space-y-1">
+                  <p className="font-bold text-[#1c2333]">
+                    Q{item.questionNumber} · {item.prompt}
+                  </p>
+                  <p className="text-xs text-[#5b6478]">
+                    Your answer: <span className="font-medium text-slate-800">{item.yourAnswer}</span>
+                  </p>
+                  {result.canRevealAnswers && !item.isCorrect && item.correctAnswer && (
+                    <p className="text-xs text-[#15803d] font-medium">
+                      Correct answer: {item.correctAnswer}
+                    </p>
+                  )}
+                  {item.explanation && result.canRevealAnswers && (
+                    <p className="text-[11px] text-slate-500">{item.explanation}</p>
+                  )}
+                  {item.feedback && (
+                    <p className="text-[11px] text-blue-700">Trainer feedback: {item.feedback}</p>
+                  )}
+                </div>
+                <span
+                  className={`px-3 py-1 rounded-full text-xs font-semibold shrink-0 ${
+                    item.type === 'DESCRIPTIVE' && result.gradingStatus === 'PENDING_REVIEW'
+                      ? 'bg-amber-50 text-amber-700'
+                      : item.isCorrect
+                      ? 'bg-[#e7f7ee] text-[#15803d]'
+                      : 'bg-[#fde8ea] text-[#b91c1c]'
+                  }`}
+                >
+                  {item.type === 'DESCRIPTIVE' && result.gradingStatus === 'PENDING_REVIEW'
+                    ? 'Pending'
+                    : item.isCorrect
+                    ? `Correct (+${item.marksAwarded})`
+                    : 'Wrong'}
+                </span>
               </div>
-              <span className="px-3 py-1 rounded-full text-xs font-semibold bg-[#e7f7ee] text-[#15803d] shrink-0">
-                Correct
-              </span>
-            </div>
-
-            {/* Q6 */}
-            <div className="py-3.5 flex items-center justify-between gap-4">
-              <div>
-                <p className="font-bold text-[#1c2333]">
-                  Q6 · Steering factor
-                </p>
-                <p className="text-xs text-[#5b6478] mt-0.5">
-                  Your answer: <span className="font-medium text-slate-800">Mid-level flow</span>
-                </p>
-              </div>
-              <span className="px-3 py-1 rounded-full text-xs font-semibold bg-[#e7f7ee] text-[#15803d] shrink-0">
-                Correct
-              </span>
-            </div>
-
-            {/* Q9 */}
-            <div className="py-3.5 flex items-center justify-between gap-4">
-              <div>
-                <p className="font-bold text-[#1c2333]">
-                  Q9 · Dvorak T-number 4.5
-                </p>
-                <p className="text-xs text-[#5b6478] mt-0.5">
-                  Your answer: <span className="font-medium text-slate-800">Wrong band</span>
-                </p>
-              </div>
-              <span className="px-3 py-1 rounded-full text-xs font-semibold bg-[#fde8ea] text-[#b91c1c] shrink-0">
-                Wrong
-              </span>
-            </div>
-
-            {/* Q14 */}
-            <div className="py-3.5 flex items-center justify-between gap-4">
-              <div>
-                <p className="font-bold text-[#1c2333]">
-                  Q14 · Radar QC artefacts
-                </p>
-                <p className="text-xs text-[#5b6478] mt-0.5">
-                  Your answer: <span className="font-medium text-slate-800">Ground clutter</span>
-                </p>
-              </div>
-              <span className="px-3 py-1 rounded-full text-xs font-semibold bg-[#fde8ea] text-[#b91c1c] shrink-0">
-                Wrong
-              </span>
-            </div>
+            ))}
           </div>
         </div>
 
-        {/* Right Card: Weak Topics matching 13-assessment-result */}
         <div>
           <div className="p-6 rounded-[14px] bg-white border border-[#e6e9f2] shadow-2xs space-y-4">
             <div>
@@ -156,37 +225,25 @@ export const TraineeAssessmentResultPage: React.FC<TraineeAssessmentResultPagePr
               <p className="text-xs text-[#5b6478] mt-0.5">Where you lost marks</p>
             </div>
 
-            <div className="space-y-3 pt-1">
-              {/* Dvorak intensity */}
-              <div className="p-3.5 rounded-xl border border-[#e6e9f2] flex items-center justify-between">
-                <span className="text-xs font-bold text-[#1c2333]">
-                  Dvorak intensity
-                </span>
-                <span className="px-2.5 py-1 rounded-full text-[11px] font-semibold bg-[#fff1e0] text-[#b45309]">
-                  3 wrong
-                </span>
+            {result.weakTopics.length === 0 ? (
+              <div className="p-4 rounded-xl bg-[#e7f7ee] text-[#15803d] text-xs font-semibold">
+                Excellent work! No weak topics identified on this attempt.
               </div>
-
-              {/* Radar QC artefacts */}
-              <div className="p-3.5 rounded-xl border border-[#e6e9f2] flex items-center justify-between">
-                <span className="text-xs font-bold text-[#1c2333]">
-                  Radar QC artefacts
-                </span>
-                <span className="px-2.5 py-1 rounded-full text-[11px] font-semibold bg-[#fff1e0] text-[#b45309]">
-                  2 wrong
-                </span>
+            ) : (
+              <div className="space-y-3 pt-1">
+                {result.weakTopics.map((wt) => (
+                  <div
+                    key={wt.topic}
+                    className="p-3.5 rounded-xl border border-[#e6e9f2] flex items-center justify-between"
+                  >
+                    <span className="text-xs font-bold text-[#1c2333]">{wt.topic}</span>
+                    <span className="px-2.5 py-1 rounded-full text-[11px] font-semibold bg-[#fff1e0] text-[#b45309]">
+                      {wt.wrongCount} wrong
+                    </span>
+                  </div>
+                ))}
               </div>
-
-              {/* Track extrapolation */}
-              <div className="p-3.5 rounded-xl border border-[#e6e9f2] flex items-center justify-between">
-                <span className="text-xs font-bold text-[#1c2333]">
-                  Track extrapolation
-                </span>
-                <span className="px-2.5 py-1 rounded-full text-[11px] font-semibold bg-[#fff1e0] text-[#b45309]">
-                  2 wrong
-                </span>
-              </div>
-            </div>
+            )}
 
             <div className="pt-2">
               <button

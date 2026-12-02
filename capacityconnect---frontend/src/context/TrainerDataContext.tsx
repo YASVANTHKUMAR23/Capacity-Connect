@@ -5,6 +5,7 @@ import { useUnifiedData, TrainerMonthlyTrend } from './UnifiedDataContext';
 import {
   TrainerCourse,
   TrainerAssessment,
+  AssessmentStatusType,
   TrainerTrainee,
   TrainerMaterial,
   TrainerFeedbackItem,
@@ -54,14 +55,15 @@ interface TrainerDataContextType {
   assessments: TrainerAssessment[];
   selectedAssessmentId: string | null;
   setSelectedAssessmentId: (id: string | null) => void;
-  addAssessment: (
-    assessment: Omit<
-      TrainerAssessment,
-      'id' | 'submissions' | 'submissionRate' | 'passRate' | 'avgScore' | 'avgTimeMins'
-    >,
-  ) => Promise<void>;
+  addAssessment: (assessment: Record<string, any>) => Promise<TrainerAssessment>;
   deleteAssessment: (id: string) => Promise<void>;
-  updateAssessment: (id: string, updates: Partial<TrainerAssessment>) => Promise<void>;
+  updateAssessment: (id: string, updates: Record<string, any>) => Promise<TrainerAssessment>;
+  updateAssessmentStatus: (
+    id: string,
+    status: AssessmentStatusType,
+    extra?: { scheduledAt?: string | null; deadline?: string | null },
+  ) => Promise<TrainerAssessment>;
+  refreshAssessments: () => Promise<void>;
 
   // Trainees
   trainees: TrainerTrainee[];
@@ -263,6 +265,30 @@ export const TrainerDataProvider: React.FC<{ children: React.ReactNode }> = ({ c
     }
   }, [refreshAllData]);
 
+  useEffect(() => {
+    const handleLogin = () => {
+      hasCompletedInitialSyncRef.current = false;
+      setIsLoading(true);
+      void refreshAllData();
+    };
+    const handleLogout = () => {
+      hasCompletedInitialSyncRef.current = false;
+      setIsLoading(false);
+      isFetchingRef.current = false;
+      activeRefreshPromiseRef.current = null;
+    };
+
+    window.addEventListener('cc_auth_login', handleLogin);
+    window.addEventListener('cc_auth_logout', handleLogout);
+    window.addEventListener('cc_session_expired', handleLogout);
+
+    return () => {
+      window.removeEventListener('cc_auth_login', handleLogin);
+      window.removeEventListener('cc_auth_logout', handleLogout);
+      window.removeEventListener('cc_session_expired', handleLogout);
+    };
+  }, [refreshAllData]);
+
   // CRUD Implementations
   const addCourse = async (courseData: Omit<TrainerCourse, 'id' | 'completionRate'>): Promise<TrainerCourse> => {
     try {
@@ -316,15 +342,20 @@ export const TrainerDataProvider: React.FC<{ children: React.ReactNode }> = ({ c
     }
   };
 
-  const addAssessment = async (
-    asmtData: Omit<
-      TrainerAssessment,
-      'id' | 'submissions' | 'submissionRate' | 'passRate' | 'avgScore' | 'avgTimeMins'
-    >,
-  ) => {
+  const refreshAssessments = async () => {
+    try {
+      const fetched = await trainerApi.getAssessments();
+      setAssessments(fetched);
+    } catch (err) {
+      console.error('Failed to refresh assessments:', err);
+    }
+  };
+
+  const addAssessment = async (asmtData: Record<string, any>): Promise<TrainerAssessment> => {
     try {
       const created = await trainerApi.createAssessment(asmtData);
       setAssessments((prev) => [created, ...prev]);
+      return created;
     } catch (err) {
       console.error('Failed to create assessment in DB:', err);
       throw err;
@@ -341,12 +372,28 @@ export const TrainerDataProvider: React.FC<{ children: React.ReactNode }> = ({ c
     }
   };
 
-  const updateAssessment = async (id: string, updates: Partial<TrainerAssessment>) => {
+  const updateAssessment = async (id: string, updates: Record<string, any>): Promise<TrainerAssessment> => {
     try {
-      await trainerApi.updateAssessment(id, updates);
-      setAssessments((prev) => prev.map((a) => (a.id === id ? { ...a, ...updates } : a)));
+      const updated = await trainerApi.updateAssessment(id, updates);
+      setAssessments((prev) => prev.map((a) => (a.id === id ? { ...a, ...updated } : a)));
+      return updated;
     } catch (err) {
       console.error('Failed to update assessment in DB:', err);
+      throw err;
+    }
+  };
+
+  const updateAssessmentStatus = async (
+    id: string,
+    status: AssessmentStatusType,
+    extra?: { scheduledAt?: string | null; deadline?: string | null },
+  ): Promise<TrainerAssessment> => {
+    try {
+      const updated = await trainerApi.updateAssessmentStatus(id, status, extra);
+      setAssessments((prev) => prev.map((a) => (a.id === id ? { ...a, ...updated } : a)));
+      return updated;
+    } catch (err) {
+      console.error('Failed to update assessment status in DB:', err);
       throw err;
     }
   };
@@ -547,6 +594,8 @@ export const TrainerDataProvider: React.FC<{ children: React.ReactNode }> = ({ c
         addAssessment,
         deleteAssessment,
         updateAssessment,
+        updateAssessmentStatus,
+        refreshAssessments,
         trainees,
         selectedTraineeId,
         setSelectedTraineeId,

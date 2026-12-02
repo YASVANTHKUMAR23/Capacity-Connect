@@ -14,6 +14,7 @@ import { AuditModule } from './modules/audit/audit.module';
 import { AdminModule } from './modules/admin/admin.module';
 import { AdminAiModule } from './modules/admin-ai/admin-ai.module';
 import { TrainerModule } from './modules/trainer/trainer.module';
+import { TraineeModule } from './modules/trainee/trainee.module';
 import { GlobalExceptionFilter } from './common/filters/global-exception.filter';
 import { HttpLoggerMiddleware } from './common/middleware/http-logger.middleware';
 
@@ -39,6 +40,7 @@ import { HttpLoggerMiddleware } from './common/middleware/http-logger.middleware
     AdminModule,
     AdminAiModule,
     TrainerModule,
+    TraineeModule,
   ],
   providers: [
     {

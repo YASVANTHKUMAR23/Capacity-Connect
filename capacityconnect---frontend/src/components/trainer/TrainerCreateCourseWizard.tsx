@@ -61,6 +61,7 @@ interface TrainerCreateCourseWizardProps {
   showToast: (msg: string) => void;
   initialCourse?: TrainerCourse | null;
   onCourseUpdated?: (course: TrainerCourse) => Promise<TrainerCourse | void> | void;
+  onPublishComplete?: (status: 'Active' | 'Draft') => void;
 }
 
 interface ResourceItem {
@@ -109,6 +110,7 @@ export const TrainerCreateCourseWizard: React.FC<TrainerCreateCourseWizardProps>
   showToast,
   initialCourse,
   onCourseUpdated,
+  onPublishComplete,
 }) => {
   // Stepper: 1: Basic Details, 2: Course Structure, 3: Review & Publish
   const [currentStep, setCurrentStep] = useState<1 | 2 | 3>(1);
@@ -348,7 +350,7 @@ export const TrainerCreateCourseWizard: React.FC<TrainerCreateCourseWizardProps>
   const [lessonTitle, setLessonTitle] = useState(
     activeLesson?.title || 'Numerical models for track prediction'
   );
-  const [lessonType, setLessonType] = useState<'text' | 'video' | 'quiz' | 'presentation'>(
+  const [lessonType, setLessonType] = useState<'text' | 'video' | 'quiz' | 'presentation' | 'document'>(
     activeLesson?.type || 'text'
   );
   const [lessonHeading, setLessonHeading] = useState(
@@ -380,11 +382,34 @@ export const TrainerCreateCourseWizard: React.FC<TrainerCreateCourseWizardProps>
 
   // Course Save Status State
   const [saveStatus, setSaveStatus] = useState<'idle' | 'unsaved' | 'saving' | 'saved' | 'failed'>('idle');
+  const [publishingStatus, setPublishingStatus] = useState<'Active' | 'Draft' | null>(null);
   const [activeCourseId, setActiveCourseId] = useState<string | null>(initialCourse?.id || null);
 
   // New Module prompt
   const [isAddingModule, setIsAddingModule] = useState(false);
   const [newModuleTitle, setNewModuleTitle] = useState('');
+
+  // Step 1 Objective & Tag Helpers
+  const handleAddObjective = () => {
+    if (!newObjective.trim()) return;
+    setLearningObjectives((prev) => [...prev, newObjective.trim()]);
+    setNewObjective('');
+    setIsAddingObjective(false);
+  };
+
+  const handleAddTag = () => {
+    const trimmed = newTagInput.trim();
+    if (!trimmed) return;
+    if (!tags.includes(trimmed)) {
+      setTags((prev) => [...prev, trimmed]);
+    }
+    setNewTagInput('');
+    setIsAddingTag(false);
+  };
+
+  const handleRemoveTag = (tagToRemove: string) => {
+    setTags((prev) => prev.filter((t) => t !== tagToRemove));
+  };
 
   // Switch active lesson
   const handleSelectLesson = (moduleId: string, lesson: LessonItem) => {
@@ -695,9 +720,56 @@ export const TrainerCreateCourseWizard: React.FC<TrainerCreateCourseWizardProps>
     }
   };
 
-  // Centralized Save Course Editor Action
+  // Build shared course payload from current wizard state
+  const buildCoursePayload = (targetStatus: 'Active' | 'Draft' | 'Inactive'): TrainerCourse => {
+    const courseIdToUse = activeCourseId || initialCourse?.id;
+    return {
+      id: courseIdToUse || `tc-${Date.now()}`,
+      code: initialCourse?.code || `MET-${Math.floor(100 + Math.random() * 900)}`,
+      title: courseTitle,
+      category: courseCategory,
+      enrolled: initialCourse?.enrolled || 0,
+      completed: initialCourse?.completed || 0,
+      completionRate: initialCourse?.completionRate || (targetStatus === 'Active' ? 100 : 45),
+      rating: initialCourse?.rating || 5.0,
+      status: targetStatus,
+      lastUpdated: 'Just now',
+      description: shortDescription,
+      level: courseLevel,
+      duration: durationHours,
+      modulesCount: modules.length,
+      modules: modules.map((m) => ({
+        id: m.id,
+        title: `${m.code}: ${m.title}`,
+        description: `Comprehensive operational curriculum module covering ${m.title}.`,
+        duration: '4 hrs',
+        status: targetStatus === 'Active' ? 'Published' : 'Draft',
+        lessons: m.lessons.map((l) => ({
+          id: l.id,
+          title: l.title,
+          type: (l.type === 'presentation' ? 'presentation' : l.type === 'quiz' ? 'quiz' : l.type === 'video' ? 'video' : 'document') as any,
+          duration: l.duration,
+          contentHeading: l.contentHeading || l.title,
+          contentBody: l.contentBody || '',
+          blocks: l.blocks || [],
+          keyTakeaways: l.keyTakeaways || [],
+          takeawaysItems: l.takeawaysItems || [],
+          takeawayCards: l.takeawayCards || [],
+          quizConfig: l.quizConfig,
+          resources: l.resources || [],
+          videoUrl: l.videoUrl,
+          presentationUrl: l.presentationUrl,
+          presentationFileName: l.presentationFileName,
+          documentUrl: l.documentUrl,
+          documentFileName: l.documentFileName,
+        })),
+      })),
+    };
+  };
+
+  // Centralized Save Course Editor Action (keeps user in editor)
   const handleSaveCourseEditor = async () => {
-    if (saveStatus === 'saving') return;
+    if (saveStatus === 'saving' || publishingStatus !== null) return;
     if (!courseTitle.trim()) {
       showToast('Course title is required.');
       return;
@@ -706,48 +778,7 @@ export const TrainerCreateCourseWizard: React.FC<TrainerCreateCourseWizardProps>
     setSaveStatus('saving');
     try {
       const courseIdToUse = activeCourseId || initialCourse?.id;
-      const finalCourseObj: TrainerCourse = {
-        id: courseIdToUse || `tc-${Date.now()}`,
-        code: initialCourse?.code || `MET-${Math.floor(100 + Math.random() * 900)}`,
-        title: courseTitle,
-        category: courseCategory,
-        enrolled: initialCourse?.enrolled || 0,
-        completed: initialCourse?.completed || 0,
-        completionRate: initialCourse?.completionRate || 45,
-        rating: initialCourse?.rating || 5.0,
-        status: initialCourse?.status || 'Draft',
-        lastUpdated: 'Just now',
-        description: shortDescription,
-        level: courseLevel,
-        duration: durationHours,
-        modulesCount: modules.length,
-        modules: modules.map((m) => ({
-          id: m.id,
-          title: `${m.code}: ${m.title}`,
-          description: `Comprehensive operational curriculum module covering ${m.title}.`,
-          duration: '4 hrs',
-          status: 'Published',
-          lessons: m.lessons.map((l) => ({
-            id: l.id,
-            title: l.title,
-            type: (l.type === 'presentation' ? 'presentation' : l.type === 'quiz' ? 'quiz' : l.type === 'video' ? 'video' : 'document') as any,
-            duration: l.duration,
-            contentHeading: l.contentHeading || l.title,
-            contentBody: l.contentBody || '',
-            blocks: l.blocks || [],
-            keyTakeaways: l.keyTakeaways || [],
-            takeawaysItems: l.takeawaysItems || [],
-            takeawayCards: l.takeawayCards || [],
-            quizConfig: l.quizConfig,
-            resources: l.resources || [],
-            videoUrl: l.videoUrl,
-            presentationUrl: l.presentationUrl,
-            presentationFileName: l.presentationFileName,
-            documentUrl: l.documentUrl,
-            documentFileName: l.documentFileName,
-          })),
-        })),
-      };
+      const finalCourseObj = buildCoursePayload(initialCourse?.status || 'Draft');
 
       if (courseIdToUse && onCourseUpdated) {
         const result = await onCourseUpdated(finalCourseObj);
@@ -773,63 +804,47 @@ export const TrainerCreateCourseWizard: React.FC<TrainerCreateCourseWizardProps>
     }
   };
 
-  // Save Final Course
+  // Save Final Course (Publish to Portal / Save as Draft Only) and navigate back
   const handlePublishCourse = async (status: 'Active' | 'Draft') => {
-    const courseIdToUse = activeCourseId || initialCourse?.id;
-    const finalCourseObj: TrainerCourse = {
-      id: courseIdToUse || `tc-${Date.now()}`,
-      code: initialCourse?.code || `MET-${Math.floor(100 + Math.random() * 900)}`,
-      title: courseTitle,
-      category: courseCategory,
-      enrolled: initialCourse?.enrolled || 0,
-      completed: initialCourse?.completed || 0,
-      completionRate: initialCourse?.completionRate || (status === 'Active' ? 100 : 45),
-      rating: initialCourse?.rating || 5.0,
-      status: status,
-      lastUpdated: 'Just now',
-      description: shortDescription,
-      level: courseLevel,
-      duration: durationHours,
-      modulesCount: modules.length,
-      modules: modules.map((m) => ({
-        id: m.id,
-        title: `${m.code}: ${m.title}`,
-        description: `Comprehensive operational curriculum module covering ${m.title}.`,
-        duration: '4 hrs',
-        status: status === 'Active' ? 'Published' : 'Draft',
-        lessons: m.lessons.map((l) => ({
-          id: l.id,
-          title: l.title,
-          type: (l.type === 'presentation' ? 'presentation' : l.type === 'quiz' ? 'quiz' : l.type === 'video' ? 'video' : 'document') as any,
-          duration: l.duration,
-          contentHeading: l.contentHeading || l.title,
-          contentBody: l.contentBody || '',
-          blocks: l.blocks || [],
-          keyTakeaways: l.keyTakeaways || [],
-          takeawaysItems: l.takeawaysItems || [],
-          takeawayCards: l.takeawayCards || [],
-          quizConfig: l.quizConfig,
-          resources: l.resources || [],
-          videoUrl: l.videoUrl,
-          presentationUrl: l.presentationUrl,
-          presentationFileName: l.presentationFileName,
-          documentUrl: l.documentUrl,
-          documentFileName: l.documentFileName,
-        })),
-      })),
-    };
-
-    if (courseIdToUse && onCourseUpdated) {
-      await onCourseUpdated(finalCourseObj);
-    } else {
-      await onCourseCreated(finalCourseObj);
+    if (publishingStatus !== null || saveStatus === 'saving') return;
+    if (!courseTitle.trim()) {
+      showToast('Please provide a course title.');
+      return;
     }
 
-    showToast(
-      status === 'Active'
-        ? `Course "${courseTitle}" published successfully to the portal!`
-        : `Course "${courseTitle}" saved as Draft.`
-    );
+    setPublishingStatus(status);
+    try {
+      const courseIdToUse = activeCourseId || initialCourse?.id;
+      const finalCourseObj = buildCoursePayload(status);
+
+      if (courseIdToUse && onCourseUpdated) {
+        const result = await onCourseUpdated(finalCourseObj);
+        if (result && (result as any).id) {
+          setActiveCourseId((result as any).id);
+        }
+      } else if (onCourseCreated) {
+        const result = await onCourseCreated(finalCourseObj);
+        if (result && (result as any).id) {
+          setActiveCourseId((result as any).id);
+        }
+      }
+
+      showToast(
+        status === 'Active'
+          ? `Course "${courseTitle}" published successfully to the portal!`
+          : `Course "${courseTitle}" saved as Draft.`
+      );
+      onPublishComplete?.(status);
+    } catch (err) {
+      console.error('Failed to finalize course:', err);
+      showToast(
+        status === 'Active'
+          ? 'Failed to publish course. Please try again.'
+          : 'Failed to save draft. Please try again.'
+      );
+    } finally {
+      setPublishingStatus(null);
+    }
   };
 
   return (
@@ -1359,9 +1374,21 @@ export const TrainerCreateCourseWizard: React.FC<TrainerCreateCourseWizardProps>
             <button
               type="button"
               onClick={() => handlePublishCourse('Draft')}
-              className="px-5 py-2.5 bg-white border border-slate-200/90 hover:bg-slate-50 text-slate-700 rounded-xl text-xs sm:text-sm font-semibold transition-all shadow-xs cursor-pointer"
+              disabled={publishingStatus !== null || saveStatus === 'saving'}
+              className={`px-5 py-2.5 bg-white border border-slate-200/90 text-slate-700 rounded-xl text-xs sm:text-sm font-semibold transition-all shadow-xs flex items-center gap-2 ${
+                publishingStatus !== null || saveStatus === 'saving'
+                  ? 'opacity-65 cursor-not-allowed'
+                  : 'hover:bg-slate-50 cursor-pointer'
+              }`}
             >
-              Save as Draft
+              {publishingStatus === 'Draft' ? (
+                <>
+                  <Loader2 className="w-4 h-4 text-slate-600 animate-spin" />
+                  <span>Saving as Draft...</span>
+                </>
+              ) : (
+                <span>Save as Draft</span>
+              )}
             </button>
             <button
               type="button"
@@ -2254,18 +2281,44 @@ export const TrainerCreateCourseWizard: React.FC<TrainerCreateCourseWizardProps>
                   <button
                     type="button"
                     onClick={() => handlePublishCourse('Active')}
-                    className="w-full py-3 bg-blue-600 hover:bg-blue-700 active:bg-blue-800 text-white rounded-xl text-sm font-bold shadow-md transition-all flex items-center justify-center gap-2 cursor-pointer"
+                    disabled={publishingStatus !== null || saveStatus === 'saving'}
+                    className={`w-full py-3 bg-blue-600 text-white rounded-xl text-sm font-bold shadow-md transition-all flex items-center justify-center gap-2 ${
+                      publishingStatus !== null || saveStatus === 'saving'
+                        ? 'opacity-75 cursor-not-allowed'
+                        : 'hover:bg-blue-700 active:bg-blue-800 cursor-pointer'
+                    }`}
                   >
-                    <Send className="w-4 h-4" />
-                    <span>Publish Course to Portal</span>
+                    {publishingStatus === 'Active' ? (
+                      <>
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                        <span>Publishing Course...</span>
+                      </>
+                    ) : (
+                      <>
+                        <Send className="w-4 h-4" />
+                        <span>Publish Course to Portal</span>
+                      </>
+                    )}
                   </button>
 
                   <button
                     type="button"
                     onClick={() => handlePublishCourse('Draft')}
-                    className="w-full py-2.5 bg-white border border-slate-200/90 hover:bg-slate-50 text-slate-700 rounded-xl text-xs font-semibold shadow-xs transition-all cursor-pointer"
+                    disabled={publishingStatus !== null || saveStatus === 'saving'}
+                    className={`w-full py-2.5 bg-white border border-slate-200/90 text-slate-700 rounded-xl text-xs font-semibold shadow-xs transition-all flex items-center justify-center gap-2 ${
+                      publishingStatus !== null || saveStatus === 'saving'
+                        ? 'opacity-75 cursor-not-allowed'
+                        : 'hover:bg-slate-50 cursor-pointer'
+                    }`}
                   >
-                    Save as Draft Only
+                    {publishingStatus === 'Draft' ? (
+                      <>
+                        <Loader2 className="w-3.5 h-3.5 text-slate-600 animate-spin" />
+                        <span>Saving as Draft...</span>
+                      </>
+                    ) : (
+                      <span>Save as Draft Only</span>
+                    )}
                   </button>
                 </div>
               </div>

@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState } from 'react';
+import React, { createContext, useContext, useState, useCallback, useEffect } from 'react';
 import {
   TraineeCourseItem,
   TraineeAssessmentItem,
@@ -11,6 +11,8 @@ import {
   TraineeProfileData,
 } from '../types';
 import { useUnifiedData, TraineeMonthlyProgressItem, TraineeWeeklyEngagementItem } from './UnifiedDataContext';
+import { traineeApi } from '../services/traineeApi';
+import { getAccessToken } from '../services/authApi';
 
 export interface ChatMessage {
   id: string;
@@ -25,9 +27,12 @@ interface TraineeDataContextType {
   profile: TraineeProfileData;
   updateProfile: (updated: Partial<TraineeProfileData>) => void;
   courses: TraineeCourseItem[];
-  enrollCourse: (courseId: string) => void;
+  enrollCourse: (courseId: string) => Promise<void>;
   updateCourseProgress: (courseId: string, progress: number, nextMod?: string) => void;
   assessments: TraineeAssessmentItem[];
+  selectedResultAssessmentId: string | null;
+  setSelectedResultAssessmentId: (id: string | null) => void;
+  refreshTraineeData: () => Promise<void>;
   submitAssessment: (assessmentId: string, score: number, timeTaken: number) => void;
   competencies: TraineeSubjectCompetency[];
   mentors: TraineeMentorItem[];
@@ -69,13 +74,63 @@ export const TraineeDataProvider: React.FC<{ children: React.ReactNode }> = ({ c
   const [isChatbotOpen, setIsChatbotOpen] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
 
-  React.useEffect(() => {
-    // Initial sync / load simulation to allow skeleton components to render smoothly on mount
-    const timer = setTimeout(() => {
+  const [selectedResultAssessmentId, setSelectedResultAssessmentId] = useState<string | null>(null);
+
+  const refreshTraineeData = useCallback(async () => {
+    const token = getAccessToken();
+    if (!token) {
       setIsLoading(false);
-    }, 150);
-    return () => clearTimeout(timer);
+      return;
+    }
+
+    try {
+      const [coursesRes, assessmentsRes] = await Promise.allSettled([
+        traineeApi.getCourses(),
+        traineeApi.getAssessments(),
+      ]);
+
+      if (coursesRes.status === 'fulfilled' && Array.isArray(coursesRes.value) && coursesRes.value.length > 0) {
+        setCourses(coursesRes.value);
+      }
+      if (assessmentsRes.status === 'fulfilled' && Array.isArray(assessmentsRes.value)) {
+        setAssessments(assessmentsRes.value);
+        if (assessmentsRes.value.length > 0) {
+          const completed = assessmentsRes.value.find((a) => a.attemptsUsed > 0);
+          if (completed) {
+            setSelectedResultAssessmentId((prev) => prev || completed.id);
+          }
+        }
+      }
+    } catch (err) {
+      console.error('[TraineeDataContext] Failed to synchronize data:', err);
+    } finally {
+      setIsLoading(false);
+    }
   }, []);
+
+  useEffect(() => {
+    refreshTraineeData();
+
+    const handleLogin = () => {
+      setIsLoading(true);
+      void refreshTraineeData();
+    };
+    const handleLogout = () => {
+      setAssessments([]);
+      setSelectedResultAssessmentId(null);
+      setIsLoading(false);
+    };
+
+    window.addEventListener('cc_auth_login', handleLogin);
+    window.addEventListener('cc_auth_logout', handleLogout);
+    window.addEventListener('cc_session_expired', handleLogout);
+
+    return () => {
+      window.removeEventListener('cc_auth_login', handleLogin);
+      window.removeEventListener('cc_auth_logout', handleLogout);
+      window.removeEventListener('cc_session_expired', handleLogout);
+    };
+  }, [refreshTraineeData]);
 
   const [profile, setProfile] = useState<TraineeProfileData>({
     name: 'Asha Verma',
@@ -258,7 +313,14 @@ export const TraineeDataProvider: React.FC<{ children: React.ReactNode }> = ({ c
     },
   ]);
 
-  const enrollCourse = (courseId: string) => {
+  const enrollCourse = async (courseId: string) => {
+    try {
+      if (getAccessToken()) {
+        await traineeApi.enrollCourse(courseId);
+      }
+    } catch (err) {
+      console.error('Failed to persist course enrollment:', err);
+    }
     setCourses((prev) =>
       prev.map((c) =>
         c.id === courseId
@@ -267,6 +329,7 @@ export const TraineeDataProvider: React.FC<{ children: React.ReactNode }> = ({ c
       )
     );
     unified.enrollInCourse(courseId);
+    await refreshTraineeData();
   };
 
   const updateCourseProgress = (courseId: string, progress: number, nextMod?: string) => {
@@ -314,67 +377,7 @@ export const TraineeDataProvider: React.FC<{ children: React.ReactNode }> = ({ c
     });
   }, [unified.sharedCourses]);
 
-  const [assessments, setAssessments] = useState<TraineeAssessmentItem[]>([
-    {
-      id: 'asmt-1',
-      title: 'Cyclone Track mid-term',
-      courseTitle: 'Cyclone Track Analysis',
-      courseId: 'course-1',
-      deadline: '24 Oct',
-      attemptsUsed: 0,
-      maxAttempts: 2,
-      status: 'Live',
-      timeLimitMinutes: 40,
-      questionsCount: 20,
-      passMark: 50,
-      classAvgScore: 68,
-    },
-    {
-      id: 'asmt-2',
-      title: 'Radar QC quiz',
-      courseTitle: 'Radar Data Quality',
-      courseId: 'course-3',
-      deadline: '28 Oct',
-      attemptsUsed: 0,
-      maxAttempts: 2,
-      status: 'Upcoming',
-      timeLimitMinutes: 30,
-      questionsCount: 15,
-      passMark: 50,
-      classAvgScore: 64,
-    },
-    {
-      id: 'asmt-3',
-      title: 'Climate data final',
-      courseTitle: 'Climate Data Handling',
-      courseId: 'course-2',
-      deadline: '05 Nov',
-      attemptsUsed: 0,
-      maxAttempts: 1,
-      status: 'Upcoming',
-      timeLimitMinutes: 45,
-      questionsCount: 25,
-      passMark: 60,
-      classAvgScore: 71,
-    },
-    {
-      id: 'asmt-4',
-      title: 'Monsoon review test',
-      courseTitle: 'Monsoon Onset Review',
-      courseId: 'course-4',
-      deadline: '10 Sep',
-      attemptsUsed: 1,
-      maxAttempts: 1,
-      status: 'Completed',
-      score: 72,
-      passMark: 50,
-      timeLimitMinutes: 40,
-      timeTakenMinutes: 31,
-      completedDate: '10 Sep',
-      classAvgScore: 66,
-      questionsCount: 25,
-    },
-  ]);
+  const [assessments, setAssessments] = useState<TraineeAssessmentItem[]>([]);
 
   const submitAssessment = (assessmentId: string, score: number, timeTaken: number) => {
     setAssessments((prev) =>
@@ -797,6 +800,9 @@ export const TraineeDataProvider: React.FC<{ children: React.ReactNode }> = ({ c
         enrollCourse,
         updateCourseProgress,
         assessments,
+        selectedResultAssessmentId,
+        setSelectedResultAssessmentId,
+        refreshTraineeData,
         submitAssessment,
         competencies,
         mentors,

@@ -1,7 +1,10 @@
-import { authFetch } from './authApi';
+import { authFetch, getAccessToken } from './authApi';
 import {
   TrainerCourse,
   TrainerAssessment,
+  AssessmentStatusType,
+  AssessmentResultsResponse,
+  QuestionBankItem,
   TrainerTrainee,
   TrainerMaterial,
   TrainerFeedbackItem,
@@ -121,26 +124,64 @@ export const trainerApi = {
     return res.data || [];
   },
 
-  async createAssessment(
-    assessment: Omit<
-      TrainerAssessment,
-      'id' | 'submissions' | 'submissionRate' | 'passRate' | 'avgScore' | 'avgTimeMins'
-    >,
-  ): Promise<TrainerAssessment> {
+  async getAssessmentById(id: string): Promise<TrainerAssessment> {
+    const res = await authFetch<TrainerAssessment>(`/trainer/assessments/${id}`);
+    return res.data!;
+  },
+
+  async getAssessmentResults(id: string): Promise<AssessmentResultsResponse> {
+    const res = await authFetch<AssessmentResultsResponse>(`/trainer/assessments/${id}/results`);
+    return res.data!;
+  },
+
+  async getQuestionBank(filters?: { type?: string; search?: string; courseId?: string }): Promise<QuestionBankItem[]> {
+    const params = new URLSearchParams();
+    if (filters?.type && filters.type !== 'ALL') params.set('type', filters.type);
+    if (filters?.search?.trim()) params.set('search', filters.search.trim());
+    if (filters?.courseId && filters.courseId !== 'ALL') params.set('courseId', filters.courseId);
+    const qs = params.toString();
+    const res = await authFetch<QuestionBankItem[]>(`/trainer/assessments/question-bank${qs ? `?${qs}` : ''}`);
+    return res.data || [];
+  },
+
+  async createAssessment(payload: Record<string, any>): Promise<TrainerAssessment> {
     const res = await authFetch<TrainerAssessment>('/trainer/assessments', {
       method: 'POST',
-      body: JSON.stringify(assessment),
+      body: JSON.stringify(payload),
     });
     return res.data!;
   },
 
   async updateAssessment(
     id: string,
-    updates: Partial<TrainerAssessment>,
+    updates: Record<string, any>,
   ): Promise<TrainerAssessment> {
     const res = await authFetch<TrainerAssessment>(`/trainer/assessments/${id}`, {
       method: 'PATCH',
       body: JSON.stringify(updates),
+    });
+    return res.data!;
+  },
+
+  async updateAssessmentStatus(
+    id: string,
+    status: AssessmentStatusType,
+    extra?: { scheduledAt?: string | null; deadline?: string | null },
+  ): Promise<TrainerAssessment> {
+    const res = await authFetch<TrainerAssessment>(`/trainer/assessments/${id}/status`, {
+      method: 'PATCH',
+      body: JSON.stringify({ status, ...(extra || {}) }),
+    });
+    return res.data!;
+  },
+
+  async gradeAttempt(
+    attemptId: string,
+    grades: { answerId: string; marksAwarded: number; feedback?: string }[],
+  ): Promise<any> {
+    const res = await authFetch(`/trainer/assessments/attempts/${attemptId}/grade`, {
+      method: 'PATCH',
+      body: JSON.stringify({ grades }),
     });
     return res.data!;
   },
@@ -171,7 +212,105 @@ export const trainerApi = {
     return res.data!;
   },
 
-  // 5. Materials / Library
+  // 5. Course Book & Trainer Library
+  async getLibrary(params?: {
+    collection?: 'COURSE_BOOK' | 'TRAINER_LIBRARY';
+    courseId?: string;
+    category?: string;
+    search?: string;
+    page?: number;
+    limit?: number;
+  }): Promise<{
+    items: any[];
+    pagination: { total: number; page: number; limit: number; totalPages: number };
+    analytics: {
+      totalCourses: number;
+      totalCourseBookFiles: number;
+      totalTrainerLibraryResources: number;
+      curriculumCoverage: number;
+      categoryCounts: Record<string, number>;
+      totalViews: number;
+      totalDownloads: number;
+    };
+  }> {
+    const qs = new URLSearchParams();
+    if (params?.collection) qs.set('collection', params.collection);
+    if (params?.courseId && params.courseId !== 'All') qs.set('courseId', params.courseId);
+    if (params?.category && params.category !== 'All') qs.set('category', params.category);
+    if (params?.search?.trim()) qs.set('search', params.search.trim());
+    if (params?.page) qs.set('page', String(params.page));
+    if (params?.limit) qs.set('limit', String(params.limit));
+    const queryStr = qs.toString();
+    const res = await authFetch(`/trainer/library${queryStr ? `?${queryStr}` : ''}`);
+    return res.data!;
+  },
+
+  uploadLibraryWithProgress(
+    formData: FormData,
+    onProgress?: (pct: number) => void,
+    replaceItemId?: string,
+  ): Promise<any> {
+    return new Promise((resolve, reject) => {
+      const baseUrl = import.meta.env.VITE_API_BASE_URL || 'http://localhost:3000/api/v1';
+      const url = replaceItemId
+        ? `${baseUrl}/trainer/library/${replaceItemId}/replace`
+        : `${baseUrl}/trainer/library/upload`;
+
+      const xhr = new XMLHttpRequest();
+      xhr.open(replaceItemId ? 'PATCH' : 'POST', url, true);
+      xhr.withCredentials = true;
+      const token = getAccessToken();
+      if (token) {
+        xhr.setRequestHeader('Authorization', `Bearer ${token}`);
+      }
+
+      xhr.upload.onprogress = (e) => {
+        if (e.lengthComputable && onProgress) {
+          onProgress(Math.round((e.loaded / e.total) * 100));
+        }
+      };
+
+      xhr.onload = () => {
+        try {
+          const parsed = JSON.parse(xhr.responseText || '{}');
+          if (xhr.status >= 200 && xhr.status < 300) {
+            resolve(parsed.data);
+          } else {
+            reject({ status: xhr.status, message: parsed.message || 'Upload failed' });
+          }
+        } catch {
+          reject({ status: xhr.status, message: 'Unexpected server response during upload.' });
+        }
+      };
+
+      xhr.onerror = () => {
+        reject({ status: 0, message: 'Network error while uploading file.' });
+      };
+
+      xhr.send(formData);
+    });
+  },
+
+  async updateLibraryItem(id: string, updates: Record<string, any>): Promise<any> {
+    const res = await authFetch(`/trainer/library/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(updates),
+    });
+    return res.data!;
+  },
+
+  async deleteLibraryItem(id: string): Promise<{ success: boolean; id: string }> {
+    const res = await authFetch<{ success: boolean; id: string }>(`/trainer/library/${id}`, {
+      method: 'DELETE',
+    });
+    return res.data!;
+  },
+
+  async recordLibraryView(id: string): Promise<any> {
+    const res = await authFetch(`/trainer/library/${id}/view`, { method: 'POST' });
+    return res.data;
+  },
+
   async getMaterials(): Promise<TrainerMaterial[]> {
     const res = await authFetch<TrainerMaterial[]>('/trainer/materials');
     return res.data || [];

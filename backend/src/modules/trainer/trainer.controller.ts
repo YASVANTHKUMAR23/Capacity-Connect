@@ -6,16 +6,26 @@ import {
   Delete,
   Body,
   Param,
+  Query,
   UseGuards,
   UseInterceptors,
   UploadedFile,
   BadRequestException,
+  Res,
 } from '@nestjs/common';
+import { Response } from 'express';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { diskStorage } from 'multer';
 import { extname, join } from 'path';
 import { existsSync, mkdirSync } from 'fs';
 import { TrainerService } from './trainer.service';
+import {
+  CreateAssessmentDto,
+  GradeAttemptDto,
+  UpdateAssessmentDto,
+  UpdateAssessmentStatusDto,
+} from './dto/assessment.dto';
+import { LibraryQueryDto, UpdateLibraryItemDto } from './dto/library.dto';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../../common/guards/roles.guard';
 import { Roles } from '../../common/decorators/roles.decorator';
@@ -41,7 +51,7 @@ const materialStorage = diskStorage({
 
 const allowedMimeRegex = /^(application\/pdf|application\/msword|application\/vnd\.openxmlformats-officedocument\.wordprocessingml\.document|application\/vnd\.ms-powerpoint|application\/vnd\.openxmlformats-officedocument\.presentationml\.presentation|application\/vnd\.ms-excel|application\/vnd\.openxmlformats-officedocument\.spreadsheetml\.sheet|video\/mp4|video\/webm|image\/png|image\/jpeg|image\/jpg|application\/zip|application\/x-zip-compressed)$/i;
 
-const allowedExtRegex = /\.(pdf|doc|docx|ppt|pptx|xls|xlsx|mp4|webm|png|jpg|jpeg|zip)$/i;
+const allowedExtRegex = /\.(pdf|doc|docx|ppt|pptx|xls|xlsx|mp4|mp3|webm|png|jpg|jpeg|zip)$/i;
 @Controller('trainer')
 @UseGuards(JwtAuthGuard, RolesGuard)
 @Roles(Role.TRAINER, Role.ADMIN)
@@ -158,30 +168,112 @@ export class TrainerController {
 
   // 3. Assessments
   @Get('assessments')
-  async getAssessments(@CurrentUser('userId') trainerId: string) {
-    return { success: true, data: await this.trainerService.getAssessments(trainerId) };
+  async getAssessments(
+    @CurrentUser('userId') trainerId: string,
+    @CurrentUser('role') role: string,
+  ) {
+    return { success: true, data: await this.trainerService.getAssessments(trainerId, role) };
+  }
+
+  @Get('assessments/question-bank')
+  async getQuestionBank(
+    @CurrentUser('userId') trainerId: string,
+    @CurrentUser('role') role: string,
+    @Query('type') type?: string,
+    @Query('search') search?: string,
+    @Query('courseId') courseId?: string,
+  ) {
+    return {
+      success: true,
+      data: await this.trainerService.getQuestionBank(trainerId, role, { type, search, courseId }),
+    };
+  }
+
+  @Get('assessments/:id')
+  async getAssessmentById(
+    @CurrentUser('userId') trainerId: string,
+    @CurrentUser('role') role: string,
+    @Param('id') id: string,
+  ) {
+    return {
+      success: true,
+      data: await this.trainerService.getAssessmentById(trainerId, role, id),
+    };
+  }
+
+  @Get('assessments/:id/results')
+  async getAssessmentResults(
+    @CurrentUser('userId') trainerId: string,
+    @CurrentUser('role') role: string,
+    @Param('id') id: string,
+  ) {
+    return {
+      success: true,
+      data: await this.trainerService.getAssessmentResults(trainerId, role, id),
+    };
   }
 
   @Post('assessments')
-  async createAssessment(@CurrentUser('userId') trainerId: string, @Body() data: any) {
-    return { success: true, data: await this.trainerService.createAssessment(trainerId, data) };
+  async createAssessment(
+    @CurrentUser('userId') trainerId: string,
+    @CurrentUser('role') role: string,
+    @Body() data: CreateAssessmentDto,
+  ) {
+    return {
+      success: true,
+      data: await this.trainerService.createAssessment(trainerId, role, data),
+    };
   }
 
   @Patch('assessments/:id')
   async updateAssessment(
     @CurrentUser('userId') trainerId: string,
+    @CurrentUser('role') role: string,
     @Param('id') id: string,
-    @Body() updates: any,
+    @Body() updates: UpdateAssessmentDto,
   ) {
     return {
       success: true,
-      data: await this.trainerService.updateAssessment(trainerId, id, updates),
+      data: await this.trainerService.updateAssessment(trainerId, role, id, updates),
+    };
+  }
+
+  @Patch('assessments/:id/status')
+  async updateAssessmentStatus(
+    @CurrentUser('userId') trainerId: string,
+    @CurrentUser('role') role: string,
+    @Param('id') id: string,
+    @Body() dto: UpdateAssessmentStatusDto,
+  ) {
+    return {
+      success: true,
+      data: await this.trainerService.updateAssessmentStatus(trainerId, role, id, dto),
+    };
+  }
+
+  @Patch('assessments/attempts/:attemptId/grade')
+  async gradeAttempt(
+    @CurrentUser('userId') trainerId: string,
+    @CurrentUser('role') role: string,
+    @Param('attemptId') attemptId: string,
+    @Body() dto: GradeAttemptDto,
+  ) {
+    return {
+      success: true,
+      data: await this.trainerService.gradeAttempt(trainerId, role, attemptId, dto),
     };
   }
 
   @Delete('assessments/:id')
-  async deleteAssessment(@CurrentUser('userId') trainerId: string, @Param('id') id: string) {
-    return { success: true, data: await this.trainerService.deleteAssessment(trainerId, id) };
+  async deleteAssessment(
+    @CurrentUser('userId') trainerId: string,
+    @CurrentUser('role') role: string,
+    @Param('id') id: string,
+  ) {
+    return {
+      success: true,
+      data: await this.trainerService.deleteAssessment(trainerId, role, id),
+    };
   }
 
   // 4. Trainees
@@ -204,7 +296,127 @@ export class TrainerController {
     return { success: true, data: await this.trainerService.sendReminder(trainerId, data) };
   }
 
-  // 5. Materials / Library
+  // 5. Course Book & Trainer Library
+  @Get('library')
+  async getLibrary(
+    @CurrentUser('userId') trainerId: string,
+    @CurrentUser('role') role: string,
+    @Query() query: LibraryQueryDto,
+  ) {
+    return {
+      success: true,
+      data: await this.trainerService.getLibrary(trainerId, role, query),
+    };
+  }
+
+  @Post('library/upload')
+  @UseInterceptors(
+    FileInterceptor('file', {
+      storage: materialStorage,
+      limits: { fileSize: 500 * 1024 * 1024 }, // 500 MB limit
+      fileFilter: (req, file, cb) => {
+        const ext = extname(file.originalname).toLowerCase();
+        if (!allowedExtRegex.test(ext)) {
+          return cb(
+            new BadRequestException(
+              `Incompatible file extension "${ext}". Allowed: .pdf, .doc, .docx, .ppt, .pptx, .xls, .xlsx, .mp4, .mp3, .webm, .png, .jpg, .jpeg, .zip`,
+            ),
+            false,
+          );
+        }
+        cb(null, true);
+      },
+    }),
+  )
+  async uploadLibraryFile(
+    @CurrentUser('userId') trainerId: string,
+    @CurrentUser('role') role: string,
+    @UploadedFile() file: Express.Multer.File,
+    @Body() body: any,
+  ) {
+    if (!file) {
+      throw new BadRequestException('A valid file is required.');
+    }
+    return {
+      success: true,
+      data: await this.trainerService.uploadLibraryFile(trainerId, role, file, body),
+    };
+  }
+
+  @Patch('library/:id')
+  async updateLibraryItem(
+    @CurrentUser('userId') trainerId: string,
+    @CurrentUser('role') role: string,
+    @Param('id') id: string,
+    @Body() dto: UpdateLibraryItemDto,
+  ) {
+    return {
+      success: true,
+      data: await this.trainerService.updateLibraryItem(trainerId, role, id, dto),
+    };
+  }
+
+  @Patch('library/:id/replace')
+  @UseInterceptors(
+    FileInterceptor('file', {
+      storage: materialStorage,
+      limits: { fileSize: 500 * 1024 * 1024 },
+      fileFilter: (req, file, cb) => {
+        const ext = extname(file.originalname).toLowerCase();
+        if (!allowedExtRegex.test(ext)) {
+          return cb(new BadRequestException(`Incompatible file extension "${ext}".`), false);
+        }
+        cb(null, true);
+      },
+    }),
+  )
+  async replaceLibraryFile(
+    @CurrentUser('userId') trainerId: string,
+    @CurrentUser('role') role: string,
+    @Param('id') id: string,
+    @UploadedFile() file: Express.Multer.File,
+  ) {
+    if (!file) {
+      throw new BadRequestException('A replacement file is required.');
+    }
+    return {
+      success: true,
+      data: await this.trainerService.replaceLibraryFile(trainerId, role, id, file),
+    };
+  }
+
+  @Delete('library/:id')
+  async deleteLibraryItem(
+    @CurrentUser('userId') trainerId: string,
+    @CurrentUser('role') role: string,
+    @Param('id') id: string,
+  ) {
+    return {
+      success: true,
+      data: await this.trainerService.deleteLibraryItem(trainerId, role, id),
+    };
+  }
+
+  @Get('library/:id/download')
+  async downloadLibraryItem(
+    @CurrentUser('userId') trainerId: string,
+    @CurrentUser('role') role: string,
+    @Param('id') id: string,
+    @Res() res: Response,
+  ) {
+    const fileInfo = await this.trainerService.getLibraryFileForDownload(trainerId, role, id);
+    res.download(fileInfo.filePath, fileInfo.fileName);
+  }
+
+  @Post('library/:id/view')
+  async recordLibraryView(@Param('id') id: string) {
+    return {
+      success: true,
+      data: await this.trainerService.recordLibraryView(id),
+    };
+  }
+
+  // Legacy Materials Aliases
   @Get('materials')
   async getMaterials(@CurrentUser('userId') trainerId: string) {
     return { success: true, data: await this.trainerService.getMaterials(trainerId) };

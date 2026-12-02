@@ -647,6 +647,12 @@ export const TrainerCoursesPage: React.FC<TrainerCoursesPageProps> = ({ showToas
             const updated = await updateCourse(updatedCourse.id, updatedCourse);
             return updated;
           }}
+          onPublishComplete={(status) => {
+            setCourseToEdit(null);
+            setFilterTab(status === 'Draft' ? 'Draft' : 'All');
+            setViewState('list');
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          }}
           showToast={showToast}
         />
       )}

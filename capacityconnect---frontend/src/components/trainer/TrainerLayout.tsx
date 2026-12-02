@@ -61,7 +61,7 @@ export const TrainerLayout: React.FC<TrainerLayoutProps> = ({
 
   const unreadNotifications = notifications.filter((n) => !n.read);
   const liveCoursesCount = courses.length;
-  const liveAssessmentsCount = assessments.filter((a) => a.status === 'Active').length || assessments.length;
+  const liveAssessmentsCount = assessments.filter((a) => a.status === 'LIVE').length || assessments.length;
   const liveTraineesCount = trainees.length;
   const liveMaterialsCount = materials.length;
   const avgRating =

@@ -24,14 +24,16 @@ import { useRowActionLoading } from '../../hooks/useRowActionLoading';
 
 interface TraineeCourseDetailPageProps {
   onSelectTab: (tab: TraineeTab) => void;
+  onStartAssessment?: (assessmentId: string) => void;
   showToast: (msg: string) => void;
 }
 
 export const TraineeCourseDetailPage: React.FC<TraineeCourseDetailPageProps> = ({
   onSelectTab,
+  onStartAssessment,
   showToast,
 }) => {
-  const { courses, selectedCourseId, enrollCourse } = useTraineeData();
+  const { courses, selectedCourseId, enrollCourse, setSelectedResultAssessmentId } = useTraineeData();
   const { isRowProcessing, executeRowAction } = useRowActionLoading();
   const [activeTab, setActiveTab] = useState<'overview' | 'curriculum' | 'instructor' | 'reviews' | 'faq'>('overview');
   const [isSaved, setIsSaved] = useState(false);
@@ -221,6 +223,64 @@ export const TraineeCourseDetailPage: React.FC<TraineeCourseDetailPageProps> = (
                     ))}
                   </div>
                 </div>
+
+                {/* Published Course Assessments */}
+                {course.assessments && course.assessments.length > 0 && (
+                  <div className="pt-4 border-t border-slate-100 space-y-3">
+                    <h3 className="text-base font-bold text-[#1c2333]">Course Assessments & Evaluations</h3>
+                    <div className="space-y-2.5">
+                      {course.assessments.map((asmt: any) => (
+                        <div
+                          key={asmt.id}
+                          className="p-3.5 rounded-xl border border-slate-200/80 bg-slate-50/70 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                        >
+                          <div className="space-y-0.5">
+                            <div className="flex items-center gap-2">
+                              <span className="text-xs font-bold text-slate-900">{asmt.title}</span>
+                              <span className="px-2 py-0.5 rounded-md bg-blue-50 text-blue-700 text-[10px] font-semibold">
+                                {asmt.type}
+                              </span>
+                            </div>
+                            <p className="text-[11px] text-slate-500">
+                              {asmt.questionsCount} Qs · {asmt.timeLimitMinutes} mins · Pass {asmt.passMarks}/{asmt.totalMarks} marks
+                              {asmt.deadline ? ` · Due ${new Date(asmt.deadline).toLocaleDateString('en-IN')}` : ''}
+                            </p>
+                            {asmt.instructions && (
+                              <p className="text-[11px] text-slate-600">{asmt.instructions}</p>
+                            )}
+                          </div>
+                          <div className="flex items-center gap-2 shrink-0">
+                            {asmt.attemptsUsed > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setSelectedResultAssessmentId(asmt.id);
+                                  onSelectTab('assessment-result');
+                                }}
+                                className="px-2.5 py-1 text-xs font-semibold text-[#1f5eff] hover:underline cursor-pointer"
+                              >
+                                Result ({Math.round(asmt.latestScore ?? 0)}%)
+                              </button>
+                            )}
+                            {course.enrolled && asmt.status === 'LIVE' && asmt.attemptsUsed < asmt.maxAttempts ? (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onStartAssessment ? onStartAssessment(asmt.id) : onSelectTab('assessments')
+                                }
+                                className="px-3 py-1.5 rounded-lg bg-[#1f5eff] hover:bg-blue-700 text-white text-xs font-semibold cursor-pointer"
+                              >
+                                {asmt.attemptsUsed > 0 ? 'Retake' : 'Start'}
+                              </button>
+                            ) : !course.enrolled ? (
+                              <span className="text-[11px] text-slate-400 font-medium">Enroll to attempt</span>
+                            ) : null}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
             )}
 
