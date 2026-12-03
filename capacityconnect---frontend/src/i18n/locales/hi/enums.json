@@ -1,0 +1,48 @@
+{
+  "status": {
+    "ACTIVE": "सक्रिय",
+    "DRAFT": "प्रारूप",
+    "ARCHIVED": "संग्रहीत",
+    "ENROLLED": "नामांकित",
+    "COMPLETED": "पूर्ण",
+    "DROPPED": "छोड़ा गया",
+    "AVAILABLE": "उपलब्ध"
+  },
+  "level": {
+    "BEGINNER": "प्रारंभिक",
+    "INTERMEDIATE": "मध्यम",
+    "ADVANCED": "उन्नत"
+  },
+  "assessmentType": {
+    "QUIZ": "प्रश्नोत्तरी",
+    "EXAM": "परीक्षा",
+    "ASSIGNMENT": "सत्रीय कार्य",
+    "PRACTICAL": "प्रायोगिक",
+    "DIAGNOSTIC": "निदानात्मक"
+  },
+  "assessmentDisplayStatus": {
+    "LIVE": "लाइव",
+    "UPCOMING": "आगामी",
+    "COMPLETED": "पूर्ण"
+  },
+  "mentorStatus": {
+    "PENDING": "लंबित",
+    "APPROVED": "स्वीकृत",
+    "COMPLETED": "पूर्ण",
+    "REJECTED": "अस्वीकृत"
+  },
+  "competencyStatus": {
+    "MEETS_TARGET": "लक्ष्य के अनुरूप",
+    "GAP": "अंतराल"
+  },
+  "materialCollection": {
+    "COURSE_BOOK": "पाठ्यक्रम पुस्तक",
+    "TRAINER_LIBRARY": "प्रशिक्षक पुस्तकालय"
+  },
+  "materialCategory": {
+    "Documents": "दस्तावेज़",
+    "Presentations": "प्रस्तुतियाँ",
+    "Datasets": "डेटासेट",
+    "Videos": "वीडियो"
+  }
+}

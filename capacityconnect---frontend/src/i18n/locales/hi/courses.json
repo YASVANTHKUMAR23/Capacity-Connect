@@ -1,0 +1,30 @@
+{
+  "catalog": {
+    "title": "पाठ्यक्रम सूची",
+    "subtitle": "प्रकाशित IMD प्रशिक्षण कार्यक्रमों का अन्वेषण करें और सामग्री अनलॉक करने के लिए नामांकन करें।",
+    "searchPlaceholder": "पाठ्यक्रम, कोड या प्रशिक्षक खोजें...",
+    "allCategories": "सभी श्रेणियाँ",
+    "allLevels": "सभी स्तर",
+    "enrollSuccess": "\"{{title}}\" में सफलतापूर्वक नामांकन हो गया! पाठ्यक्रम आपके डैशबोर्ड में जोड़ दिया गया है।",
+    "enrolledBadge": "नामांकित ({{progress}}%)",
+    "instructorLabel": "प्रशिक्षक:",
+    "emptyTitle": "कोई मेल खाने वाला पाठ्यक्रम नहीं मिला",
+    "emptySubtitle": "अपनी खोज या फ़िल्टर मानदंड बदलने का प्रयास करें।"
+  },
+  "myCourses": {
+    "title": "मेरे पाठ्यक्रम",
+    "subtitle": "अपने नामांकित पाठ्यक्रमों, प्रगति और पूर्णता को ट्रैक करें।",
+    "tabs": {
+      "inProgress": "प्रगति पर ({{count}})",
+      "completed": "पूर्ण ({{count}})",
+      "saved": "सहेजे गए ({{count}})"
+    },
+    "overallProgress": "कुल प्रगति",
+    "enrolledCount": "नामांकित",
+    "inProgressCount": "प्रगति पर",
+    "completedCount": "पूर्ण",
+    "courseCompleted": "पाठ्यक्रम पूर्ण",
+    "completedPlaceholder": "पूर्ण किए गए पाठ्यक्रम यहाँ दिखाई देंगे।",
+    "viewAllCompleted": "सभी पूर्ण पाठ्यक्रम देखें"
+  }
+}

@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { useTraineeData } from '../../context/TraineeDataContext';
 import { TraineeTab } from '../../types';
 import { CourseCatalogSkeleton } from '../common/Skeleton';
@@ -26,6 +27,7 @@ export const TraineeMyCoursesPage: React.FC<TraineeMyCoursesPageProps> = ({
   onSelectTab,
   showToast,
 }) => {
+  const { t } = useTranslation(['courses', 'common']);
   const {
     courses,
     selectedCourseId,

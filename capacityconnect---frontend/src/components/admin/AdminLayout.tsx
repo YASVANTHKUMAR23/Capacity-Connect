@@ -1,3 +1,6 @@
+import { PortalLanguageDropdown } from '../common/PortalLanguageDropdown';
+import { AdminTranslationProvider, useAdminTranslation } from '../../context/AdminTranslationContext';
+import { useTranslation } from 'react-i18next';
 import React, { useState } from 'react';
 import {
   Menu,
@@ -33,6 +36,11 @@ interface AdminLayoutProps {
   children: React.ReactNode;
 }
 
+const AdminLanguageControl: React.FC = () => {
+  const { language, setLanguage, languages } = useAdminTranslation();
+  return <PortalLanguageDropdown language={language} languages={languages} onChange={setLanguage} />;
+};
+
 export const AdminLayout: React.FC<AdminLayoutProps> = ({
   currentTab,
   onSelectTab,
@@ -40,6 +48,7 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
   showToast,
   children,
 }) => {
+  const { t } = useTranslation();
   const { pendingApprovals, courses, announcements, isChatbotOpen, setIsChatbotOpen } = useAdminData();
   const [isSidebarOpen, setIsSidebarOpen] = useState(true);
   const [profileDropdownOpen, setProfileDropdownOpen] = useState(false);
@@ -96,6 +105,7 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
   ];
 
   return (
+    <AdminTranslationProvider>
     <div className="min-h-screen bg-[#f3f4f8] flex text-slate-800 antialiased selection:bg-blue-600 selection:text-white relative">
       {/* Mobile backdrop when sidebar is open */}
       {isSidebarOpen && (
@@ -465,6 +475,7 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
 
         {/* Right Header Controls */}
         <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+          <AdminLanguageControl />
             {/* Export report button (matching 01-dashboard.png & 08-analytics.png) */}
             {(currentTab === 'dashboard' || currentTab === 'analytics') && (
               <button
@@ -704,5 +715,6 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
         </div>
       )}
     </div>
+    </AdminTranslationProvider>
   );
 };

@@ -1,0 +1,43 @@
+{
+  "meta": {
+    "title": "Capacity Connect · IMD",
+    "description": "Capacity Connect — Training and capacity building portal for the India Meteorological Department, Ministry of Earth Sciences (MoES)."
+  },
+  "actions": {
+    "save": "Save",
+    "cancel": "Cancel",
+    "close": "Close",
+    "submit": "Submit",
+    "continue": "Continue",
+    "back": "Back",
+    "next": "Next",
+    "search": "Search",
+    "filter": "Filter",
+    "reset": "Reset",
+    "view": "View",
+    "preview": "Preview",
+    "download": "Download",
+    "upload": "Upload",
+    "enroll": "Enroll Free",
+    "resume": "Resume",
+    "start": "Start",
+    "retry": "Retry",
+    "loading": "Loading...",
+    "saving": "Saving..."
+  },
+  "duration": {
+    "zero": "0 min",
+    "minutesOnly_one": "{{minutes}} min",
+    "minutesOnly_other": "{{minutes}} min",
+    "hoursOnly_one": "{{hours}} hr",
+    "hoursOnly_other": "{{hours}} hr",
+    "hoursMinutes": "{{hours}} hr {{minutes}} min"
+  },
+  "fallback": {
+    "notAvailableInLocale": "Not yet available in Hindi; showing English."
+  },
+  "org": {
+    "imd": "India Meteorological Department",
+    "moes": "Ministry of Earth Sciences · Govt. of India"
+  }
+}

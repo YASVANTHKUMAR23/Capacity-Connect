@@ -442,7 +442,7 @@ export class TraineeService {
       subject: item.competency.name,
       currentScore: item.score,
       targetScore: item.targetScore,
-      status: item.score >= item.targetScore ? 'Meets target' : 'Gap',
+      status: item.score >= item.targetScore ? 'MEETS_TARGET' : 'GAP',
     }));
   }
 
@@ -736,6 +736,9 @@ export class TraineeService {
     return courses.map((c) => {
       const enrollment = c.enrollments[0];
       const allLessons = c.modules.flatMap((module) => module.lessons);
+      const completedLessonsCount = allLessons.filter((lesson) => lesson.progress[0]?.isCompleted).length;
+      const calculatedProgress =
+        allLessons.length > 0 ? Math.round((completedLessonsCount / allLessons.length) * 100) : 0;
       const nextLesson = allLessons.find((lesson) => !lesson.progress[0]?.isCompleted);
       const avgRating =
         c.reviews.length > 0
@@ -753,23 +756,18 @@ export class TraineeService {
         modulesCount: c.modules.length,
         languages: ['English'],
         enrolled: Boolean(enrollment),
-        progress: enrollment?.completionPercentage || 0,
+        progress: enrollment ? calculatedProgress : 0,
         deadline: c.deadline,
         status: enrollment
-          ? enrollment.completionPercentage >= 100
-            ? 'Completed'
-            : 'Enrolled'
-          : 'Available',
+          ? calculatedProgress >= 100
+            ? 'COMPLETED'
+            : 'ENROLLED'
+          : 'AVAILABLE',
         rating: avgRating ?? undefined,
         reviewsCount: c.reviews.length,
         lessonsCount: allLessons.length,
         nextModule: nextLesson?.title,
-        level:
-          c.level === 'BEGINNER'
-            ? 'Beginner'
-            : c.level === 'ADVANCED'
-            ? 'Advanced'
-            : 'Intermediate',
+        level: c.level,
         hours: c.duration,
         description: c.description,
         assessments: c.assessments.map((a) => ({
@@ -1048,13 +1046,13 @@ export class TraineeService {
         myAttempts.length < a.maxAttempts &&
         (!a.deadline || a.deadline > now);
 
-      let displayStatus: 'Live' | 'Upcoming' | 'Completed' = 'Live';
+      let displayStatus: 'LIVE' | 'UPCOMING' | 'COMPLETED' = 'LIVE';
       if (myAttempts.length > 0 && (!canAttempt || myAttempts.some((m) => m.passed))) {
-        displayStatus = 'Completed';
+        displayStatus = 'COMPLETED';
       } else if (a.status === AssessmentStatus.SCHEDULED) {
-        displayStatus = 'Upcoming';
+        displayStatus = 'UPCOMING';
       } else if (a.status === AssessmentStatus.COMPLETED) {
-        displayStatus = 'Completed';
+        displayStatus = 'COMPLETED';
       }
 
       return {
@@ -1491,7 +1489,7 @@ export class TraineeService {
         fileName: m.fileName || m.title,
         mimeType: m.mimeType || '',
         size: m.fileSize || '0 KB',
-        url: accessible ? m.fileUrl : null,
+        url: accessible ? `/api/v1/trainee/library/${m.id}/preview` : null,
         version: m.version || 'v1.0',
         tags: Array.isArray(m.tags) ? m.tags : [],
         viewsCount: m.viewsCount || 0,
@@ -1525,19 +1523,40 @@ export class TraineeService {
     });
   }
 
+  private async assertTraineeMaterialAccess(userId: string, role: string, material: any) {
+    if (role !== Role.TRAINEE) return;
+    if (!material.courseId) {
+      throw new ForbiddenException('Access denied: material is not associated with an active course.');
+    }
+    const course = await this.prisma.course.findUnique({
+      where: { id: material.courseId },
+      select: { status: true },
+    });
+    if (!course || course.status !== CourseStatus.ACTIVE) {
+      throw new ForbiddenException('Access denied: course is not currently published.');
+    }
+    const enrolled = await this.prisma.courseEnrollment.findUnique({
+      where: { courseId_userId: { courseId: material.courseId, userId } },
+    });
+    if (!enrolled || enrolled.status === 'DROPPED') {
+      throw new ForbiddenException(
+        'Access denied: you must be enrolled in this course to access its materials.',
+      );
+    }
+  }
+
   async downloadLibraryItem(userId: string, role: string, id: string) {
     const material = await this.prisma.learningMaterial.findUnique({ where: { id } });
     if (!material) throw new NotFoundException(`Material ${id} not found`);
 
-    if (material.courseId && role === Role.TRAINEE) {
-      const enrolled = await this.prisma.courseEnrollment.findUnique({
-        where: { courseId_userId: { courseId: material.courseId, userId } },
-      });
-      if (!enrolled || enrolled.status === 'DROPPED') {
-        throw new ForbiddenException(
-          'Access denied: you must be enrolled in this course to download its materials.',
-        );
-      }
+    await this.assertTraineeMaterialAccess(userId, role, material);
+
+    const key = material.fileUrl.startsWith('neon://')
+      ? material.fileUrl.slice('neon://'.length)
+      : material.fileUrl.replace(/^\/+/, '');
+    const stream = await this.storage.getObjectStream(key);
+    if (!stream) {
+      throw new NotFoundException('Material file is unavailable in Neon Object Storage.');
     }
 
     await this.prisma.learningMaterial.update({
@@ -1545,20 +1564,33 @@ export class TraineeService {
       data: { downloads: { increment: 1 } },
     });
 
-    if (material.fileUrl.startsWith('neon://')) {
-      const key = material.fileUrl.slice('neon://'.length);
-      const stream = await this.storage.getObjectStream(key);
-      if (!stream) throw new NotFoundException('Material file is unavailable in storage.');
-      return {
-        stream,
-        mimeType: material.mimeType,
-        fileName: material.fileName || `${material.title}.${material.fileFormat.toLowerCase()}`,
-      };
-    }
-
-    const filename = material.fileUrl.replace('/uploads/materials/', '');
     return {
-      filePath: join(process.cwd(), 'uploads', 'materials', filename),
+      stream,
+      mimeType: material.mimeType,
+      fileName: material.fileName || `${material.title}.${material.fileFormat.toLowerCase()}`,
+    };
+  }
+
+  async previewLibraryItem(userId: string, role: string, id: string) {
+    const material = await this.prisma.learningMaterial.findUnique({ where: { id } });
+    if (!material) throw new NotFoundException(`Material ${id} not found`);
+
+    await this.assertTraineeMaterialAccess(userId, role, material);
+
+    const key = material.fileUrl.startsWith('neon://')
+      ? material.fileUrl.slice('neon://'.length)
+      : material.fileUrl.replace(/^\/+/, '');
+    const signedUrl = await this.storage.getSignedDownloadUrl(key, 300);
+    if (signedUrl) {
+      return { signedUrl };
+    }
+    const stream = await this.storage.getObjectStream(key);
+    if (!stream) {
+      throw new NotFoundException('Material file is unavailable in Neon Object Storage.');
+    }
+    return {
+      stream,
+      mimeType: material.mimeType,
       fileName: material.fileName || `${material.title}.${material.fileFormat.toLowerCase()}`,
     };
   }
@@ -1567,16 +1599,7 @@ export class TraineeService {
     const material = await this.prisma.learningMaterial.findUnique({ where: { id } });
     if (!material) throw new NotFoundException(`Material ${id} not found`);
 
-    if (material.courseId && role === Role.TRAINEE) {
-      const enrolled = await this.prisma.courseEnrollment.findUnique({
-        where: { courseId_userId: { courseId: material.courseId, userId } },
-      });
-      if (!enrolled || enrolled.status === 'DROPPED') {
-        throw new ForbiddenException(
-          'Access denied: you must be enrolled in this course to view its materials.',
-        );
-      }
-    }
+    await this.assertTraineeMaterialAccess(userId, role, material);
 
     return await this.prisma.learningMaterial.update({
       where: { id },

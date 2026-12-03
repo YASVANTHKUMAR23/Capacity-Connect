@@ -1,0 +1,21 @@
+{
+  "sections": {
+    "overview": "OVERVIEW",
+    "learn": "LEARN",
+    "account": "ACCOUNT"
+  },
+  "nav": {
+    "dashboard": "Dashboard",
+    "myCourses": "My Courses",
+    "courseCatalog": "Course Catalog",
+    "assessments": "Assessments",
+    "competency": "My Competency",
+    "mentors": "Mentors",
+    "library": "Learning Library",
+    "certificates": "Certificates",
+    "notifications": "Notifications",
+    "profile": "Profile"
+  },
+  "roleLocation": "Trainee · {{location}}",
+  "signOut": "Sign Out"
+}

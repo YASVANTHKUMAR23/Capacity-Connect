@@ -1,0 +1,30 @@
+{
+  "catalog": {
+    "title": "Course Catalog",
+    "subtitle": "Explore published IMD training programs and enroll to unlock materials.",
+    "searchPlaceholder": "Search courses, codes, or instructors...",
+    "allCategories": "All Categories",
+    "allLevels": "All Levels",
+    "enrollSuccess": "Successfully enrolled in \"{{title}}\"! Course added to your dashboard.",
+    "enrolledBadge": "Enrolled ({{progress}}%)",
+    "instructorLabel": "Instructor:",
+    "emptyTitle": "No matching courses found",
+    "emptySubtitle": "Try adjusting your search or filter criteria."
+  },
+  "myCourses": {
+    "title": "My Courses",
+    "subtitle": "Track your enrolled courses, progress and completions.",
+    "tabs": {
+      "inProgress": "In Progress ({{count}})",
+      "completed": "Completed ({{count}})",
+      "saved": "Saved ({{count}})"
+    },
+    "overallProgress": "Overall progress",
+    "enrolledCount": "Enrolled",
+    "inProgressCount": "In progress",
+    "completedCount": "Completed",
+    "courseCompleted": "Course completed",
+    "completedPlaceholder": "Completed courses will appear here.",
+    "viewAllCompleted": "View all completed courses"
+  }
+}

@@ -289,6 +289,22 @@ export class TraineeController {
     return res.download(fileInfo.filePath, fileInfo.fileName);
   }
 
+  @Get('library/:id/preview')
+  async previewLibraryItem(
+    @CurrentUser('userId') userId: string,
+    @CurrentUser('role') role: string,
+    @Param('id') id: string,
+    @Res() res: Response,
+  ) {
+    const result: any = await this.traineeService.previewLibraryItem(userId, role, id);
+    if (result.signedUrl) {
+      return res.json({ success: true, data: { url: result.signedUrl } });
+    }
+    res.setHeader('Content-Disposition', `inline; filename="${encodeURIComponent(result.fileName)}"`);
+    if (result.mimeType) res.setHeader('Content-Type', result.mimeType);
+    return result.stream.pipe(res);
+  }
+
   @Post('library/:id/view')
   async recordLibraryView(
     @CurrentUser('userId') userId: string,

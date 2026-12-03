@@ -1,3 +1,6 @@
+import { PortalLanguageDropdown } from '../common/PortalLanguageDropdown';
+import { TraineeTranslationProvider, useTraineeTranslation } from '../../context/TraineeTranslationContext';
+import { useTranslation } from 'react-i18next';
 import React, { useState } from 'react';
 import {
   Menu,
@@ -34,6 +37,11 @@ interface TraineeLayoutProps {
   children: React.ReactNode;
 }
 
+const TraineeLanguageControl: React.FC = () => {
+  const { language, setLanguage, languages } = useTraineeTranslation();
+  return <PortalLanguageDropdown language={language} languages={languages} onChange={setLanguage} />;
+};
+
 export const TraineeLayout: React.FC<TraineeLayoutProps> = ({
   currentTab,
   onSelectTab,
@@ -41,6 +49,7 @@ export const TraineeLayout: React.FC<TraineeLayoutProps> = ({
   showToast,
   children,
 }) => {
+  const { t } = useTranslation('layout');
   const {
     profile,
     notifications,
@@ -75,25 +84,26 @@ export const TraineeLayout: React.FC<TraineeLayoutProps> = ({
     }[];
   }[] = [
     {
-      section: 'OVERVIEW',
+      section: t('sections.overview'),
       items: [
-        { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
-        { id: 'my-courses', label: 'My courses', icon: BookOpen },
-        { id: 'course-catalog', label: 'Course catalog', icon: Compass },
+        { id: 'dashboard', label: t('nav.dashboard'), icon: LayoutDashboard },
+        { id: 'my-courses', label: t('nav.myCourses'), icon: BookOpen },
+        { id: 'course-catalog', label: t('nav.courseCatalog'), icon: Compass },
       ],
     },
     {
-      section: 'LEARN',
+      section: t('sections.learn'),
       items: [
-        { id: 'assessments', label: 'Assessments', icon: FileCheck },
-        { id: 'library', label: 'Course Library', icon: FolderGit2 },
-        { id: 'my-competency', label: 'My competency', icon: Target },
-        { id: 'mentors', label: 'Mentors', icon: Users },
+        { id: 'assessments', label: t('nav.assessments'), icon: FileCheck },
+        { id: 'library', label: t('nav.library'), icon: FolderGit2 },
+        { id: 'my-competency', label: t('nav.competency'), icon: Target },
+        { id: 'mentors', label: t('nav.mentors'), icon: Users },
       ],
     },
   ];
 
   return (
+    <TraineeTranslationProvider>
     <div className="min-h-screen bg-[#f4f6fb] flex text-[#1c2333] antialiased selection:bg-[#1f5eff] selection:text-white relative">
       {/* Mobile backdrop when sidebar is open */}
       {isSidebarOpen && (
@@ -180,7 +190,7 @@ export const TraineeLayout: React.FC<TraineeLayoutProps> = ({
         <div className="p-4 pt-0">
           <div className="rounded-2xl bg-[#0b1220] p-4 text-white border border-slate-800 shadow-md relative overflow-hidden group">
             <div className="flex items-center justify-between mb-2">
-              <span className="font-bold text-xs text-white">Ask Assistant</span>
+              <span className="font-bold text-xs text-white">{t('common.askAssistant')}</span>
               <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-[#15803d]/30 text-[#4ade80] border border-[#15803d]/40">
                 Active
               </span>
@@ -246,48 +256,7 @@ export const TraineeLayout: React.FC<TraineeLayoutProps> = ({
 
             {/* Right Controls: Language, Notification Bell with Dropdown, User Profile Pill */}
             <div className="flex items-center gap-2 sm:gap-3">
-              {/* Language Switcher */}
-              <div className="relative">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setLanguageDropdownOpen(!languageDropdownOpen);
-                    setNotificationsOpen(false);
-                    setProfileDropdownOpen(false);
-                  }}
-                  className="h-9 px-3 rounded-xl bg-white border border-[#e6e9f2] text-xs font-semibold text-[#1c2333] hover:bg-slate-50 transition-colors flex items-center gap-1.5 cursor-pointer shadow-2xs"
-                >
-                  <span>{activeLanguage}</span>
-                  <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
-                </button>
-
-                {languageDropdownOpen && (
-                  <div className="absolute right-0 mt-2 w-32 bg-white rounded-xl shadow-lg border border-slate-200 p-1 z-50 text-xs">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setActiveLanguage('English');
-                        setLanguageDropdownOpen(false);
-                        showToast('Language changed to English');
-                      }}
-                      className="w-full text-left px-3 py-2 rounded-lg font-medium hover:bg-slate-50 text-slate-800"
-                    >
-                      English
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setActiveLanguage('Hindi');
-                        setLanguageDropdownOpen(false);
-                        showToast('भाषा बदलकर हिन्दी कर दी गई है');
-                      }}
-                      className="w-full text-left px-3 py-2 rounded-lg font-medium hover:bg-slate-50 text-slate-800"
-                    >
-                      हिन्दी (Hindi)
-                    </button>
-                  </div>
-                )}
-              </div>
+              <TraineeLanguageControl />
 
               {/* Notification Bell Button (with red 3 badge) */}
               <div className="relative">
@@ -468,5 +437,6 @@ export const TraineeLayout: React.FC<TraineeLayoutProps> = ({
       {/* Trainee Chatbot Drawer */}
       <TraineeChatbotDrawer onSelectTab={onSelectTab} showToast={showToast} />
     </div>
+    </TraineeTranslationProvider>
   );
 };

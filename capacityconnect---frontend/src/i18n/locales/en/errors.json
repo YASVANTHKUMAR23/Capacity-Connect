@@ -1,0 +1,8 @@
+{
+  "GENERIC": "Something went wrong. Please try again.",
+  "NETWORK_ERROR": "Unable to reach the server. Please check your connection.",
+  "UNAUTHORIZED": "Your session has expired. Please sign in again.",
+  "FORBIDDEN": "You do not have permission to perform this action.",
+  "NOT_FOUND": "The requested resource was not found.",
+  "ENROLLMENT_REQUIRED": "You must be enrolled in this course to access its materials."
+}

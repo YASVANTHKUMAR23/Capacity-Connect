@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
+import { useTranslation } from 'react-i18next';
 import {
   FolderGit2,
   FileText,
@@ -31,6 +32,7 @@ export const TraineeLibraryPage: React.FC<TraineeLibraryPageProps> = ({
   onSelectTab,
   showToast,
 }) => {
+  const { t } = useTranslation(['library', 'common']);
   const { setSelectedCourseId, enrollCourse } = useTraineeData();
 
   const [coursesLib, setCoursesLib] = useState<any[]>([]);
@@ -40,6 +42,7 @@ export const TraineeLibraryPage: React.FC<TraineeLibraryPageProps> = ({
   const [selectedCourseFilter, setSelectedCourseFilter] = useState('All');
   const [collapsedCourses, setCollapsedCourses] = useState<Record<string, boolean>>({});
   const [previewItem, setPreviewItem] = useState<any | null>(null);
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
 
   const loadLibrary = useCallback(async () => {
     if (!getAccessToken()) {
@@ -97,7 +100,23 @@ export const TraineeLibraryPage: React.FC<TraineeLibraryPageProps> = ({
 
   const handlePreview = async (item: any) => {
     setPreviewItem(item);
+    setPreviewUrl(null);
     try {
+      const token = getAccessToken();
+      const res = await fetch(`${API_BASE_URL}/trainee/library/${item.id}/preview`, {
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+        credentials: 'include',
+      });
+      if (res.ok) {
+        const contentType = res.headers.get('content-type') || '';
+        if (contentType.includes('application/json')) {
+          const json = await res.json();
+          if (json?.data?.url) setPreviewUrl(json.data.url);
+        } else {
+          const blob = await res.blob();
+          setPreviewUrl(URL.createObjectURL(blob));
+        }
+      }
       await traineeApi.recordLibraryView(item.id);
     } catch {
       // Non-blocking
@@ -350,9 +369,9 @@ export const TraineeLibraryPage: React.FC<TraineeLibraryPageProps> = ({
               </button>
             </div>
             <div className="flex-1 bg-slate-100 p-4 flex items-center justify-center min-h-[400px]">
-              {['PDF'].includes((previewItem.format || '').toUpperCase()) ? (
+              {['PDF'].includes((previewItem.format || '').toUpperCase()) && previewUrl ? (
                 <iframe
-                  src={`${ASSET_BASE_URL}${previewItem.url}`}
+                  src={previewUrl}
                   title={previewItem.title}
                   className="w-full h-[65vh] rounded-xl bg-white"
                 />

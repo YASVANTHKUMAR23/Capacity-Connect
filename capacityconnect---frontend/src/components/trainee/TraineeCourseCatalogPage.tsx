@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { useTraineeData } from '../../context/TraineeDataContext';
 import { TraineeTab, TraineeCourseItem } from '../../types';
 import {
@@ -31,6 +32,7 @@ export const TraineeCourseCatalogPage: React.FC<TraineeCourseCatalogPageProps> =
   onSelectTab,
   showToast,
 }) => {
+  const { t } = useTranslation(['courses', 'common', 'enums']);
   const { courses, enrollCourse, setSelectedCourseId, isLoading } = useTraineeData();
   const { isRowProcessing, executeRowAction } = useRowActionLoading();
   const [searchQuery, setSearchQuery] = useState('');
@@ -272,11 +274,11 @@ export const TraineeCourseCatalogPage: React.FC<TraineeCourseCatalogPageProps> =
 
                 {/* Instructor byline */}
                 <div className="flex items-center gap-2 mt-2.5">
-                  <div className="w-6 h-6 rounded-full bg-blue-100 text-blue-700 font-bold text-[10px] grid place-items-center">
+                  <div className="px-2 py-0.5 rounded-full bg-blue-100 text-blue-700 font-bold text-[10px] whitespace-nowrap shrink-0">
                     {course.code || 'IM'}
                   </div>
                   <span className="text-xs text-[#5b6478]">
-                    Instructor: <strong className="text-slate-800 font-medium">{course.trainer}</strong>
+                    {t('courses:catalog.instructorLabel')} <strong className="text-slate-800 font-medium">{course.trainer}</strong>
                   </span>
                 </div>
 

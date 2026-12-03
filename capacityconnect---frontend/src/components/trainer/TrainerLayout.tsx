@@ -1,3 +1,6 @@
+import { PortalLanguageDropdown } from '../common/PortalLanguageDropdown';
+import { TrainerTranslationProvider, useTrainerTranslation } from '../../context/TrainerTranslationContext';
+import { useTranslation } from 'react-i18next';
 import React, { useState } from 'react';
 import {
   Menu,
@@ -33,6 +36,11 @@ interface TrainerLayoutProps {
   children: React.ReactNode;
 }
 
+const TrainerLanguageControl: React.FC = () => {
+  const { language, setLanguage, languages } = useTrainerTranslation();
+  return <PortalLanguageDropdown language={language} languages={languages} onChange={setLanguage} />;
+};
+
 export const TrainerLayout: React.FC<TrainerLayoutProps> = ({
   currentTab,
   onSelectTab,
@@ -40,6 +48,7 @@ export const TrainerLayout: React.FC<TrainerLayoutProps> = ({
   showToast,
   children,
 }) => {
+  const { t } = useTranslation();
   const {
     profile,
     notifications,
@@ -108,6 +117,7 @@ export const TrainerLayout: React.FC<TrainerLayoutProps> = ({
   };
 
   return (
+    <TrainerTranslationProvider>
     <div className="min-h-screen bg-[#f3f4f8] flex text-slate-800 antialiased selection:bg-blue-600 selection:text-white relative">
       {/* Mobile backdrop when sidebar is open */}
       {isSidebarOpen && (
@@ -500,6 +510,7 @@ export const TrainerLayout: React.FC<TrainerLayoutProps> = ({
 
             {/* Right Header Controls */}
             <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+              <TrainerLanguageControl />
 
               {/* Search Icon Button */}
               <button
@@ -790,5 +801,6 @@ export const TrainerLayout: React.FC<TrainerLayoutProps> = ({
         </div>
       )}
     </div>
+    </TrainerTranslationProvider>
   );
 };

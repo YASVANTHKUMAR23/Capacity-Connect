@@ -40,10 +40,15 @@ export interface ApiResponse<T = any> {
   user?: any;
 }
 
+import i18n from '../i18n';
+
 export async function authFetch<T = any>(endpoint: string, options: RequestInit = {}): Promise<ApiResponse<T>> {
   const headers = new Headers(options.headers || {});
   if (!headers.has('Content-Type') && !(options.body instanceof FormData)) {
     headers.set('Content-Type', 'application/json');
+  }
+  if (!headers.has('Accept-Language')) {
+    headers.set('Accept-Language', i18n.language === 'hi' ? 'hi' : 'en');
   }
 
   const token = getAccessToken();

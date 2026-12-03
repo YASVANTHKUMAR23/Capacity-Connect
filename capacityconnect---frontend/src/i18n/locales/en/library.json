@@ -1,0 +1,16 @@
+{
+  "title": "Learning Library",
+  "subtitle": "Access official Course Books and Trainer Library study materials for your enrolled courses.",
+  "searchPlaceholder": "Search materials by title, filename, or topic...",
+  "allCourses": "All Courses",
+  "courseBook": "Course Book",
+  "trainerLibrary": "Trainer Library",
+  "enrollToUnlock": "Enroll to Unlock Materials",
+  "lockedBanner": "Enroll in this course to preview and download its Course Book and Trainer Library files.",
+  "emptyCourseBook": "No Course Book materials uploaded yet.",
+  "emptyTrainerLibrary": "No Trainer Library materials uploaded yet.",
+  "downloadFailed": "Unable to download this material.",
+  "enrollSuccess": "Enrolled in \"{{title}}\". Course Book & Trainer Library unlocked!",
+  "loadError": "Failed to load library.",
+  "previewFallback": "Click Download to open this {{format}} file."
+}

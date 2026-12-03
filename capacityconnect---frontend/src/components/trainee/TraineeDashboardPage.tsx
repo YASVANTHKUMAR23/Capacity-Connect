@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next';
 import React, { useState, useEffect } from 'react';
 import { TraineeTab } from '../../types';
 import { useTraineeData } from '../../context/TraineeDataContext';
@@ -32,6 +33,7 @@ export const TraineeDashboardPage: React.FC<TraineeDashboardPageProps> = ({
   onSelectTab,
   showToast,
 }) => {
+  const { t } = useTranslation();
   const { courses, assessments, earnedCertificates, monthlyProgress, weeklyEngagement, mentors, competencies, setSelectedCourseId, profile, isLoading } = useTraineeData();
   const { announcements } = useAdminData();
   const [announcementModalOpen, setAnnouncementModalOpen] = useState(false);
@@ -110,7 +112,7 @@ export const TraineeDashboardPage: React.FC<TraineeDashboardPageProps> = ({
           {/* Card 1: Completion */}
           <div className="p-4 sm:p-5 rounded-[14px] bg-white border border-[#e6e9f2] shadow-2xs flex flex-col justify-between h-[200px] mt-[45px]">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-medium text-[#5b6478]">Completion</span>
+              <span className="text-xs font-medium text-[#5b6478]">{t('trainee.completion')}</span>
               <div className="w-8 h-8 rounded-xl bg-blue-50 text-blue-700 flex items-center justify-center">
                 <CheckCircle2 className="w-4 h-4" />
               </div>
@@ -131,7 +133,7 @@ export const TraineeDashboardPage: React.FC<TraineeDashboardPageProps> = ({
           {/* Card 2: Average score */}
           <div className="p-4 sm:p-5 rounded-[14px] bg-white border border-[#e6e9f2] shadow-2xs flex flex-col justify-between h-[200px] mt-[45px]">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-medium text-[#5b6478]">Average score</span>
+              <span className="text-xs font-medium text-[#5b6478]">{t('trainee.averageScore')}</span>
               <div className="w-8 h-8 rounded-xl bg-emerald-50 text-emerald-700 flex items-center justify-center">
                 <Award className="w-4 h-4" />
               </div>
@@ -144,7 +146,7 @@ export const TraineeDashboardPage: React.FC<TraineeDashboardPageProps> = ({
                 <span>↗ 2.8% vs last 30 days</span>
               </span>
             </div>
-            <p className="text-[11px] text-slate-400 mt-1">Passing benchmark: 60%</p>
+            <p className="text-[11px] text-slate-400 mt-1">{t('trainee.passingBenchmark')}</p>
           </div>
 
           {/* Card 3: Competency level */}
@@ -153,7 +155,7 @@ export const TraineeDashboardPage: React.FC<TraineeDashboardPageProps> = ({
             className="p-4 sm:p-5 pt-5 rounded-[14px] bg-white border border-[#e6e9f2] shadow-2xs cursor-pointer hover:border-blue-200 transition-colors flex flex-col justify-between h-[200px] mt-0 mb-0 ml-0"
           >
             <div className="flex items-center justify-between">
-              <span className="text-xs font-medium text-[#5b6478]">Competency level</span>
+              <span className="text-xs font-medium text-[#5b6478]">{t('trainee.competencyLevel')}</span>
               <div className="w-8 h-8 rounded-xl bg-purple-50 text-purple-700 flex items-center justify-center">
                 <TrendingUp className="w-4 h-4" />
               </div>
@@ -172,7 +174,7 @@ export const TraineeDashboardPage: React.FC<TraineeDashboardPageProps> = ({
           {/* Card 4: Study streak */}
           <div className="p-4 sm:p-5 rounded-[14px] bg-white border border-[#e6e9f2] shadow-2xs flex flex-col justify-between h-[200px] mt-0">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-medium text-[#5b6478]">Study streak</span>
+              <span className="text-xs font-medium text-[#5b6478]">{t('trainee.studyStreak')}</span>
               <div className="w-8 h-8 rounded-xl bg-amber-50 text-amber-700 flex items-center justify-center">
                 <Flame className="w-4 h-4 text-amber-600" />
               </div>
@@ -185,7 +187,7 @@ export const TraineeDashboardPage: React.FC<TraineeDashboardPageProps> = ({
                 <span>↗ 3 days</span>
               </span>
             </div>
-            <p className="text-[11px] text-slate-400 mt-1">Active weekly streak</p>
+            <p className="text-[11px] text-slate-400 mt-1">{t('trainee.activeWeeklyStreak')}</p>
           </div>
         </div>
       </div>
@@ -198,11 +200,11 @@ export const TraineeDashboardPage: React.FC<TraineeDashboardPageProps> = ({
           className="p-5 rounded-[14px] bg-white border border-[#e6e9f2] shadow-2xs flex items-center justify-between cursor-pointer hover:border-blue-300 transition-all group"
         >
           <div>
-            <span className="text-xs font-medium text-[#5b6478] block">My courses</span>
+            <span className="text-xs font-medium text-[#5b6478] block">{t('trainee.myCourses')}</span>
             <span className="text-2xl sm:text-3xl font-bold text-[#1c2333] mt-1 block">
               {activeCourseCount}
             </span>
-            <span className="text-xs text-[#5b6478] mt-0.5 block">in progress</span>
+            <span className="text-xs text-[#5b6478] mt-0.5 block">{t('trainee.inProgress')}</span>
           </div>
           <div className="w-12 h-12 rounded-xl bg-[#e8efff] flex items-center justify-center text-[#1f5eff] group-hover:scale-105 transition-transform">
             <BookOpen className="w-6 h-6" />
@@ -215,7 +217,7 @@ export const TraineeDashboardPage: React.FC<TraineeDashboardPageProps> = ({
           className="p-5 rounded-[14px] bg-white border border-[#e6e9f2] shadow-2xs flex items-center justify-between cursor-pointer hover:border-amber-300 transition-all group"
         >
           <div>
-            <span className="text-xs font-medium text-[#5b6478] block">Assessments due</span>
+            <span className="text-xs font-medium text-[#5b6478] block">{t('trainee.assessmentsDue')}</span>
             <span className="text-2xl sm:text-3xl font-bold text-[#1c2333] mt-1 block">
               {dueAssessmentsCount}
             </span>
@@ -232,11 +234,11 @@ export const TraineeDashboardPage: React.FC<TraineeDashboardPageProps> = ({
           className="p-5 rounded-[14px] bg-white border border-[#e6e9f2] shadow-2xs flex items-center justify-between cursor-pointer hover:border-emerald-300 transition-all group"
         >
           <div>
-            <span className="text-xs font-medium text-[#5b6478] block">Certificates</span>
+            <span className="text-xs font-medium text-[#5b6478] block">{t('trainee.certificates')}</span>
             <span className="text-2xl sm:text-3xl font-bold text-[#1c2333] mt-1 block">
               {certificatesCount}
             </span>
-            <span className="text-xs text-[#5b6478] mt-0.5 block">earned</span>
+            <span className="text-xs text-[#5b6478] mt-0.5 block">{t('trainee.earned')}</span>
           </div>
           <div className="w-12 h-12 rounded-xl bg-[#e7f7ee] flex items-center justify-center text-[#15803d] group-hover:scale-105 transition-transform">
             <Award className="w-6 h-6" />
@@ -538,8 +540,8 @@ export const TraineeDashboardPage: React.FC<TraineeDashboardPageProps> = ({
                 </div>
 
                 <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-xs text-[#5b6478]">
-                  <span>Recorded hours this week: <strong className="text-slate-800">{weeklyEngagement.reduce((total, item) => total + item.h, 0).toFixed(1)} hrs</strong></span>
-                  <span className="text-slate-500">Based on your logged study activity</span>
+                  <span>{t('trainee.recordedHoursThisWeek')} <strong className="text-slate-800">{weeklyEngagement.reduce((total, item) => total + item.h, 0).toFixed(1)} hrs</strong></span>
+                  <span className="text-slate-500">{t('trainee.basedOnLoggedActivity')}</span>
                 </div>
               </div>
             </div>
@@ -549,8 +551,8 @@ export const TraineeDashboardPage: React.FC<TraineeDashboardPageProps> = ({
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <section className="p-5 sm:p-6 rounded-[14px] bg-white border border-[#e6e9f2] shadow-2xs">
-          <h3 className="text-sm font-bold text-[#1c2333]">Available courses</h3>
-          <p className="text-xs text-[#5b6478] mt-0.5">Published courses from the training team</p>
+          <h3 className="text-sm font-bold text-[#1c2333]">{t('trainee.availableCourses')}</h3>
+          <p className="text-xs text-[#5b6478] mt-0.5">{t('trainee.publishedCoursesFromTeam')}</p>
           <div className="space-y-3 mt-4">
             {courses.filter((course) => !course.enrolled).slice(0, 2).map((course) => (
               <button key={course.id} type="button" onClick={() => { setSelectedCourseId(course.id); onSelectTab('course-catalog'); }} className="w-full text-left p-3.5 rounded-xl border border-[#e6e9f2] hover:border-blue-300 flex items-center justify-between gap-3">
@@ -560,34 +562,34 @@ export const TraineeDashboardPage: React.FC<TraineeDashboardPageProps> = ({
             ))}
             {!courses.some((course) => !course.enrolled) && <p className="text-xs text-slate-500">No available courses right now.</p>}
           </div>
-          <button type="button" onClick={() => onSelectTab('course-catalog')} className="text-xs font-semibold text-[#1f5eff] mt-4">Explore course catalog</button>
+          <button type="button" onClick={() => onSelectTab('course-catalog')} className="text-xs font-semibold text-[#1f5eff] mt-4">{t('trainee.exploreCourseCatalog')}</button>
         </section>
         <section className="p-5 sm:p-6 rounded-[14px] bg-white border border-[#e6e9f2] shadow-2xs">
-          <h3 className="text-sm font-bold text-[#1c2333]">Available mentors</h3>
-          <p className="text-xs text-[#5b6478] mt-0.5">Mentors managed by the training team</p>
+          <h3 className="text-sm font-bold text-[#1c2333]">{t('trainee.availableMentors')}</h3>
+          <p className="text-xs text-[#5b6478] mt-0.5">{t('trainee.mentorsManagedByTeam')}</p>
           <div className="space-y-3 mt-4">
             {mentors.slice(0, 2).map((mentor) => <div key={mentor.id} className="p-3.5 rounded-xl border border-[#e6e9f2]"><strong className="block text-sm text-[#1c2333]">{mentor.name}</strong><span className="text-[11px] text-[#5b6478]">{mentor.designation || mentor.specialization} · {mentor.domain || mentor.division || ''}</span></div>)}
-            {!mentors.length && <p className="text-xs text-slate-500">No mentors are currently available.</p>}
+            {!mentors.length && <p className="text-xs text-slate-500">{t('trainee.noMentorsAvailable')}</p>}
           </div>
-          <button type="button" onClick={() => onSelectTab('mentors')} className="text-xs font-semibold text-[#1f5eff] mt-4">Explore mentors</button>
+          <button type="button" onClick={() => onSelectTab('mentors')} className="text-xs font-semibold text-[#1f5eff] mt-4">{t('trainee.exploreMentors')}</button>
         </section>
       </div>
 
       {/* Continue learning Table */}
       <div className="p-5 sm:p-6 rounded-[14px] bg-white border border-[#e6e9f2] shadow-2xs">
         <div className="mb-4">
-          <h3 className="text-sm font-bold text-[#1c2333]">Continue learning</h3>
-          <p className="text-xs text-[#5b6478] mt-0.5">Pick up where you left off</p>
+          <h3 className="text-sm font-bold text-[#1c2333]">{t('trainee.continueLearning')}</h3>
+          <p className="text-xs text-[#5b6478] mt-0.5">{t('trainee.pickUpWhereLeftOff')}</p>
         </div>
 
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs">
             <thead>
               <tr className="text-[#5b6478] border-b border-slate-100 font-medium">
-                <th className="pb-3 font-medium">Course</th>
-                <th className="pb-3 font-medium">Next module</th>
-                <th className="pb-3 font-medium">Progress</th>
-                <th className="pb-3 font-medium">Deadline</th>
+                <th className="pb-3 font-medium">{t('trainee.course')}</th>
+                <th className="pb-3 font-medium">{t('trainee.nextModule')}</th>
+                <th className="pb-3 font-medium">{t('trainee.progress')}</th>
+                <th className="pb-3 font-medium">{t('trainee.deadline')}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">

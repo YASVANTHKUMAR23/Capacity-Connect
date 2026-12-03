@@ -1,4 +1,5 @@
 import React from 'react';
+import { useFormatters } from '../../i18n/useFormatters';
 import { useTraineeData } from '../../context/TraineeDataContext';
 import { TraineeTab } from '../../types';
 import { Target, TrendingUp, Sparkles, AlertCircle, ArrowRight } from 'lucide-react';
@@ -13,6 +14,7 @@ export const TraineeCompetencyPage: React.FC<TraineeCompetencyPageProps> = ({
   onSelectTab,
   showToast,
 }) => {
+  const { formatDate } = useFormatters();
   const { competencies, onboardingResults, isLoading, setSelectedCourseId } = useTraineeData();
   const subjects = competencies.map((item) => ({ name: item.subject, score: item.currentScore, target: item.targetScore }));
   const overallScore = competencies.length ? Math.round(competencies.reduce((sum, item) => sum + item.currentScore, 0) / competencies.length) : null;

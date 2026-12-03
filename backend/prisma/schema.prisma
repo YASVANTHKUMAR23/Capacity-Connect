@@ -265,15 +265,16 @@ model Division {
 }
 
 model UserProfile {
-  id             String   @id @default(uuid()) @db.Uuid
-  userId         String   @unique @db.Uuid
-  divisionId     String?  @db.Uuid
-  employeeId     String?
-  phone          String?
-  officeLocation String?  @default("New Delhi")
-  avatarUrl      String?
-  createdAt      DateTime @default(now()) @db.Timestamptz(6)
-  updatedAt      DateTime @updatedAt @db.Timestamptz(6)
+  id              String   @id @default(uuid()) @db.Uuid
+  userId          String   @unique @db.Uuid
+  divisionId      String?  @db.Uuid
+  employeeId      String?
+  phone           String?
+  officeLocation  String?  @default("New Delhi")
+  avatarUrl       String?
+  preferredLocale String?  @default("en")
+  createdAt       DateTime @default(now()) @db.Timestamptz(6)
+  updatedAt       DateTime @updatedAt @db.Timestamptz(6)
 
   user     User      @relation(fields: [userId], references: [id], onDelete: Cascade)
   division Division? @relation(fields: [divisionId], references: [id], onDelete: SetNull)
@@ -889,4 +890,27 @@ model PortalSettings {
   updatedAt             DateTime @updatedAt @db.Timestamptz(6)
 
   @@map("portal_settings")
+}
+
+enum TranslationStatus {
+  DRAFT
+  MACHINE
+  REVIEWED
+  PUBLISHED
+}
+
+model ContentTranslation {
+  id             String            @id @default(uuid()) @db.Uuid
+  entityType     String
+  entityId       String            @db.Uuid
+  locale         String
+  field          String
+  value          String
+  status         TranslationStatus @default(DRAFT)
+  translatedById String?           @db.Uuid
+  updatedAt      DateTime          @updatedAt @db.Timestamptz(6)
+
+  @@unique([entityType, entityId, locale, field])
+  @@index([entityType, locale, entityId])
+  @@map("content_translations")
 }

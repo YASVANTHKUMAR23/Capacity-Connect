@@ -1,0 +1,48 @@
+{
+  "status": {
+    "ACTIVE": "Active",
+    "DRAFT": "Draft",
+    "ARCHIVED": "Archived",
+    "ENROLLED": "Enrolled",
+    "COMPLETED": "Completed",
+    "DROPPED": "Dropped",
+    "AVAILABLE": "Available"
+  },
+  "level": {
+    "BEGINNER": "Beginner",
+    "INTERMEDIATE": "Intermediate",
+    "ADVANCED": "Advanced"
+  },
+  "assessmentType": {
+    "QUIZ": "Quiz",
+    "EXAM": "Exam",
+    "ASSIGNMENT": "Assignment",
+    "PRACTICAL": "Practical",
+    "DIAGNOSTIC": "Diagnostic"
+  },
+  "assessmentDisplayStatus": {
+    "LIVE": "Live",
+    "UPCOMING": "Upcoming",
+    "COMPLETED": "Completed"
+  },
+  "mentorStatus": {
+    "PENDING": "Pending",
+    "APPROVED": "Approved",
+    "COMPLETED": "Completed",
+    "REJECTED": "Rejected"
+  },
+  "competencyStatus": {
+    "MEETS_TARGET": "Meets target",
+    "GAP": "Gap"
+  },
+  "materialCollection": {
+    "COURSE_BOOK": "Course Book",
+    "TRAINER_LIBRARY": "Trainer Library"
+  },
+  "materialCategory": {
+    "Documents": "Documents",
+    "Presentations": "Presentations",
+    "Datasets": "Datasets",
+    "Videos": "Videos"
+  }
+}
