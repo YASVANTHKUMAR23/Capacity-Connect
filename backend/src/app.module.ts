@@ -7,6 +7,8 @@ import { configuration } from './config/configuration';
 import { DatabaseModule } from './database/database.module';
 import { StorageModule } from './storage/storage.module';
 import { TranslationModule } from './i18n/translation.module';
+import { EventsModule } from './modules/events/events.module';
+import { RedisModule } from './modules/redis/redis.module';
 import { AuthModule } from './modules/auth/auth.module';
 import { UsersModule } from './modules/users/users.module';
 import { RolesModule } from './modules/roles/roles.module';
@@ -28,6 +30,8 @@ import { HttpLoggerMiddleware } from './common/middleware/http-logger.middleware
     }),
     StorageModule,
     TranslationModule,
+    EventsModule,
+    RedisModule,
     ThrottlerModule.forRoot([
       {
         ttl: 60000,

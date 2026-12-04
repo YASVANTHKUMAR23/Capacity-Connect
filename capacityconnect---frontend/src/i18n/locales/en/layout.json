@@ -17,5 +17,8 @@
     "profile": "Profile"
   },
   "roleLocation": "Trainee · {{location}}",
-  "signOut": "Sign Out"
+  "signOut": "Sign Out",
+  "common": {
+    "askAssistant": "Ask Assistant"
+  }
 }

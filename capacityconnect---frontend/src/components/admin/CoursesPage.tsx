@@ -128,8 +128,8 @@ export const CoursesPage: React.FC<CoursesPageProps> = ({ showToast }) => {
         </div>
 
         {/* Search and Filters row (Desktop) */}
-        <div className="hidden sm:flex items-center gap-3 flex-1 max-w-xl justify-end">
-          <div className="relative flex-1 max-w-xs">
+        <div className="hidden sm:flex items-center gap-3 flex-1 max-w-2xl justify-end">
+          <div className="relative flex-1 min-w-[200px] max-w-sm">
             <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
             <input
               type="text"
@@ -144,7 +144,7 @@ export const CoursesPage: React.FC<CoursesPageProps> = ({ showToast }) => {
             <select
               value={subjectFilter}
               onChange={(e) => setSubjectFilter(e.target.value)}
-              className="appearance-none bg-white border border-slate-200/90 rounded-xl px-3.5 py-2 pr-8 text-xs font-medium text-slate-700 shadow-2xs focus:outline-hidden cursor-pointer"
+              className="appearance-none bg-white border border-slate-200/90 rounded-xl px-3.5 py-2 pr-8 text-xs font-medium text-slate-700 shadow-2xs focus:outline-hidden cursor-pointer max-w-[180px] truncate"
             >
               <option value="All">Subject: All</option>
               {categories.map((cat) => (

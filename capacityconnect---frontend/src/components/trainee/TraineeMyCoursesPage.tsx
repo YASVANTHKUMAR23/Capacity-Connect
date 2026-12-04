@@ -167,12 +167,17 @@ export const TraineeMyCoursesPage: React.FC<TraineeMyCoursesPageProps> = ({
                 >
                   {/* Left: Thumbnail & Course Info */}
                   <div className="flex items-start sm:items-center gap-4 flex-1 min-w-0">
-                    <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-xl overflow-hidden shrink-0 bg-slate-900 relative shadow-inner">
-                      <img
-                        src={c.imageUrl}
-                        alt={c.title}
-                        className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                      />
+                    <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-xl overflow-hidden shrink-0 bg-gradient-to-br from-slate-800 to-slate-950 relative shadow-inner">
+                      {c.imageUrl && (
+                        <img
+                          src={c.imageUrl}
+                          alt={c.title}
+                          onError={(e) => {
+                            e.currentTarget.style.display = 'none';
+                          }}
+                          className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                        />
+                      )}
                       <div className="absolute inset-0 bg-gradient-to-t from-black/60 to-transparent" />
                       <div className="absolute bottom-1 left-1.5 text-white text-[10px] font-bold">
                         {c.code}

@@ -19,7 +19,6 @@ import {
   Radio,
 } from 'lucide-react';
 import { useTrainerData } from '../../context/TrainerDataContext';
-import { useAdminData } from '../../context/AdminDataContext';
 import { TrainerTab } from '../../types';
 import { DashboardAnnouncementCard } from '../common/DashboardAnnouncementCard';
 import { DashboardSkeleton } from '../common/Skeleton';
@@ -101,8 +100,24 @@ export const TrainerDashboardPage: React.FC<TrainerDashboardPageProps> = ({
   showToast,
 }) => {
   const { trainees, courses, assessments, setSelectedTraineeId, sendReminder, setIsChatbotOpen, notifications, monthlyTrends, dashboardMetrics, isLoading } = useTrainerData();
-  const { announcements: adminAnnouncements } = useAdminData();
+  const adminAnnouncements: any[] = [];
   const [showNotice, setShowNotice] = useState(true);
+  const [announcementIndex, setAnnouncementIndex] = useState(0);
+  const [hoveredMonthIndex, setHoveredMonthIndex] = useState<number | null>(4); // default Oct
+  const [reminderModalTrainee, setReminderModalTrainee] = useState<{ id: string; name: string; course: string } | null>(null);
+  const [reminderSubject, setReminderSubject] = useState('Urgent: Complete your Cyclone Track module before 31 Oct');
+  const [reminderMessage, setReminderMessage] = useState(
+    'Dear Officer, please complete your pending Cyclone Track Analysis modules and simulation test prior to the Directorate deadline.',
+  );
+
+  const announcementsCount = adminAnnouncements.length > 0 ? adminAnnouncements.length : TRAINER_ANNOUNCEMENTS.length;
+  useEffect(() => {
+    if (announcementsCount <= 1) return;
+    const timer = setInterval(() => {
+      setAnnouncementIndex((prev) => (prev + 1) % announcementsCount);
+    }, 7000);
+    return () => clearInterval(timer);
+  }, [announcementsCount]);
 
   if (isLoading) {
     return <DashboardSkeleton />;
@@ -162,7 +177,6 @@ export const TrainerDashboardPage: React.FC<TrainerDashboardPageProps> = ({
       ];
 
   // Multi-announcement carousel with automated looping
-  const [announcementIndex, setAnnouncementIndex] = useState(0);
   const currentAnnouncement = activeAnnouncementsList[announcementIndex % activeAnnouncementsList.length];
 
   const handleNextAnnouncement = () => {
@@ -173,25 +187,7 @@ export const TrainerDashboardPage: React.FC<TrainerDashboardPageProps> = ({
     setAnnouncementIndex((prev) => (prev - 1 + activeAnnouncementsList.length) % activeAnnouncementsList.length);
   };
 
-  // Auto-advance loop every 7 seconds
-  useEffect(() => {
-    if (activeAnnouncementsList.length <= 1) return;
-    const timer = setInterval(() => {
-      setAnnouncementIndex((prev) => (prev + 1) % activeAnnouncementsList.length);
-    }, 7000);
-    return () => clearInterval(timer);
-  }, [activeAnnouncementsList.length]);
-
-  // Hover state for interactive SVG chart tooltip
-  const [hoveredMonthIndex, setHoveredMonthIndex] = useState<number | null>(4); // default Oct
-
   // Quick reminder modal state (t13-reminder-popup with bounded responsive sizing)
-  const [reminderModalTrainee, setReminderModalTrainee] = useState<{ id: string; name: string; course: string } | null>(null);
-  const [reminderSubject, setReminderSubject] = useState('Urgent: Complete your Cyclone Track module before 31 Oct');
-  const [reminderMessage, setReminderMessage] = useState(
-    'Dear Trainee,\n\nYou are currently behind schedule on Module 2 assessments. Please complete the Dvorak pattern practice questions before the deadline.'
-  );
-
   const attentionTrainees = trainees.filter((t) => t.status === 'Needs attention').slice(0, 3);
 
   const handleOpenRemind = (t: typeof trainees[0]) => {

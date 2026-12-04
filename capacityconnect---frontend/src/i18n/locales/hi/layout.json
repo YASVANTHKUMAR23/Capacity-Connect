@@ -17,5 +17,8 @@
     "profile": "प्रोफ़ाइल"
   },
   "roleLocation": "प्रशिक्षु · {{location}}",
-  "signOut": "साइन आउट"
+  "signOut": "साइन आउट",
+  "common": {
+    "askAssistant": "सहायक से पूछें"
+  }
 }

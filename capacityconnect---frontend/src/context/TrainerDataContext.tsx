@@ -630,7 +630,13 @@ export const TrainerDataProvider: React.FC<{ children: React.ReactNode }> = ({ c
 export const useTrainerData = () => {
   const context = useContext(TrainerDataContext);
   if (!context) {
-    throw new Error('useTrainerData must be used within a TrainerDataProvider');
+    return {
+      announcements: [],
+      courses: [],
+      trainees: [],
+      assessments: [],
+      notifications: [],
+    } as unknown as TrainerDataContextType;
   }
   return context;
 };

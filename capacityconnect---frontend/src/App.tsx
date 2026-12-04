@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { getStoredUserRole, resolveRouteFromLocation } from './utils/routeResolver';
 import { Screen, AdminTab, TrainerTab, TraineeTab, UserAccount } from './types';
 import { UnifiedDataProvider } from './context/UnifiedDataContext';
 import { AdminDataProvider } from './context/AdminDataContext';
@@ -196,6 +197,7 @@ export default function App() {
   const [verificationEmail, setVerificationEmail] = useState<string>('');
   const [emailModalOpen, setEmailModalOpen] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [navVersion, setNavVersion] = useState(0);
 
   const showToast = (msg: string) => {
     setToastMessage(msg);
@@ -205,25 +207,73 @@ export default function App() {
     setCurrentAdminTab(tab);
     localStorage.setItem('cc_active_admin_tab', tab);
     const url = new URL(window.location.href);
-    url.searchParams.set('tab', tab);
-    window.history.replaceState({}, '', url.toString());
+    if (url.searchParams.get('tab') !== tab) {
+      url.searchParams.set('tab', tab);
+      window.history.pushState({ tab }, '', url.toString());
+    }
   };
 
   const handleSelectTrainerTab = (tab: TrainerTab) => {
     setCurrentTrainerTab(tab);
     localStorage.setItem('cc_active_trainer_tab', tab);
     const url = new URL(window.location.href);
-    url.searchParams.set('tab', tab);
-    window.history.replaceState({}, '', url.toString());
+    if (url.searchParams.get('tab') !== tab) {
+      url.searchParams.set('tab', tab);
+      window.history.pushState({ tab }, '', url.toString());
+    }
   };
 
   const handleSelectTraineeTab = (tab: TraineeTab) => {
     setCurrentTraineeTab(tab);
     localStorage.setItem('cc_active_trainee_tab', tab);
     const url = new URL(window.location.href);
-    url.searchParams.set('tab', tab);
-    window.history.replaceState({}, '', url.toString());
+    if (url.searchParams.get('tab') !== tab) {
+      url.searchParams.set('tab', tab);
+      window.history.pushState({ tab }, '', url.toString());
+    }
   };
+
+  useEffect(() => {
+    const handlePopState = () => {
+      const hasToken = Boolean(getAccessToken());
+      const role = getStoredUserRole();
+      const resolved = resolveRouteFromLocation(
+        window.location.pathname,
+        window.location.search,
+        hasToken,
+        role,
+      );
+
+      if (resolved.unauthorizedRedirect) {
+        const targetUrl = new URL(window.location.href);
+        targetUrl.pathname = `/${resolved.screen}`;
+        if (resolved.tab) {
+          targetUrl.searchParams.set('tab', resolved.tab);
+        } else {
+          targetUrl.searchParams.delete('tab');
+        }
+        window.history.replaceState({ screen: resolved.screen, tab: resolved.tab }, '', targetUrl.toString());
+      }
+
+      setCurrentScreen(resolved.screen);
+      localStorage.setItem('cc_active_screen', resolved.screen);
+
+      if (resolved.screen === 'admin-portal' && resolved.tab) {
+        setCurrentAdminTab(resolved.tab as AdminTab);
+        localStorage.setItem('cc_active_admin_tab', resolved.tab);
+      } else if (resolved.screen === 'trainer-portal' && resolved.tab) {
+        setCurrentTrainerTab(resolved.tab as TrainerTab);
+        localStorage.setItem('cc_active_trainer_tab', resolved.tab);
+      } else if (resolved.screen === 'trainee-portal' && resolved.tab) {
+        setCurrentTraineeTab(resolved.tab as TraineeTab);
+        localStorage.setItem('cc_active_trainee_tab', resolved.tab);
+      }
+      setNavVersion((v) => v + 1);
+    };
+
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, []);
 
   useEffect(() => {
     if (!toastMessage) return;
@@ -338,9 +388,6 @@ export default function App() {
 
   return (
     <UnifiedDataProvider>
-      <AdminDataProvider>
-        <TrainerDataProvider>
-          <TraineeDataProvider>
           <div className="min-h-screen text-slate-900 flex flex-col justify-between relative selection:bg-slate-900 selection:text-white">
             {/* Global Toast Notification */}
             {toastMessage && (
@@ -359,6 +406,7 @@ export default function App() {
 
             {/* If Trainer Portal is active (Dr. Ravi Menon) */}
             {currentScreen === 'trainer-portal' ? (
+              <TrainerDataProvider>
               <TrainerLayout
                 currentTab={currentTrainerTab}
                 onSelectTab={handleSelectTrainerTab}
@@ -390,7 +438,9 @@ export default function App() {
                   <TrainerNotificationsPage onSelectTab={handleSelectTrainerTab} showToast={showToast} />
                 )}
               </TrainerLayout>
+              </TrainerDataProvider>
             ) : currentScreen === 'admin-portal' ? (
+              <AdminDataProvider>
               <AdminLayout
                 currentTab={currentAdminTab}
                 onSelectTab={handleSelectAdminTab}
@@ -415,8 +465,10 @@ export default function App() {
                 {currentAdminTab === 'competency' && <CompetencyPage />}
                 {currentAdminTab === 'settings' && <SettingsPage showToast={showToast} />}
               </AdminLayout>
+              </AdminDataProvider>
             ) : currentScreen === 'trainee-setup' ? (
               /* Gated 4-Step Trainee Profile Setup Flow (Screens 01-04: No sidebar/navbar) */
+              <TraineeDataProvider>
               <TraineeSetupModal
                 onComplete={() => {
                   setCurrentScreen('trainee-portal');
@@ -429,8 +481,10 @@ export default function App() {
                 }}
                 showToast={showToast}
               />
+              </TraineeDataProvider>
             ) : currentScreen === 'trainee-take-assessment' ? (
               /* Gated Fullscreen Take Assessment Mode (Screen 12: No sidebar/navbar) */
+              <TraineeDataProvider>
               <TraineeTakeAssessmentPage
                 assessmentId={activeAssessmentId}
                 onFinishTest={() => {
@@ -443,8 +497,10 @@ export default function App() {
                 }}
                 showToast={showToast}
               />
+              </TraineeDataProvider>
             ) : currentScreen === 'trainee-portal' ? (
               /* Trainee Portal (Screens 05-20) */
+              <TraineeDataProvider>
               <TraineeLayout
                 currentTab={currentTraineeTab}
                 onSelectTab={handleSelectTraineeTab}
@@ -512,6 +568,7 @@ export default function App() {
                   <TraineeLibraryPage onSelectTab={handleSelectTraineeTab} showToast={showToast} />
                 )}
               </TraineeLayout>
+              </TraineeDataProvider>
             ) : (
               /* Authentication & Public Verification Flow */
               <div className="min-h-screen bg-[#fafbfc] flex flex-col justify-between">
@@ -596,9 +653,6 @@ export default function App() {
               </div>
             )}
           </div>
-        </TraineeDataProvider>
-      </TrainerDataProvider>
-    </AdminDataProvider>
-  </UnifiedDataProvider>
+    </UnifiedDataProvider>
   );
 }

@@ -8,6 +8,7 @@ import { AssessmentStatus, CourseStatus, MaterialCollection, QuestionType, Role 
 import { join } from 'path';
 import { PrismaService } from '../../database/prisma.service';
 import { R2StorageService } from '../../storage/r2-storage.service';
+import { RedisService } from '../redis/redis.service';
 import { SubmitAssessmentDto } from './dto/trainee-assessment.dto';
 
 const ONBOARDING_ASSESSMENT_CODE = 'IMD_TRAINEE_ONBOARDING_DIAGNOSTIC_V1';
@@ -26,7 +27,11 @@ const ONBOARDING_QUESTION_BANK = [
 
 @Injectable()
 export class TraineeService {
-  constructor(private readonly prisma: PrismaService, private readonly storage: R2StorageService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly storage: R2StorageService,
+    private readonly redis: RedisService,
+  ) {}
 
   async getProfile(userId: string) {
     const user = await this.prisma.user.findUnique({
@@ -690,7 +695,12 @@ export class TraineeService {
   }
 
   async getCourses(userId: string) {
-    await this.syncDueAssessmentStatuses();
+    return this.redis.getOrSetWithGen(
+      `cc:v1:gen:trainee:${userId}`,
+      (gen) => `cc:v1:trainee:${userId}:g${gen}:courses`,
+      60,
+      async () => {
+        await this.syncDueAssessmentStatuses();
 
     const courses = await this.prisma.course.findMany({
       where: {
@@ -787,6 +797,7 @@ export class TraineeService {
           questionsCount: a.questions.length,
         })),
       };
+    });
     });
   }
 

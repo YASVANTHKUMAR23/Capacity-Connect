@@ -123,7 +123,9 @@ export const TraineeLibraryPage: React.FC<TraineeLibraryPageProps> = ({
     }
   };
 
-  const visibleCourses = coursesLib.filter((c) => {
+  const enrolledCoursesLib = coursesLib.filter((c) => c.enrolled);
+
+  const visibleCourses = enrolledCoursesLib.filter((c) => {
     if (selectedCourseFilter !== 'All' && c.courseId !== selectedCourseFilter) return false;
     return true;
   });

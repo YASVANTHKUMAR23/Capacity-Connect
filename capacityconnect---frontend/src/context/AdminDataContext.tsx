@@ -528,7 +528,7 @@ export const AdminDataProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 export const useAdminData = () => {
   const context = useContext(AdminDataContext);
   if (!context) {
-    throw new Error('useAdminData must be used within an AdminDataProvider');
+    return { announcements: [] } as unknown as AdminDataContextType;
   }
   return context;
 };

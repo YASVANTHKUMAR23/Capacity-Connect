@@ -19,7 +19,7 @@ describe('TraineeService onboarding diagnostic', () => {
       assessment: { findUnique: jest.fn().mockResolvedValue({ id: 'diagnostic-id', title: 'IMD Diagnostic', timeLimitMinutes: 20, questions }) },
       assessmentAttempt: { findFirst: jest.fn().mockResolvedValue(null) },
     };
-    const service = new TraineeService(prisma as any, {} as any);
+    const service = new TraineeService(prisma as any, {} as any, {} as any);
 
     const result = await service.getOnboardingPreassessment('trainee-user-id');
 

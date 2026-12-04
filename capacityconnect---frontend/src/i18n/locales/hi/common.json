@@ -39,5 +39,33 @@
   "org": {
     "imd": "भारत मौसम विज्ञान विभाग",
     "moes": "पृथ्वी विज्ञान मंत्रालय · भारत सरकार"
+  },
+  "trainee": {
+    "completion": "पूर्णता",
+    "averageScore": "औसत अंक",
+    "passingBenchmark": "उत्तीर्ण मानदंड",
+    "competencyLevel": "दक्षता स्तर",
+    "studyStreak": "अध्ययन श्रृंखला",
+    "activeWeeklyStreak": "सक्रिय साप्ताहिक श्रृंखला",
+    "myCourses": "मेरे पाठ्यक्रम",
+    "inProgress": "प्रगति पर",
+    "assessmentsDue": "देय मूल्यांकन",
+    "certificates": "प्रमाणपत्र",
+    "earned": "अर्जित",
+    "recordedHoursThisWeek": "इस सप्ताह दर्ज घंटे",
+    "basedOnLoggedActivity": "लॉग की गई गतिविधि के आधार पर",
+    "availableCourses": "उपलब्ध पाठ्यक्रम",
+    "publishedCoursesFromTeam": "टीम द्वारा प्रकाशित पाठ्यक्रम",
+    "exploreCourseCatalog": "पाठ्यक्रम सूची देखें",
+    "availableMentors": "उपलब्ध मार्गदर्शक",
+    "mentorsManagedByTeam": "टीम द्वारा प्रबंधित मार्गदर्शक",
+    "noMentorsAvailable": "कोई मार्गदर्शक उपलब्ध नहीं है",
+    "exploreMentors": "मार्गदर्शक देखें",
+    "continueLearning": "अध्ययन जारी रखें",
+    "pickUpWhereLeftOff": "जहाँ छोड़ा था वहाँ से शुरू करें",
+    "course": "पाठ्यक्रम",
+    "nextModule": "अगला मॉड्यूल",
+    "progress": "प्रगति",
+    "deadline": "अंतिम तिथि"
   }
 }

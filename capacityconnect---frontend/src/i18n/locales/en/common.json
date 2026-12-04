@@ -39,5 +39,33 @@
   "org": {
     "imd": "India Meteorological Department",
     "moes": "Ministry of Earth Sciences · Govt. of India"
+  },
+  "trainee": {
+    "completion": "Completion",
+    "averageScore": "Average Score",
+    "passingBenchmark": "Passing Benchmark",
+    "competencyLevel": "Competency Level",
+    "studyStreak": "Study Streak",
+    "activeWeeklyStreak": "Active weekly streak",
+    "myCourses": "My Courses",
+    "inProgress": "In Progress",
+    "assessmentsDue": "Assessments Due",
+    "certificates": "Certificates",
+    "earned": "Earned",
+    "recordedHoursThisWeek": "Recorded hours this week",
+    "basedOnLoggedActivity": "Based on logged activity",
+    "availableCourses": "Available Courses",
+    "publishedCoursesFromTeam": "Published courses from team",
+    "exploreCourseCatalog": "Explore Course Catalog",
+    "availableMentors": "Available Mentors",
+    "mentorsManagedByTeam": "Mentors managed by team",
+    "noMentorsAvailable": "No mentors available",
+    "exploreMentors": "Explore Mentors",
+    "continueLearning": "Continue Learning",
+    "pickUpWhereLeftOff": "Pick up where you left off",
+    "course": "Course",
+    "nextModule": "Next Module",
+    "progress": "Progress",
+    "deadline": "Deadline"
   }
 }
