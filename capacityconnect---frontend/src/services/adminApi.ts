@@ -215,9 +215,55 @@ export const adminApi = {
     });
   },
 
+  async getTrainerDetails(id: string): Promise<any> {
+    const res = await authFetch<any>(`/admin/trainers/${id}`);
+    return res.data;
+  },
+
   async getTrainees(): Promise<TraineeItem[]> {
     const res = await authFetch<TraineeItem[]>('/admin/trainees');
     return res.data || [];
+  },
+
+  async getTraineesPaginated(params: {
+    page?: number;
+    limit?: number;
+    search?: string;
+    status?: string;
+    division?: string;
+    courseId?: string;
+    enrollmentStatus?: string;
+    sortBy?: string;
+    sortOrder?: 'asc' | 'desc';
+  }): Promise<{
+    data: TraineeItem[];
+    counts: { all: number; active: number; inactive: number };
+    pagination: { page: number; limit: number; totalRecords: number; totalPages: number };
+  }> {
+    const qs = new URLSearchParams();
+    if (params.page) qs.set('page', String(params.page));
+    qs.set('limit', '20');
+    if (params.search) qs.set('search', params.search);
+    if (params.status && params.status !== 'All') qs.set('status', params.status);
+    if (params.division && params.division !== 'All') qs.set('division', params.division);
+    if (params.courseId && params.courseId !== 'All') qs.set('courseId', params.courseId);
+    if (params.enrollmentStatus && params.enrollmentStatus !== 'All') {
+      qs.set('enrollmentStatus', params.enrollmentStatus);
+    }
+    if (params.sortBy) qs.set('sortBy', params.sortBy);
+    if (params.sortOrder) qs.set('sortOrder', params.sortOrder);
+
+    const res = (await authFetch<TraineeItem[]>(`/admin/trainees?${qs.toString()}`)) as any;
+    return {
+      data: res.data || [],
+      counts: res.counts || { all: 0, active: 0, inactive: 0 },
+      pagination: res.pagination || { page: 1, limit: 20, totalRecords: 0, totalPages: 1 },
+    };
+  },
+
+  async getTraineeDetails(id: string): Promise<any> {
+    const res = await authFetch<any>(`/admin/trainees/${id}`);
+    return res.data;
   },
 
   async updateTrainee(id: string, data: Partial<TraineeItem>): Promise<any> {

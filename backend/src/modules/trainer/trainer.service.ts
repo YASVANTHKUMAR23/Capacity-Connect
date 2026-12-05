@@ -1698,7 +1698,11 @@ export class TrainerService {
       async (tx) => {
         for (const grade of dto.grades) {
           const answer = attempt.answers.find((a) => a.id === grade.answerId);
-          if (!answer) continue;
+          if (!answer) {
+            throw new BadRequestException(
+              `Answer ${grade.answerId} does not belong to attempt ${attemptId}.`,
+            );
+          }
           const question = questionMap.get(answer.questionId);
           const maxPts = question?.points || 10;
           const clampedMarks = Math.min(Math.max(0, grade.marksAwarded), maxPts);
@@ -1706,7 +1710,7 @@ export class TrainerService {
             where: { id: answer.id },
             data: {
               marksAwarded: clampedMarks,
-              isCorrect: clampedMarks >= maxPts * 0.5,
+              isCorrect: clampedMarks > 0,
               feedback: grade.feedback ?? answer.feedback,
             },
           });
@@ -1739,6 +1743,23 @@ export class TrainerService {
   async deleteAssessment(trainerId: string, role: string | undefined, id: string) {
     await this.verifyAssessmentOwnership(id, trainerId, role);
 
+    const attemptCount = await this.prisma.assessmentAttempt.count({
+      where: { assessmentId: id },
+    });
+
+    if (attemptCount > 0) {
+      await this.prisma.assessment.update({
+        where: { id },
+        data: { status: AssessmentStatus.ARCHIVED },
+      });
+      return {
+        success: true,
+        archived: true,
+        message: 'Assessment has historical attempts and was archived to preserve learning records.',
+      };
+    }
+    await this.verifyAssessmentOwnership(id, trainerId, role);
+
     await this.prisma.$transaction(
       async (tx) => {
         await tx.assessmentAnswer.deleteMany({
@@ -1764,6 +1785,77 @@ export class TrainerService {
   }
 
   // 4. Trainees Management & Reminders
+  async getTraineeDetails(trainerId: string, traineeId: string) {
+    const courseIds = await this.getTrainerCourseIds(trainerId);
+    const trainee = await this.prisma.user.findFirst({
+      where: {
+        id: traineeId,
+        role: Role.TRAINEE,
+        enrollments: { some: { courseId: { in: courseIds } } },
+      },
+      include: {
+        profile: { include: { division: true } },
+        traineeProfile: true,
+        enrollments: {
+          where: { courseId: { in: courseIds } },
+          include: { course: true },
+        },
+        assessmentAttempts: {
+          where: { assessment: { courseId: { in: courseIds } } },
+          include: { assessment: true },
+        },
+      },
+    });
+    if (!trainee) {
+      throw new NotFoundException('Trainee not found in your assigned courses.');
+    }
+    const activeEnrollments = trainee.enrollments.filter((e) => e.status !== 'DROPPED');
+    const avgProgress =
+      activeEnrollments.length > 0
+        ? Math.round(
+            activeEnrollments.reduce((s, e) => s + e.completionPercentage, 0) /
+              activeEnrollments.length
+          )
+        : 0;
+    const scored = trainee.assessmentAttempts.filter((a) => a.score !== null);
+    const avgScore =
+      scored.length > 0
+        ? Math.round(scored.reduce((s, a) => s + (a.score || 0), 0) / scored.length)
+        : null;
+
+    return {
+      id: trainee.id,
+      name: trainee.fullName,
+      email: trainee.email,
+      division:
+        trainee.profile?.division?.name || trainee.traineeProfile?.stationOffice || 'General',
+      designation: trainee.traineeProfile?.designation || null,
+      status: trainee.accountStatus,
+      joinedAt: trainee.createdAt.toISOString(),
+      lastLoginAt: trainee.lastLoginAt ? trainee.lastLoginAt.toISOString() : null,
+      summary: {
+        totalEnrolled: activeEnrollments.length,
+        completedCourses: activeEnrollments.filter((e) => e.status === 'COMPLETED').length,
+        activeCourses: activeEnrollments.filter((e) => e.status !== 'COMPLETED').length,
+        avgProgress,
+        avgScore,
+      },
+      courses: activeEnrollments.map((e) => ({
+        id: e.courseId,
+        title: e.course.title,
+        status: e.status,
+        progress: e.completionPercentage,
+      })),
+      assessments: trainee.assessmentAttempts.map((a) => ({
+        id: a.id,
+        title: a.assessment.title,
+        score: a.score,
+        status: a.passed ? 'Passed' : 'Failed',
+        date: a.submittedAt ? a.submittedAt.toISOString() : null,
+      })),
+    };
+  }
+
   async getTrainees(trainerId: string) {
     const courseIds = await this.getTrainerCourseIds(trainerId);
 
@@ -2295,7 +2387,20 @@ export class TrainerService {
 
     const oldFileUrl = existing.fileUrl;
     const ext = file.originalname.split('.').pop()?.toUpperCase() || 'FILE';
-    const newFileUrl = `/uploads/materials/${file.filename}`;
+    const safeName = this.r2Storage.sanitizeFilename(file.originalname);
+    const objectKey = `materials/${existing.courseId || 'library'}/${Date.now()}-${safeName}`;
+    const fileBuffer =
+      file.buffer || (file.path ? await (await import('fs/promises')).readFile(file.path) : null);
+    if (!fileBuffer) {
+      throw new BadRequestException('Uploaded replacement file is empty.');
+    }
+    await this.r2Storage.uploadBuffer(
+      objectKey,
+      fileBuffer,
+      file.mimetype || 'application/octet-stream',
+    );
+    await this.safeUnlink(file.path);
+    const newFileUrl = `neon://${objectKey}`;
 
     const updated = await this.prisma.learningMaterial.update({
       where: { id },

@@ -26,6 +26,7 @@ export class PrismaService
         }
         await this.$connect();
         this.logger.log('Connected to PostgreSQL via Prisma');
+        this.registerReconnectMiddleware();
         return;
       } catch (error) {
         const errorMsg = error instanceof Error ? error.message : String(error);
@@ -45,6 +46,28 @@ export class PrismaService
         await new Promise((resolve) => setTimeout(resolve, retryDelayMs));
       }
     }
+  }
+
+  private registerReconnectMiddleware(): void {
+    const client = this as any;
+    if (typeof client.$use !== 'function') return;
+    client.$use(async (params: any, next: (params: any) => Promise<any>) => {
+      try {
+        return await next(params);
+      } catch (error: any) {
+        const code = error?.code;
+        if (code === 'P1017' || code === 'P1001') {
+          this.logger.warn(
+            `Transient DB connection error (${code}), reconnecting and retrying query...`,
+          );
+          await this.$disconnect().catch(() => {});
+          await new Promise((resolve) => setTimeout(resolve, 500));
+          await this.$connect();
+          return await next(params);
+        }
+        throw error;
+      }
+    });
   }
 
   async onModuleDestroy(): Promise<void> {

@@ -207,6 +207,11 @@ export class AdminController {
     return { success: true, data: await this.adminService.getTrainers() };
   }
 
+  @Get('trainers/:id')
+  async getTrainerDetails(@Param('id') id: string) {
+    return { success: true, data: await this.adminService.getTrainerDetails(id) };
+  }
+
   @Patch('trainers/:id')
   async updateTrainer(@Param('id') id: string, @Body() data: any) {
     return await this.adminService.updateTrainer(id, data);
@@ -218,8 +223,27 @@ export class AdminController {
   }
 
   @Get('trainees')
-  async getTrainees() {
+  async getTrainees(@Query() query: any) {
+    const hasQuery =
+      query.page !== undefined ||
+      query.limit !== undefined ||
+      query.search !== undefined ||
+      query.status !== undefined ||
+      query.division !== undefined ||
+      query.courseId !== undefined ||
+      query.enrollmentStatus !== undefined ||
+      query.sortBy !== undefined;
+
+    if (hasQuery) {
+      const result = await this.adminService.getTraineesPaginated(query);
+      return { success: true, ...result };
+    }
     return { success: true, data: await this.adminService.getTrainees() };
+  }
+
+  @Get('trainees/:id')
+  async getTraineeDetails(@Param('id') id: string) {
+    return { success: true, data: await this.adminService.getTraineeDetails(id) };
   }
 
   @Patch('trainees/:id')

@@ -286,6 +286,17 @@ export class TrainerController {
     return { success: true, data: await this.trainerService.getTrainees(trainerId) };
   }
 
+  @Get('trainees/:id')
+  async getTraineeDetails(
+    @CurrentUser('userId') trainerId: string,
+    @Param('id') traineeId: string,
+  ) {
+    return {
+      success: true,
+      data: await this.trainerService.getTraineeDetails(trainerId, traineeId),
+    };
+  }
+
   @Post('trainees/remind')
   async sendReminder(
     @CurrentUser('userId') trainerId: string,

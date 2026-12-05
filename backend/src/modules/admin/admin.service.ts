@@ -644,6 +644,76 @@ export class AdminService {
   // ---------------------------------------------------------------------------
   // 4. TRAINERS & TRAINEES ROSTERS
   // ---------------------------------------------------------------------------
+  async getTrainerDetails(id: string) {
+    const tr = await this.prisma.user.findUnique({
+      where: { id },
+      include: {
+        trainerProfile: true,
+      },
+    });
+    if (!tr || tr.role !== Role.TRAINER) {
+      throw new NotFoundException('Trainer not found');
+    }
+
+    const assigned = await this.prisma.courseTrainer.findMany({
+      where: { userId: id },
+      include: {
+        course: {
+          include: {
+            category: true,
+            enrollments: true,
+          },
+        },
+      },
+    });
+
+    const courses = assigned.map((ca) => {
+      const enrollments = ca.course?.enrollments || [];
+      const activeEnrollments = enrollments.filter((e) => e.status !== 'DROPPED');
+      const completed = activeEnrollments.filter((e) => e.status === 'COMPLETED').length;
+      const avgCompletion =
+        activeEnrollments.length > 0
+          ? Math.round(
+              activeEnrollments.reduce((sum, e) => sum + e.completionPercentage, 0) /
+                activeEnrollments.length
+            )
+          : 0;
+      return {
+        id: ca.course?.id || ca.courseId,
+        title: ca.course?.title || 'Untitled Course',
+        category: ca.course?.category?.name || 'General',
+        status: ca.course?.status || 'ACTIVE',
+        enrolledCount: activeEnrollments.length,
+        completedCount: completed,
+        avgCompletion,
+      };
+    });
+
+    const totalTrainees = courses.reduce((sum, c) => sum + c.enrolledCount, 0);
+    const avgCourseCompletion =
+      courses.length > 0
+        ? Math.round(courses.reduce((sum, c) => sum + c.avgCompletion, 0) / courses.length)
+        : 0;
+
+    return {
+      id: tr.id,
+      name: tr.fullName,
+      email: tr.email,
+      division: tr.trainerProfile?.division || 'General',
+      specialization: tr.trainerProfile?.specialization || 'General Meteorology',
+      roleTitle: tr.trainerProfile?.roleTitle || 'Trainer / Specialist',
+      status: tr.accountStatus === AccountStatus.ACTIVE ? 'Active' : 'Inactive',
+      joinedAt: tr.createdAt.toISOString(),
+      lastLoginAt: tr.lastLoginAt ? tr.lastLoginAt.toISOString() : null,
+      summary: {
+        totalCourses: courses.length,
+        totalTrainees,
+        avgCourseCompletion,
+      },
+      courses,
+    };
+  }
+
   async getTrainers() {
     const trainers = await this.prisma.user.findMany({
       where: { role: Role.TRAINER },
@@ -752,6 +822,212 @@ export class AdminService {
     }
 
     return { success: true };
+  }
+
+  async getTraineesPaginated(query: any) {
+    const page = Math.max(Number(query.page) || 1, 1);
+    const limit = Math.min(Math.max(Number(query.limit) || 20, 1), 20);
+
+    const where: any = {
+      role: Role.TRAINEE,
+      accountStatus: { in: [AccountStatus.ACTIVE, AccountStatus.SUSPENDED] },
+    };
+
+    if (query.status === 'Active') {
+      where.accountStatus = AccountStatus.ACTIVE;
+    } else if (query.status === 'Inactive') {
+      where.accountStatus = AccountStatus.SUSPENDED;
+    }
+
+    if (query.division && query.division !== 'All') {
+      where.traineeProfile = { stationOffice: query.division };
+    }
+
+    if (query.courseId && query.courseId !== 'All') {
+      where.enrollments = {
+        some: {
+          courseId: query.courseId,
+          ...(query.enrollmentStatus && query.enrollmentStatus !== 'All'
+            ? { status: query.enrollmentStatus }
+            : {}),
+        },
+      };
+    } else if (query.enrollmentStatus && query.enrollmentStatus !== 'All') {
+      where.enrollments = {
+        some: { status: query.enrollmentStatus },
+      };
+    }
+
+    if (query.search && String(query.search).trim()) {
+      const q = String(query.search).trim();
+      where.OR = [
+        { fullName: { contains: q, mode: 'insensitive' } },
+        { email: { contains: q, mode: 'insensitive' } },
+        { traineeProfile: { stationOffice: { contains: q, mode: 'insensitive' } } },
+        { traineeProfile: { designation: { contains: q, mode: 'insensitive' } } },
+      ];
+    }
+
+    const sortOrder = query.sortOrder === 'asc' ? 'asc' : 'desc';
+    let orderBy: any[] = [{ createdAt: 'desc' }, { id: 'asc' }];
+    if (query.sortBy === 'name') {
+      orderBy = [{ fullName: sortOrder }, { id: 'asc' }];
+    } else if (query.sortBy === 'createdAt') {
+      orderBy = [{ createdAt: sortOrder }, { id: 'asc' }];
+    } else if (query.sortBy === 'lastLoginAt') {
+      orderBy = [{ lastLoginAt: sortOrder }, { id: 'asc' }];
+    }
+
+    const [totalRecords, activeCount, inactiveCount, trainees] = await this.prisma.$transaction([
+      this.prisma.user.count({ where }),
+      this.prisma.user.count({
+        where: { role: Role.TRAINEE, accountStatus: AccountStatus.ACTIVE },
+      }),
+      this.prisma.user.count({
+        where: { role: Role.TRAINEE, accountStatus: AccountStatus.SUSPENDED },
+      }),
+      this.prisma.user.findMany({
+        where,
+        include: {
+          traineeProfile: true,
+          enrollments: true,
+        },
+        orderBy,
+        skip: (page - 1) * limit,
+        take: limit,
+      }),
+    ]);
+
+    const colors = [
+      'bg-blue-100 text-blue-800',
+      'bg-emerald-100 text-emerald-800',
+      'bg-amber-100 text-amber-800',
+      'bg-purple-100 text-purple-800',
+      'bg-rose-100 text-rose-800',
+    ];
+
+    const data = trainees.map((tr, idx) => {
+      const parts = tr.fullName.split(' ');
+      const initials = (parts[0]?.[0] || 'T') + (parts[1]?.[0] || 'N');
+      const activeEnrollments = tr.enrollments.filter((e) => e.status !== 'DROPPED');
+      const enrolledCoursesCount = activeEnrollments.length;
+      const completedCount = activeEnrollments.filter((e) => e.status === 'COMPLETED').length;
+      const avgProgress =
+        activeEnrollments.length > 0
+          ? Math.round(
+              activeEnrollments.reduce((sum, e) => sum + e.completionPercentage, 0) /
+                activeEnrollments.length
+            )
+          : 0;
+
+      return {
+        id: tr.id,
+        name: tr.fullName,
+        email: tr.email,
+        initials: initials.toUpperCase(),
+        avatarBg: colors[idx % colors.length],
+        division: tr.traineeProfile?.stationOffice || 'General',
+        designation: tr.traineeProfile?.designation || null,
+        organization: null,
+        enrolledCourses: enrolledCoursesCount,
+        completedCourses: completedCount,
+        progress: avgProgress,
+        joinedAt: tr.createdAt.toISOString(),
+        lastLoginAt: tr.lastLoginAt ? tr.lastLoginAt.toISOString() : null,
+        lastActive: tr.lastLoginAt
+          ? new Date(tr.lastLoginAt).toLocaleDateString('en-IN', {
+              day: 'numeric',
+              month: 'short',
+            })
+          : 'Never',
+        status: tr.accountStatus === AccountStatus.ACTIVE ? 'Active' : 'Inactive',
+      };
+    });
+
+    const totalPages = Math.max(Math.ceil(totalRecords / limit), 1);
+    return {
+      data,
+      counts: {
+        all: activeCount + inactiveCount,
+        active: activeCount,
+        inactive: inactiveCount,
+      },
+      pagination: {
+        page,
+        limit,
+        totalRecords,
+        totalPages,
+      },
+    };
+  }
+
+  async getTraineeDetails(id: string) {
+    const tr = await this.prisma.user.findUnique({
+      where: { id },
+      include: {
+        traineeProfile: true,
+        enrollments: {
+          include: {
+            course: {
+              include: {
+                author: { select: { fullName: true } },
+                trainers: { include: { user: { select: { fullName: true } } } },
+              },
+            },
+          },
+          orderBy: { enrolledAt: 'desc' },
+        },
+      },
+    });
+    if (!tr || tr.role !== Role.TRAINEE) {
+      throw new NotFoundException('Trainee not found');
+    }
+
+    const activeEnrollments = tr.enrollments.filter((e) => e.status !== 'DROPPED');
+    const completedCourses = activeEnrollments.filter((e) => e.status === 'COMPLETED').length;
+    const inProgressCourses = activeEnrollments.filter(
+      (e) => e.status === 'ENROLLED' || e.status === 'IN_PROGRESS'
+    ).length;
+    const droppedCourses = tr.enrollments.filter((e) => e.status === 'DROPPED').length;
+    const avgProgress =
+      activeEnrollments.length > 0
+        ? Math.round(
+            activeEnrollments.reduce((sum, e) => sum + e.completionPercentage, 0) /
+              activeEnrollments.length
+          )
+        : 0;
+
+    return {
+      id: tr.id,
+      name: tr.fullName,
+      email: tr.email,
+      division: tr.traineeProfile?.stationOffice || 'General',
+      designation: tr.traineeProfile?.designation || null,
+      organization: null,
+      status: tr.accountStatus === AccountStatus.ACTIVE ? 'Active' : 'Inactive',
+      joinedAt: tr.createdAt.toISOString(),
+      lastLoginAt: tr.lastLoginAt ? tr.lastLoginAt.toISOString() : null,
+      summary: {
+        totalEnrolled: activeEnrollments.length,
+        completedCourses,
+        inProgressCourses,
+        droppedCourses,
+        averageProgress: avgProgress,
+      },
+      enrollments: tr.enrollments.map((e) => ({
+        id: e.id,
+        courseId: e.courseId,
+        courseTitle: e.course?.title || 'Untitled Course',
+        trainerName:
+          e.course?.trainers?.[0]?.user?.fullName ||
+          e.course?.author?.fullName ||
+          'Senior Instructor',
+        enrolledAt: e.enrolledAt.toISOString(),
+        status: e.status,
+        completionPercentage: e.completionPercentage,
+        completedAt: e.completedAt ? e.completedAt.toISOString() : null,
+      })),
+    };
   }
 
   async getTrainees() {

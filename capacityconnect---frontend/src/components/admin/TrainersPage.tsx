@@ -1,6 +1,7 @@
 import { AdminConfirmModal } from './AdminConfirmModal';
 import React, { useState } from 'react';
-import { Search, ChevronDown, SlidersHorizontal, ChevronLeft, ChevronRight, Loader2, Trash2 } from 'lucide-react';
+import { Search, ChevronDown, SlidersHorizontal, ChevronLeft, ChevronRight, Loader2, Trash2, X, BookOpen, Users, CheckCircle2, User as UserIcon } from 'lucide-react';
+import { adminApi } from '../../services/adminApi';
 import { useAdminData } from '../../context/AdminDataContext';
 import { ScrollDrivenTable } from './ScrollDrivenTable';
 import { TableSkeleton } from '../common/Skeleton';
@@ -30,6 +31,25 @@ export const TrainersPage: React.FC<TrainersPageProps> = ({ showToast }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [subjectFilter, setSubjectFilter] = useState('All');
   const [divisionFilter, setDivisionFilter] = useState('All');
+  const [detailModalOpen, setDetailModalOpen] = useState(false);
+  const [detailLoading, setDetailLoading] = useState(false);
+  const [detailError, setDetailError] = useState<string | null>(null);
+  const [trainerDetail, setTrainerDetail] = useState<any>(null);
+
+  const handleOpenDetails = async (id: string) => {
+    setDetailModalOpen(true);
+    setDetailLoading(true);
+    setDetailError(null);
+    setTrainerDetail(null);
+    try {
+      const detail = await adminApi.getTrainerDetails(id);
+      setTrainerDetail(detail);
+    } catch (err: any) {
+      setDetailError(err?.message || 'Failed to load trainer details.');
+    } finally {
+      setDetailLoading(false);
+    }
+  };
 
   const allCount = trainers.length;
   const activeCount = trainers.filter((t) => t.status === 'Active').length;
@@ -232,12 +252,17 @@ export const TrainersPage: React.FC<TrainersPageProps> = ({ showToast }) => {
                 <th className="py-3.5 px-5 sm:px-6 font-medium whitespace-nowrap min-w-[200px]">Subject expertise</th>
                 <th className="py-3.5 px-5 sm:px-6 font-medium whitespace-nowrap min-w-[120px]">Courses</th>
                 <th className="py-3.5 px-5 sm:px-6 font-medium whitespace-nowrap min-w-[120px]">Trainees</th>
-                <th className="py-3.5 px-5 sm:px-6 font-medium whitespace-nowrap min-w-[120px]">Status</th>
+                <th className="py-3.5 pl-5 sm:pl-6 pr-2 font-medium whitespace-nowrap">Status</th>
+                <th className="py-3.5 pl-2 pr-5 sm:pr-6 font-medium text-center w-20">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
               {filteredTrainers.map((t) => (
-                <tr key={t.id} className="hover:bg-slate-50/50">
+                <tr
+                  key={t.id}
+                  onClick={() => handleOpenDetails(t.id)}
+                  className="hover:bg-slate-50/70 transition-colors cursor-pointer"
+                >
                   
                   <td className="py-4 px-5 sm:px-6 whitespace-nowrap">
                     <div className="flex items-center gap-2.5">
@@ -267,7 +292,6 @@ export const TrainersPage: React.FC<TrainersPageProps> = ({ showToast }) => {
                     {(() => {
                       const isUpdating = isRowProcessing(t.id, 'toggle-status');
                       return (
-                        <>
                         <button
                           type="button"
                           disabled={isUpdating}
@@ -295,6 +319,10 @@ export const TrainersPage: React.FC<TrainersPageProps> = ({ showToast }) => {
                           )}
                           <span>{isUpdating ? 'Saving...' : t.status}</span>
                         </button>
+                      );
+                    })()}
+                  </td>
+                  <td className='py-4 pl-2 pr-5 sm:pr-6 whitespace-nowrap text-center'>
                         <button
                           type="button"
                           disabled={isRowProcessing(t.id, 'delete')}
@@ -312,9 +340,6 @@ export const TrainersPage: React.FC<TrainersPageProps> = ({ showToast }) => {
                             <Trash2 className="w-3.5 h-3.5" />
                           )}
                         </button>
-                        </>
-                      );
-                    })()}
                   </td>
                 </tr>
               ))}
@@ -378,6 +403,141 @@ export const TrainersPage: React.FC<TrainersPageProps> = ({ showToast }) => {
           </div>
         </div>
       </div>
+      {detailModalOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4"
+          onClick={() => setDetailModalOpen(false)}
+        >
+          <div
+            className="bg-white rounded-2xl max-w-2xl w-full p-6 space-y-5 shadow-xl border border-slate-200 max-h-[90vh] overflow-y-auto"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <h3 className="text-lg font-bold text-slate-900 flex items-center gap-2">
+                <UserIcon className="w-5 h-5 text-blue-600" />
+                Trainer Details
+              </h3>
+              <button
+                type="button"
+                onClick={() => setDetailModalOpen(false)}
+                className="p-1 text-slate-400 hover:text-slate-700 rounded-lg"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {detailLoading ? (
+              <div className="py-12 flex items-center justify-center">
+                <Loader2 className="w-6 h-6 animate-spin text-blue-600" />
+              </div>
+            ) : detailError || !trainerDetail ? (
+              <div className="py-8 text-center text-sm text-rose-600">
+                {detailError || 'Trainer details unavailable.'}
+              </div>
+            ) : (
+              <>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs sm:text-sm bg-slate-50 p-4 rounded-xl border border-slate-100">
+                  <div>
+                    <span className="text-slate-400 block text-xs">Full Name</span>
+                    <strong className="text-slate-900">{trainerDetail.name}</strong>
+                  </div>
+                  <div>
+                    <span className="text-slate-400 block text-xs">Email</span>
+                    <strong className="text-slate-900">{trainerDetail.email}</strong>
+                  </div>
+                  <div>
+                    <span className="text-slate-400 block text-xs">Division</span>
+                    <strong className="text-slate-900">{trainerDetail.division}</strong>
+                  </div>
+                  <div>
+                    <span className="text-slate-400 block text-xs">Specialization</span>
+                    <strong className="text-slate-900">{trainerDetail.specialization}</strong>
+                  </div>
+                  <div>
+                    <span className="text-slate-400 block text-xs">Role Title</span>
+                    <strong className="text-slate-900">{trainerDetail.roleTitle}</strong>
+                  </div>
+                  <div>
+                    <span className="text-slate-400 block text-xs">Status</span>
+                    <strong className="text-slate-900">{trainerDetail.status}</strong>
+                  </div>
+                  <div>
+                    <span className="text-slate-400 block text-xs">Joined Date</span>
+                    <strong className="text-slate-900">
+                      {new Date(trainerDetail.joinedAt).toLocaleDateString()}
+                    </strong>
+                  </div>
+                  <div>
+                    <span className="text-slate-400 block text-xs">Last Login</span>
+                    <strong className="text-slate-900">
+                      {trainerDetail.lastLoginAt
+                        ? new Date(trainerDetail.lastLoginAt).toLocaleString()
+                        : 'Never'}
+                    </strong>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-3 gap-3">
+                  <div className="p-3 rounded-xl bg-blue-50/70 border border-blue-100 text-center">
+                    <BookOpen className="w-4 h-4 text-blue-600 mx-auto mb-1" />
+                    <p className="text-lg font-bold text-slate-900">
+                      {trainerDetail.summary.totalCourses}
+                    </p>
+                    <p className="text-[11px] text-slate-500">Assigned Courses</p>
+                  </div>
+                  <div className="p-3 rounded-xl bg-emerald-50/70 border border-emerald-100 text-center">
+                    <Users className="w-4 h-4 text-emerald-600 mx-auto mb-1" />
+                    <p className="text-lg font-bold text-slate-900">
+                      {trainerDetail.summary.totalTrainees}
+                    </p>
+                    <p className="text-[11px] text-slate-500">Enrolled Trainees</p>
+                  </div>
+                  <div className="p-3 rounded-xl bg-amber-50/70 border border-amber-100 text-center">
+                    <CheckCircle2 className="w-4 h-4 text-amber-600 mx-auto mb-1" />
+                    <p className="text-lg font-bold text-slate-900">
+                      {trainerDetail.summary.avgCourseCompletion}%
+                    </p>
+                    <p className="text-[11px] text-slate-500">Avg Completion</p>
+                  </div>
+                </div>
+
+                <div className="space-y-2">
+                  <h4 className="text-sm font-semibold text-slate-900">Assigned Courses</h4>
+                  {trainerDetail.courses.length === 0 ? (
+                    <p className="text-xs text-slate-500 italic py-4 text-center">
+                      No courses assigned to this trainer.
+                    </p>
+                  ) : (
+                    <div className="border border-slate-200 rounded-xl overflow-hidden">
+                      <table className="w-full text-left text-xs">
+                        <thead className="bg-slate-50 text-slate-500">
+                          <tr>
+                            <th className="py-2.5 px-3 font-medium">Course</th>
+                            <th className="py-2.5 px-3 font-medium">Category</th>
+                            <th className="py-2.5 px-3 font-medium">Trainees</th>
+                            <th className="py-2.5 px-3 font-medium">Avg Progress</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100">
+                          {trainerDetail.courses.map((c: any) => (
+                            <tr key={c.id}>
+                              <td className="py-2.5 px-3 font-medium text-slate-900">{c.title}</td>
+                              <td className="py-2.5 px-3 text-slate-600">{c.category}</td>
+                              <td className="py-2.5 px-3 text-slate-600">{c.enrolledCount}</td>
+                              <td className="py-2.5 px-3">{c.avgCompletion}%</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </div>
+              </>
+            )}
+          </div>
+        </div>
+      )}
+
       {confirmModal && (
         <AdminConfirmModal
           isOpen={confirmModal.isOpen}

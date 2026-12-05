@@ -96,39 +96,32 @@ export const TrainerCoursesPage: React.FC<TrainerCoursesPageProps> = ({ showToas
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  const handleCreateCourseSubmit = (e: React.FormEvent) => {
+  const handleCreateCourseSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newCourseTitle.trim()) return;
 
-    addCourse({
-      title: newCourseTitle,
-      code: newCourseCode || `MET-${Math.floor(100 + Math.random() * 900)}`,
-      category: newCourseCategory,
-      enrolled: 0,
-      completed: 0,
-      rating: 5.0,
-      status: newCourseStatus,
-      lastUpdated: 'Just now',
-      description: newCourseDesc || 'Comprehensive operational curriculum designed for IMD forecasters.',
-      level: newCourseLevel,
-      duration: newCourseDuration,
-      modulesCount: 1,
-      modules: [
-        {
-          id: `mod-${Date.now()}`,
-          title: 'Module 1: Orientation & Diagnostic Foundations',
-          description: 'Baseline synoptic definitions and observational instrument overview.',
-          duration: '6 hrs',
-          status: 'Published',
-          lessons: [
-            { id: 'les-init-1', title: '1.1 Curriculum Blueprint & SOP Walkthrough', type: 'video', duration: '40 mins' },
-          ],
-        },
-      ],
-    });
+    try {
+      await addCourse({
+        title: newCourseTitle.trim(),
+        code: newCourseCode.trim() || `MET-${Math.floor(100 + Math.random() * 900)}`,
+        category: newCourseCategory,
+        enrolled: 0,
+        completed: 0,
+        rating: 0,
+        status: newCourseStatus,
+        lastUpdated: 'Just now',
+        description: newCourseDesc.trim(),
+        level: newCourseLevel,
+        duration: newCourseDuration,
+        modulesCount: 0,
+        modules: [],
+      });
 
-    showToast(`Course "${newCourseTitle}" created successfully.`);
-    setViewState('list');
+      showToast(`Course "${newCourseTitle}" created successfully.`);
+      setViewState('list');
+    } catch (err: any) {
+      showToast(err?.message || 'Failed to create course.');
+    }
   };
 
   const handleAddLessonToDraft = () => {
@@ -453,7 +446,7 @@ export const TrainerCoursesPage: React.FC<TrainerCoursesPageProps> = ({ showToas
               <span>Duration: <strong className="text-slate-800">{selectedCourse.duration}</strong></span>
               <span>Level: <strong className="text-slate-800">{selectedCourse.level}</strong></span>
               <span>Last updated: <strong className="text-slate-800">{selectedCourse.lastUpdated}</strong></span>
-              <span>Rating: <strong className="text-slate-800">{selectedCourse.rating} / 5.0</strong></span>
+              <span>Rating: <strong className="text-slate-800">{selectedCourse.rating > 0 ? `${selectedCourse.rating} / 5.0` : '—'}</strong></span>
             </div>
           </div>
 
@@ -608,7 +601,7 @@ export const TrainerCoursesPage: React.FC<TrainerCoursesPageProps> = ({ showToas
                       Total Enrolled ({selectedCourse.enrolled ?? 0})
                     </span>
                     <span className="font-bold text-slate-900 tabular-nums">
-                      {selectedCourse.enrolled > 0 ? '100%' : '0%'}
+                      {selectedCourse.completionRate !== undefined && selectedCourse.completionRate !== null ? `${selectedCourse.completionRate}%` : '—'}
                     </span>
                   </div>
                 </div>

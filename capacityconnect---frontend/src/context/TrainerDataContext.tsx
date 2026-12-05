@@ -581,11 +581,11 @@ export const TrainerDataProvider: React.FC<{ children: React.ReactNode }> = ({ c
   useEffect(() => {
     const unsub = subscribeToRealtimeEvents((ev) => {
       if (ev.type?.startsWith('course.') || ev.type?.startsWith('announcement.') || ev.type?.startsWith('material.')) {
-        void refreshTrainerData();
+        void refreshAllData();
       }
     });
     return () => unsub();
-  }, [refreshTrainerData]);
+  }, [refreshAllData]);
 
   return (
     <TrainerDataContext.Provider

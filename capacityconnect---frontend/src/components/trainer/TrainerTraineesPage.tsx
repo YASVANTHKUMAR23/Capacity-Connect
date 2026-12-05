@@ -268,17 +268,6 @@ export const TrainerTraineesPage: React.FC<TrainerTraineesPageProps> = ({ showTo
               <table className="w-full text-left text-xs text-slate-600 border-collapse min-w-[750px]">
                 <thead className="bg-slate-50/80 text-[11px] font-semibold text-slate-500 uppercase tracking-wider border-b border-slate-200/80">
                   <tr>
-                    <th className="py-3 px-3 sm:px-4 w-10">
-                      <input
-                        type="checkbox"
-                        checked={
-                          selectedTraineeIds.length > 0 &&
-                          selectedTraineeIds.length === filteredTrainees.length
-                        }
-                        onChange={handleSelectAll}
-                        className="rounded text-blue-600 focus:ring-0 cursor-pointer"
-                      />
-                    </th>
                     <th className="py-3 px-3 sm:px-4">Trainee</th>
                     <th className="py-3 px-3">Enrolled Course</th>
                     <th className="py-3 px-3">Course Progress</th>
@@ -294,18 +283,8 @@ export const TrainerTraineesPage: React.FC<TrainerTraineesPageProps> = ({ showTo
                     return (
                       <tr
                         key={trainee.id}
-                        className={`hover:bg-slate-50/70 transition-colors ${
-                          isSelected ? 'bg-blue-50/30' : ''
-                        }`}
+                        className="hover:bg-slate-50/70 transition-colors"
                       >
-                        <td className="py-3 px-3 sm:px-4">
-                          <input
-                            type="checkbox"
-                            checked={isSelected}
-                            onChange={() => handleToggleSelectTrainee(trainee.id)}
-                            className="rounded text-blue-600 focus:ring-0 cursor-pointer"
-                          />
-                        </td>
                         <td className="py-3 px-3 sm:px-4">
                           <div className="flex items-center gap-2.5">
                             <div
