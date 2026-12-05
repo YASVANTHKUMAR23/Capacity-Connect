@@ -18,30 +18,60 @@ export const TraineeCertificatesPage: React.FC<TraineeCertificatesPageProps> = (
   const [uploadModalOpen, setUploadModalOpen] = useState(false);
   const [viewCertificateModal, setViewCertificateModal] = useState<(typeof earnedCertificates)[number] | null>(null);
 
-  // Upload Form State
+  // Upload Form State (zero hardcoded provider/year defaults)
   const [file, setFile] = useState<File | null>(null);
-  const [provider, setProvider] = useState('IMD Training Institute');
-  const [year, setYear] = useState(String(new Date().getFullYear()));
+  const [provider, setProvider] = useState('');
+  const [year, setYear] = useState('');
+  const [isUploading, setIsUploading] = useState(false);
+  const [uploadError, setUploadError] = useState<string | null>(null);
+  const [downloadError, setDownloadError] = useState<string | null>(null);
 
   const handleUploadSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!file) return;
+    if (isUploading) return;
+    setUploadError(null);
+    if (!file) {
+      setUploadError('Please select a PDF, PNG, or JPEG file (max 10 MB).');
+      return;
+    }
+    if (file.size > 10 * 1024 * 1024) {
+      setUploadError('Selected file exceeds the 10 MB maximum upload size.');
+      return;
+    }
+    if (!provider.trim()) {
+      setUploadError('Please select an issuing institute or provider.');
+      return;
+    }
+    const yr = year.trim();
+    const maxYr = new Date().getFullYear() + 1;
+    if (yr && (!/^\d{4}$/.test(yr) || Number(yr) < 1950 || Number(yr) > maxYr)) {
+      setUploadError(`Completion year must be a valid 4-digit year (1950–${maxYr}).`);
+      return;
+    }
+    setIsUploading(true);
     try {
-      await addEvidence(file, provider, year);
+      await addEvidence(file, provider.trim(), yr);
       setUploadModalOpen(false);
       setFile(null);
-      showToast('Certificate uploaded to secure storage and queued for review.');
+      setProvider('');
+      setYear('');
+      showToast('Evidence uploaded to secure storage and queued for review.');
     } catch (error: any) {
-      showToast(error?.message || 'Unable to upload certificate.');
+      setUploadError(error?.message || 'Unable to upload certificate evidence.');
+    } finally {
+      setIsUploading(false);
     }
   };
 
   const handleDownloadCertificate = async (certificate: (typeof earnedCertificates)[number]) => {
+    setDownloadError(null);
     try {
       const url = await traineeApi.getCertificateDownloadUrl(certificate.id);
       window.open(url, '_blank', 'noopener,noreferrer');
     } catch (error: any) {
-      showToast(error?.message || 'Certificate file is unavailable.');
+      const msg = error?.message || 'Certificate file is unavailable in storage.';
+      setDownloadError(msg);
+      showToast(msg);
     }
   };
 
@@ -84,6 +114,19 @@ export const TraineeCertificatesPage: React.FC<TraineeCertificatesPageProps> = (
         </button>
       </div>
 
+      {downloadError && (
+        <div className="p-3.5 rounded-xl bg-red-50 border border-red-200 text-xs text-red-800 flex items-center justify-between gap-2">
+          <span>{downloadError}</span>
+          <button
+            type="button"
+            onClick={() => setDownloadError(null)}
+            className="text-red-700 font-semibold hover:underline cursor-pointer"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+
       {/* 4 Earned Certificate Cards (4 columns) matching 20-certificates */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
         {earnedCertificates.map((cert) => (
@@ -106,7 +149,7 @@ export const TraineeCertificatesPage: React.FC<TraineeCertificatesPageProps> = (
                 {cert.title}
               </h3>
               <p className="text-xs text-[#5b6478] mt-0.5">
-                Issued {cert.issueDate}
+                {cert.issueDate ? `Issued ${cert.issueDate}` : 'Issue date not provided'}
               </p>
             </div>
 
@@ -159,10 +202,10 @@ export const TraineeCertificatesPage: React.FC<TraineeCertificatesPageProps> = (
                     {ev.fileName}
                   </td>
                   <td className="py-4 px-4 text-[#5b6478] text-xs">
-                    {ev.provider}
+                    {ev.provider || 'Not provided'}
                   </td>
                   <td className="py-4 px-4 text-[#5b6478] text-xs">
-                    {ev.uploadedDate}
+                    {ev.uploadedDate ? new Date(ev.uploadedDate).toLocaleDateString('en-IN') : 'Not provided'}
                   </td>
                   <td className="py-4 pl-4 text-right">
                     <span
@@ -207,6 +250,11 @@ export const TraineeCertificatesPage: React.FC<TraineeCertificatesPageProps> = (
             </div>
 
             <form onSubmit={handleUploadSubmit} className="mt-4 space-y-4">
+              {uploadError && (
+                <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700 font-medium">
+                  {uploadError}
+                </div>
+              )}
               <div>
                 <label className="block text-xs font-semibold text-[#1c2333] mb-1">
                   Certificate File (PDF, PNG, or JPEG; max 10 MB)
@@ -227,26 +275,29 @@ export const TraineeCertificatesPage: React.FC<TraineeCertificatesPageProps> = (
                 <select
                   value={provider}
                   onChange={(e) => setProvider(e.target.value)}
+                  required
                   className="w-full p-2.5 rounded-xl border border-slate-200 text-xs text-[#1c2333] focus:outline-hidden"
                 >
+                  <option value="">Select issuing institute / provider</option>
                   <option value="IMD Training Institute">IMD Training Institute (MTI Pune)</option>
                   <option value="Ministry of Earth Sciences (MoES)">Ministry of Earth Sciences (MoES)</option>
                   <option value="IITM Pune">Indian Institute of Tropical Meteorology (IITM)</option>
                   <option value="INCOIS Hyderabad">INCOIS Hyderabad</option>
                   <option value="WMO Regional Training Center">WMO Regional Training Center</option>
                   <option value="Online provider">Online provider</option>
-                  <option value="Unrecognised provider">Unrecognised provider</option>
+                  <option value="Other provider">Other provider</option>
                 </select>
               </div>
 
               <div>
                 <label className="block text-xs font-semibold text-[#1c2333] mb-1">
-                  Year of Completion
+                  Year of Completion (optional)
                 </label>
                 <input
                   type="text"
                   value={year}
                   onChange={(e) => setYear(e.target.value)}
+                  placeholder="e.g. 2024"
                   className="w-full p-2.5 rounded-xl border border-slate-200 text-xs text-[#1c2333] focus:outline-hidden"
                 />
               </div>
@@ -254,16 +305,18 @@ export const TraineeCertificatesPage: React.FC<TraineeCertificatesPageProps> = (
               <div className="pt-2 flex justify-end gap-2.5">
                 <button
                   type="button"
+                  disabled={isUploading}
                   onClick={() => setUploadModalOpen(false)}
-                  className="px-4 py-2 border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-semibold rounded-xl"
+                  className="px-4 py-2 border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-semibold rounded-xl cursor-pointer"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2 bg-[#1f5eff] hover:bg-blue-600 text-white text-xs font-semibold rounded-xl shadow-xs"
+                  disabled={isUploading}
+                  className="px-5 py-2 bg-[#1f5eff] hover:bg-blue-600 disabled:opacity-60 text-white text-xs font-semibold rounded-xl shadow-xs cursor-pointer"
                 >
-                  Submit for verification
+                  {isUploading ? 'Uploading...' : 'Submit for verification'}
                 </button>
               </div>
             </form>
@@ -295,7 +348,7 @@ export const TraineeCertificatesPage: React.FC<TraineeCertificatesPageProps> = (
 
               <div className="mt-8 pt-4 border-t border-slate-200 flex items-center justify-between text-[10px] text-slate-500 font-mono">
                 <span>Verification: {viewCertificateModal.verificationCode}</span>
-                <span>{viewCertificateModal.issuer || 'Issuer unavailable'}</span>
+                <span>{viewCertificateModal.issuer || 'Not provided'}</span>
               </div>
             </div>
 

@@ -1,10 +1,18 @@
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { AssessmentStatus, CourseStatus, MaterialCollection, QuestionType, Role } from '@prisma/client';
+import {
+  AssessmentStatus,
+  CourseStatus,
+  MaterialCollection,
+  Prisma,
+  QuestionType,
+  Role,
+} from '@prisma/client';
 import { join } from 'path';
 import { PrismaService } from '../../database/prisma.service';
 import { R2StorageService } from '../../storage/r2-storage.service';
@@ -27,11 +35,33 @@ const ONBOARDING_QUESTION_BANK = [
 
 @Injectable()
 export class TraineeService {
+  private readonly attemptAutosaveSeq = new Map<string, number>();
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly storage: R2StorageService,
     private readonly redis: RedisService,
   ) {}
+
+  private isPrismaUniqueViolation(error: unknown): boolean {
+    return Boolean(
+      error &&
+        typeof error === 'object' &&
+        'code' in error &&
+        (error as { code?: string }).code === 'P2002',
+    );
+  }
+
+  private calculateCourseProgress(
+    modules: Array<{ lessons: Array<{ progress?: Array<{ isCompleted: boolean }> }> }>,
+  ): { totalLessons: number; completedLessons: number; percentage: number } {
+    const allLessons = modules.flatMap((module) => module.lessons || []);
+    const totalLessons = allLessons.length;
+    const completedLessons = allLessons.filter((lesson) => lesson.progress?.[0]?.isCompleted).length;
+    const percentage =
+      totalLessons > 0 ? Math.min(100, Math.round((completedLessons / totalLessons) * 100)) : 0;
+    return { totalLessons, completedLessons, percentage };
+  }
 
   async getProfile(userId: string) {
     const user = await this.prisma.user.findUnique({
@@ -60,8 +90,8 @@ export class TraineeService {
       evidences: user.evidences.map((evidence) => ({
         id: evidence.id,
         fileName: evidence.fileName,
-        provider: evidence.provider,
-        year: evidence.year,
+        provider: evidence.provider || 'Not provided',
+        year: evidence.year || 'Not provided',
         uploadedDate: evidence.createdAt.toISOString(),
         evidenceCheck: evidence.verificationStatus === 'VERIFIED' ? 'Verified' : evidence.verificationStatus === 'REJECTED' ? 'Rejected' : 'Pending',
         notes: evidence.verificationStatus === 'VERIFIED' ? 'Verified' : evidence.verificationStatus === 'REJECTED' ? 'Rejected by reviewer.' : 'Submitted for review.',
@@ -79,21 +109,31 @@ export class TraineeService {
     ]);
     const latestAttempt = await this.prisma.assessmentAttempt.findFirst({
       where: { userId, assessment: { code: ONBOARDING_ASSESSMENT_CODE } },
-      orderBy: { submittedAt: 'desc' },
+      orderBy: [{ startedAt: 'desc' }, { submittedAt: 'desc' }],
       include: { answers: true },
     });
+    const isInProgress = Boolean(
+      latestAttempt &&
+        (latestAttempt.status === 'IN_PROGRESS' || latestAttempt.gradingStatus === 'IN_PROGRESS'),
+    );
+    const startRef = latestAttempt ? latestAttempt.startedAt || latestAttempt.submittedAt : null;
     return {
       profile,
       step: traineeProfile.onboardingCompleted ? 4 : traineeProfile.onboardingStep,
       completed: traineeProfile.onboardingCompleted,
-      assessmentSubmitted: Boolean(latestAttempt && latestAttempt.gradingStatus !== 'IN_PROGRESS'),
-      assessmentAnswers: latestAttempt?.gradingStatus === 'IN_PROGRESS'
-        ? latestAttempt.answers.map((answer) => ({ questionId: answer.questionId, optionId: answer.selectedId }))
+      assessmentSubmitted: Boolean(
+        latestAttempt && !isInProgress && latestAttempt.gradingStatus === 'GRADED',
+      ),
+      assessmentAnswers: isInProgress
+        ? latestAttempt!.answers.map((answer) => ({ questionId: answer.questionId, optionId: answer.selectedId }))
         : [],
-      assessmentStartedAt: latestAttempt?.gradingStatus === 'IN_PROGRESS' ? latestAttempt.submittedAt.toISOString() : null,
-      results: latestAttempt && latestAttempt.gradingStatus !== 'IN_PROGRESS'
-        ? await this.getOnboardingDiagnosticResults(userId, latestAttempt.id)
-        : null,
+      assessmentStartedAt: isInProgress && startRef ? startRef.toISOString() : null,
+      assessmentExpiresAt:
+        isInProgress && latestAttempt?.expiresAt ? latestAttempt.expiresAt.toISOString() : null,
+      results:
+        latestAttempt && !isInProgress && latestAttempt.gradingStatus === 'GRADED'
+          ? await this.getOnboardingDiagnosticResults(userId, latestAttempt.id)
+          : null,
     };
   }
 
@@ -101,7 +141,9 @@ export class TraineeService {
     if (!Number.isInteger(step) || step < 1 || step > 4) throw new BadRequestException('Onboarding step must be between 1 and 4.');
     if (step === 4) {
       const assessment = await this.ensureOnboardingAssessment(userId);
-      const attempt = await this.prisma.assessmentAttempt.findFirst({ where: { assessmentId: assessment.id, userId, gradingStatus: 'GRADED' } });
+      const attempt = await this.prisma.assessmentAttempt.findFirst({
+        where: { assessmentId: assessment.id, userId, status: { not: 'IN_PROGRESS' }, gradingStatus: 'GRADED' },
+      });
       if (!attempt) throw new BadRequestException('Submit the diagnostic before continuing to results.');
     }
     const profile = await this.prisma.traineeProfile.upsert({
@@ -173,8 +215,25 @@ export class TraineeService {
   async getOnboardingPreassessment(userId: string) {
     const assessment = await this.ensureOnboardingAssessment(userId);
     const latestAttempt = await this.prisma.assessmentAttempt.findFirst({
-      where: { assessmentId: assessment.id, userId }, orderBy: { submittedAt: 'desc' }, include: { answers: true },
+      where: { assessmentId: assessment.id, userId },
+      orderBy: [{ startedAt: 'desc' }, { submittedAt: 'desc' }],
+      include: { answers: true },
     });
+    const isInProgress = Boolean(
+      latestAttempt &&
+        (latestAttempt.status === 'IN_PROGRESS' || latestAttempt.gradingStatus === 'IN_PROGRESS'),
+    );
+    const startRef = latestAttempt ? latestAttempt.startedAt || latestAttempt.submittedAt : null;
+    const expiresRef =
+      latestAttempt && startRef
+        ? latestAttempt.expiresAt ||
+          new Date(startRef.getTime() + assessment.timeLimitMinutes * 60_000)
+        : null;
+    const remainingSeconds =
+      isInProgress && expiresRef
+        ? Math.max(0, Math.floor((expiresRef.getTime() - Date.now()) / 1000))
+        : assessment.timeLimitMinutes * 60;
+
     return {
       assessmentId: assessment.id,
       title: assessment.title,
@@ -183,24 +242,68 @@ export class TraineeService {
         id: question.id, prompt: question.prompt, topic: question.topic,
         options: [...question.options].sort((a, b) => a.indexNum - b.indexNum).map((option) => ({ id: option.id, text: option.text })),
       })),
-      answers: latestAttempt?.gradingStatus === 'IN_PROGRESS'
-        ? latestAttempt.answers.map((answer) => ({ questionId: answer.questionId, optionId: answer.selectedId }))
+      answers: isInProgress
+        ? latestAttempt!.answers.map((answer) => ({ questionId: answer.questionId, optionId: answer.selectedId }))
         : [],
-      startedAt: latestAttempt?.gradingStatus === 'IN_PROGRESS' ? latestAttempt.submittedAt.toISOString() : null,
-      submitted: Boolean(latestAttempt && latestAttempt.gradingStatus !== 'IN_PROGRESS'),
-      results: latestAttempt && latestAttempt.gradingStatus !== 'IN_PROGRESS'
-        ? await this.getOnboardingDiagnosticResults(userId, latestAttempt.id)
-        : null,
+      startedAt: isInProgress && startRef ? startRef.toISOString() : null,
+      expiresAt: isInProgress && expiresRef ? expiresRef.toISOString() : null,
+      remainingSeconds,
+      submitted: Boolean(latestAttempt && !isInProgress && latestAttempt.gradingStatus === 'GRADED'),
+      results:
+        latestAttempt && !isInProgress && latestAttempt.gradingStatus === 'GRADED'
+          ? await this.getOnboardingDiagnosticResults(userId, latestAttempt.id)
+          : null,
     };
   }
 
   async startOnboardingPreassessment(userId: string) {
     const assessment = await this.ensureOnboardingAssessment(userId);
-    let attempt = await this.prisma.assessmentAttempt.findFirst({ where: { assessmentId: assessment.id, userId }, orderBy: { submittedAt: 'desc' } });
-    if (attempt && attempt.gradingStatus !== 'IN_PROGRESS') return { startedAt: null, submitted: true };
-    if (!attempt) attempt = await this.prisma.assessmentAttempt.create({ data: { assessmentId: assessment.id, userId, attemptNumber: 1, maxScore: 100, gradingStatus: 'IN_PROGRESS' } });
+    const now = new Date();
+    const expiresAt = new Date(now.getTime() + assessment.timeLimitMinutes * 60_000);
+
+    let attempt = await this.prisma.assessmentAttempt.findFirst({
+      where: { assessmentId: assessment.id, userId },
+      orderBy: [{ startedAt: 'desc' }, { submittedAt: 'desc' }],
+    });
+    if (attempt && attempt.status !== 'IN_PROGRESS' && attempt.gradingStatus !== 'IN_PROGRESS') {
+      return { startedAt: null, expiresAt: null, remainingSeconds: 0, submitted: true };
+    }
+    if (!attempt) {
+      try {
+        attempt = await this.prisma.assessmentAttempt.create({
+          data: {
+            assessmentId: assessment.id,
+            userId,
+            attemptNumber: 1,
+            maxScore: 100,
+            status: 'IN_PROGRESS',
+            gradingStatus: 'IN_PROGRESS',
+            startedAt: now,
+            expiresAt,
+          },
+        });
+      } catch (error) {
+        if (!this.isPrismaUniqueViolation(error)) throw error;
+        attempt = await this.prisma.assessmentAttempt.findFirst({
+          where: { assessmentId: assessment.id, userId },
+          orderBy: [{ startedAt: 'desc' }, { submittedAt: 'desc' }],
+        });
+        if (!attempt) throw error;
+        if (attempt.status !== 'IN_PROGRESS' && attempt.gradingStatus !== 'IN_PROGRESS') {
+          return { startedAt: null, expiresAt: null, remainingSeconds: 0, submitted: true };
+        }
+      }
+    }
     await this.saveOnboardingStep(userId, 3);
-    return { startedAt: attempt.submittedAt.toISOString(), submitted: false };
+    const startRef = attempt.startedAt || attempt.submittedAt;
+    const expiresRef =
+      attempt.expiresAt || new Date(startRef.getTime() + assessment.timeLimitMinutes * 60_000);
+    return {
+      startedAt: startRef.toISOString(),
+      expiresAt: expiresRef.toISOString(),
+      remainingSeconds: Math.max(0, Math.floor((expiresRef.getTime() - Date.now()) / 1000)),
+      submitted: false,
+    };
   }
 
   async saveOnboardingAnswer(userId: string, input: { questionId: string; optionId: string }) {
@@ -210,69 +313,174 @@ export class TraineeService {
       throw new BadRequestException('Select an option for a valid diagnostic question.');
     }
     return this.prisma.$transaction(async (tx) => {
+      const now = new Date();
       let attempt = await tx.assessmentAttempt.findFirst({
-        where: { assessmentId: assessment.id, userId }, orderBy: { submittedAt: 'desc' },
+        where: { assessmentId: assessment.id, userId },
+        orderBy: [{ startedAt: 'desc' }, { submittedAt: 'desc' }],
       });
-      if (attempt && attempt.gradingStatus !== 'IN_PROGRESS') throw new BadRequestException('This diagnostic has already been submitted.');
-      if (!attempt) {
-        attempt = await tx.assessmentAttempt.create({
-          data: { assessmentId: assessment.id, userId, attemptNumber: 1, maxScore: 100, gradingStatus: 'IN_PROGRESS' },
-        });
-      }
-      if (Date.now() - attempt.submittedAt.getTime() >= assessment.timeLimitMinutes * 60_000) {
-        throw new BadRequestException('The diagnostic time limit has expired. Your saved answers will be submitted.');
-      }
-      const existing = await tx.assessmentAnswer.findFirst({ where: { attemptId: attempt.id, questionId: question.id } });
-      if (existing) {
-        await tx.assessmentAnswer.update({ where: { id: existing.id }, data: { selectedId: input.optionId, isCorrect: false, marksAwarded: 0 } });
-      } else {
-        await tx.assessmentAnswer.create({ data: { attemptId: attempt.id, questionId: question.id, selectedId: input.optionId, isCorrect: false, marksAwarded: 0 } });
-      }
-      return { saved: true, startedAt: attempt.submittedAt.toISOString() };
-    });
-  }
-
-  async submitOnboardingPreassessment(userId: string, timeTakenSec: number) {
-    const assessment = await this.ensureOnboardingAssessment(userId);
-    if (!Number.isInteger(timeTakenSec) || timeTakenSec < 0) throw new BadRequestException('Assessment time is invalid.');
-    const previous = await this.prisma.assessmentAttempt.findFirst({
-      where: { assessmentId: assessment.id, userId }, orderBy: { submittedAt: 'desc' },
-    });
-    if (previous && previous.gradingStatus !== 'IN_PROGRESS') return this.getOnboardingDiagnosticResults(userId, previous.id);
-    return this.prisma.$transaction(async (tx) => {
-      let attempt = await tx.assessmentAttempt.findFirst({
-        where: { assessmentId: assessment.id, userId }, orderBy: { submittedAt: 'desc' }, include: { answers: true },
-      });
-      if (attempt && attempt.gradingStatus !== 'IN_PROGRESS') {
+      if (attempt && attempt.status !== 'IN_PROGRESS' && attempt.gradingStatus !== 'IN_PROGRESS') {
         throw new BadRequestException('This diagnostic has already been submitted.');
       }
       if (!attempt) {
+        try {
+          attempt = await tx.assessmentAttempt.create({
+            data: {
+              assessmentId: assessment.id,
+              userId,
+              attemptNumber: 1,
+              maxScore: 100,
+              status: 'IN_PROGRESS',
+              gradingStatus: 'IN_PROGRESS',
+              startedAt: now,
+              expiresAt: new Date(now.getTime() + assessment.timeLimitMinutes * 60_000),
+            },
+          });
+        } catch (error) {
+          if (!this.isPrismaUniqueViolation(error)) throw error;
+          attempt = await tx.assessmentAttempt.findFirst({
+            where: { assessmentId: assessment.id, userId },
+            orderBy: [{ startedAt: 'desc' }, { submittedAt: 'desc' }],
+          });
+          if (!attempt) throw error;
+        }
+      }
+      const startRef = attempt.startedAt || attempt.submittedAt;
+      const expiresRef =
+        attempt.expiresAt || new Date(startRef.getTime() + assessment.timeLimitMinutes * 60_000);
+      if (now.getTime() >= expiresRef.getTime()) {
+        throw new BadRequestException('The diagnostic time limit has expired. Your saved answers will be submitted.');
+      }
+      const existing = await tx.assessmentAnswer.findFirst({
+        where: { attemptId: attempt.id, questionId: question.id },
+      });
+      if (existing) {
+        await tx.assessmentAnswer.update({
+          where: { id: existing.id },
+          data: {
+            selectedId: input.optionId,
+            selectedIds: [input.optionId],
+            isCorrect: false,
+            marksAwarded: 0,
+          },
+        });
+      } else {
+        await tx.assessmentAnswer.create({
+          data: {
+            attemptId: attempt.id,
+            questionId: question.id,
+            selectedId: input.optionId,
+            selectedIds: [input.optionId],
+            isCorrect: false,
+            marksAwarded: 0,
+          },
+        });
+      }
+      return {
+        saved: true,
+        startedAt: startRef.toISOString(),
+        expiresAt: expiresRef.toISOString(),
+      };
+    });
+  }
+
+  async submitOnboardingPreassessment(userId: string, _clientTimeTakenSec?: number) {
+    const assessment = await this.ensureOnboardingAssessment(userId);
+    const previous = await this.prisma.assessmentAttempt.findFirst({
+      where: { assessmentId: assessment.id, userId },
+      orderBy: [{ startedAt: 'desc' }, { submittedAt: 'desc' }],
+    });
+    if (previous && previous.status !== 'IN_PROGRESS' && previous.gradingStatus !== 'IN_PROGRESS') {
+      return this.getOnboardingDiagnosticResults(userId, previous.id);
+    }
+
+    const txResult = await this.prisma.$transaction(async (tx) => {
+      const attempt = await tx.assessmentAttempt.findFirst({
+        where: { assessmentId: assessment.id, userId },
+        orderBy: [{ startedAt: 'desc' }, { submittedAt: 'desc' }],
+        include: { answers: true },
+      });
+      if (!attempt) {
         throw new BadRequestException('Answer all 10 questions before submitting.');
       }
-      const questions = await tx.assessmentQuestion.findMany({ where: { assessmentId: assessment.id }, include: { options: true } });
+      if (attempt.status !== 'IN_PROGRESS' && attempt.gradingStatus !== 'IN_PROGRESS') {
+        return { alreadySubmittedAttemptId: attempt.id } as const;
+      }
+
+      const now = new Date();
+      const startRef = attempt.startedAt || attempt.submittedAt;
+      const expiresRef =
+        attempt.expiresAt || new Date(startRef.getTime() + assessment.timeLimitMinutes * 60_000);
+      const timeExpired = now.getTime() >= expiresRef.getTime();
+
+      const questions = await tx.assessmentQuestion.findMany({
+        where: { assessmentId: assessment.id },
+        include: { options: true },
+      });
       const byQuestion = new Map(attempt.answers.map((answer) => [answer.questionId, answer]));
-      const timeExpired = Date.now() - attempt.submittedAt.getTime() >= assessment.timeLimitMinutes * 60_000;
-      if (questions.length !== ONBOARDING_QUESTION_BANK.length || (!timeExpired && (attempt.answers.length !== ONBOARDING_QUESTION_BANK.length || questions.some((question) => !byQuestion.has(question.id))))) {
+      if (
+        questions.length !== ONBOARDING_QUESTION_BANK.length ||
+        (!timeExpired &&
+          (attempt.answers.length !== ONBOARDING_QUESTION_BANK.length ||
+            questions.some((question) => !byQuestion.has(question.id))))
+      ) {
         throw new BadRequestException('Answer all 10 questions before submitting.');
       }
+
       let score = 0;
       const category = new Map<string, { total: number; correct: number }>();
       for (const question of questions) {
         const answer = byQuestion.get(question.id);
-        const correct = Boolean(answer?.selectedId && question.options.some((option) => option.id === answer.selectedId && option.isCorrect));
+        const correct = Boolean(
+          answer?.selectedId &&
+            question.options.some((option) => option.id === answer.selectedId && option.isCorrect),
+        );
         if (correct) score += question.points;
         const topic = question.topic || 'IMD & Observations';
         const current = category.get(topic) || { total: 0, correct: 0 };
-        current.total += 1; current.correct += Number(correct); category.set(topic, current);
-        if (answer) await tx.assessmentAnswer.update({ where: { id: answer.id }, data: { isCorrect: correct, marksAwarded: correct ? question.points : 0 } });
+        current.total += 1;
+        current.correct += Number(correct);
+        category.set(topic, current);
+        if (answer) {
+          await tx.assessmentAnswer.update({
+            where: { id: answer.id },
+            data: { isCorrect: correct, marksAwarded: correct ? question.points : 0 },
+          });
+        }
       }
+
       const percentage = Math.round(score);
-      const updatedAttempt = await tx.assessmentAttempt.update({
-        where: { id: attempt.id },
-        data: { score, maxScore: 100, percentage, passed: false, timeTakenSec: Math.max(0, Math.floor((Date.now() - attempt.submittedAt.getTime()) / 1000)), gradingStatus: 'GRADED', submittedAt: new Date() },
+      const serverTimeTakenSec = Math.max(
+        0,
+        Math.round((now.getTime() - startRef.getTime()) / 1000),
+      );
+
+      const claimed = await tx.assessmentAttempt.updateMany({
+        where: {
+          id: attempt.id,
+          userId,
+          OR: [{ status: 'IN_PROGRESS' }, { gradingStatus: 'IN_PROGRESS' }],
+        },
+        data: {
+          score,
+          maxScore: 100,
+          percentage,
+          passed: false,
+          timeTakenSec: serverTimeTakenSec,
+          status: 'SUBMITTED',
+          gradingStatus: 'GRADED',
+          submittedAt: now,
+        },
       });
+      if (claimed.count === 0) {
+        return { alreadySubmittedAttemptId: attempt.id } as const;
+      }
+
       for (const [name, result] of category) {
-        const competency = await tx.competency.upsert({ where: { name }, create: { name, category: 'IMD Onboarding Diagnostic' }, update: {} });
+        const competency = await tx.competency.upsert({
+          where: { name },
+          create: { name, category: 'IMD Onboarding Diagnostic' },
+          update: {},
+        });
         const competencyScore = Math.round((result.correct / result.total) * 100);
         await tx.userCompetencyScore.upsert({
           where: { userId_competencyId: { userId, competencyId: competency.id } },
@@ -281,14 +489,35 @@ export class TraineeService {
         });
       }
       await tx.traineeProfile.upsert({
-        where: { userId }, create: { userId, onboardingStep: 4 }, update: { onboardingStep: 4 },
+        where: { userId },
+        create: { userId, onboardingStep: 4 },
+        update: { onboardingStep: 4 },
       });
+
       return {
-        attemptId: updatedAttempt.id, score: updatedAttempt.score, percentage: updatedAttempt.percentage,
-        maxScore: updatedAttempt.maxScore, submittedAt: updatedAttempt.submittedAt.toISOString(),
-        competencies: [...category.entries()].map(([name, result]) => ({ name, score: Math.round((result.correct / result.total) * 100), total: result.total, correct: result.correct })),
-      };
-    }).then(async (results) => ({ ...results, recommendations: await this.getOnboardingRecommendations(userId) }));
+        results: {
+          attemptId: attempt.id,
+          score,
+          percentage,
+          maxScore: 100,
+          submittedAt: now.toISOString(),
+          competencies: [...category.entries()].map(([name, result]) => ({
+            name,
+            score: Math.round((result.correct / result.total) * 100),
+            total: result.total,
+            correct: result.correct,
+          })),
+        },
+      } as const;
+    });
+
+    if ('alreadySubmittedAttemptId' in txResult) {
+      return this.getOnboardingDiagnosticResults(userId, txResult.alreadySubmittedAttemptId!);
+    }
+    return {
+      ...txResult.results,
+      recommendations: await this.getOnboardingRecommendations(userId),
+    };
   }
 
   private async getOnboardingDiagnosticResults(userId: string, attemptId: string) {
@@ -296,7 +525,9 @@ export class TraineeService {
       where: { id: attemptId, userId, assessment: { code: ONBOARDING_ASSESSMENT_CODE } },
       include: { answers: { include: { question: { select: { topic: true } } } } },
     });
-    if (!attempt || attempt.gradingStatus === 'IN_PROGRESS') return null;
+    if (!attempt || attempt.status === 'IN_PROGRESS' || attempt.gradingStatus === 'IN_PROGRESS') {
+      return null;
+    }
     const groups = new Map<string, { total: number; correct: number }>();
     for (const answer of attempt.answers) {
       const topic = answer.question.topic || 'IMD & Observations';
@@ -323,7 +554,9 @@ export class TraineeService {
 
   async completeOnboarding(userId: string) {
     const assessment = await this.ensureOnboardingAssessment(userId);
-    const attempt = await this.prisma.assessmentAttempt.findFirst({ where: { assessmentId: assessment.id, userId, gradingStatus: 'GRADED' } });
+    const attempt = await this.prisma.assessmentAttempt.findFirst({
+      where: { assessmentId: assessment.id, userId, status: { not: 'IN_PROGRESS' }, gradingStatus: 'GRADED' },
+    });
     if (!attempt) throw new BadRequestException('Complete the diagnostic assessment before finishing onboarding.');
     const profile = await this.getProfile(userId);
     if (!profile.qualifications[0]?.degree || !profile.location) throw new BadRequestException('Complete your qualification and station details before finishing onboarding.');
@@ -335,7 +568,26 @@ export class TraineeService {
     return { completed: completedProfile.onboardingCompleted, completedAt: completedProfile.onboardingCompletedAt?.toISOString() || null };
   }
 
-  async updateProfile(userId: string, input: any) {
+  async updateProfile(userId: string, input: Record<string, any>) {
+    if (!input || typeof input !== 'object' || Array.isArray(input)) {
+      throw new BadRequestException('Invalid profile update payload.');
+    }
+    const allowedKeys = new Set([
+      'name',
+      'location',
+      'employeeId',
+      'phone',
+      'designation',
+      'qualifications',
+      'workExperience',
+      'skills',
+      'interests',
+    ]);
+    for (const key of Object.keys(input)) {
+      if (!allowedKeys.has(key)) {
+        throw new BadRequestException(`Unexpected profile field: ${key}`);
+      }
+    }
     if (input.name !== undefined && (typeof input.name !== 'string' || !input.name.trim())) {
       throw new BadRequestException('Name must be a non-empty string.');
     }
@@ -345,11 +597,19 @@ export class TraineeService {
         throw new BadRequestException('Please provide a valid phone number.');
       }
     }
+    const maxYear = new Date().getFullYear() + 5;
     if (input.qualifications !== undefined) {
       if (!Array.isArray(input.qualifications)) throw new BadRequestException('Qualifications must be a list.');
       for (const q of input.qualifications) {
-        if (!String(q?.degree || '').trim() || !String(q?.institution || '').trim()) {
-          throw new BadRequestException('Each qualification requires both degree and institution.');
+        if (!String(q?.degree || '').trim()) {
+          throw new BadRequestException('Each qualification requires a degree.');
+        }
+        const yStr = String(q?.year || '').trim();
+        if (yStr) {
+          const yNum = Number(yStr);
+          if (!/^\d{4}$/.test(yStr) || yNum < 1950 || yNum > maxYear) {
+            throw new BadRequestException(`Qualification year "${yStr}" must be a valid 4-digit year (1950–${maxYear}).`);
+          }
         }
       }
     }
@@ -377,30 +637,33 @@ export class TraineeService {
           where: { userId },
           create: {
             userId,
-            officeLocation: input.location ?? 'Not provided',
+            officeLocation: input.location ? String(input.location).trim() : '',
             employeeId: input.employeeId ?? null,
             phone: input.phone ? String(input.phone).trim() : null,
           },
           update: {
-            ...(input.location !== undefined ? { officeLocation: input.location } : {}),
+            ...(input.location !== undefined ? { officeLocation: String(input.location).trim() } : {}),
             ...(input.employeeId !== undefined ? { employeeId: input.employeeId } : {}),
             ...(input.phone !== undefined ? { phone: input.phone ? String(input.phone).trim() : null } : {}),
           },
         });
       }
       if (input.location !== undefined || input.designation !== undefined || input.interests !== undefined) {
+        const normalizedInterests = Array.isArray(input.interests)
+          ? Array.from(new Set(input.interests.map((item: unknown) => String(item).trim()).filter(Boolean)))
+          : undefined;
         await tx.traineeProfile.upsert({
           where: { userId },
           create: {
             userId,
-            stationOffice: input.location ?? '',
+            stationOffice: input.location ? String(input.location).trim() : '',
             designation: input.designation ?? '',
-            interests: Array.isArray(input.interests) ? input.interests.map((item: unknown) => String(item).trim()).filter(Boolean) : [],
+            interests: normalizedInterests ?? [],
           },
           update: {
-            ...(input.location !== undefined ? { stationOffice: input.location } : {}),
+            ...(input.location !== undefined ? { stationOffice: String(input.location).trim() } : {}),
             ...(input.designation !== undefined ? { designation: input.designation } : {}),
-            ...(input.interests !== undefined ? { interests: input.interests.map((item: unknown) => String(item).trim()).filter(Boolean) } : {}),
+            ...(normalizedInterests !== undefined ? { interests: normalizedInterests } : {}),
           },
         });
       }
@@ -447,12 +710,31 @@ export class TraineeService {
         }
       }
       if (input.skills !== undefined) {
-        const normalizedSkills = Array.from(new Set(input.skills.map((s: any) => String(s).trim()).filter(Boolean)));
-        await tx.userSkill.deleteMany({ where: { userId } });
-        if (normalizedSkills.length) {
-          await tx.userSkill.createMany({
-            data: normalizedSkills.map((name: string) => ({ userId, name })),
-          });
+        const dedupedByLower = new Map<string, string>();
+        for (const raw of input.skills) {
+          const clean = String(raw || '').trim();
+          if (!clean) continue;
+          const lower = clean.toLowerCase();
+          if (!dedupedByLower.has(lower)) dedupedByLower.set(lower, clean);
+        }
+        const existingSkills = await tx.userSkill.findMany({ where: { userId } });
+        const existingByLower = new Map<string, (typeof existingSkills)[number]>();
+        for (const sk of existingSkills) {
+          existingByLower.set(sk.name.trim().toLowerCase(), sk);
+        }
+        const idsToDelete = existingSkills
+          .filter((sk) => !dedupedByLower.has(sk.name.trim().toLowerCase()))
+          .map((sk) => sk.id);
+        if (idsToDelete.length > 0) {
+          await tx.userSkill.deleteMany({ where: { id: { in: idsToDelete }, userId } });
+        }
+        for (const [lower, displayName] of dedupedByLower.entries()) {
+          const matched = existingByLower.get(lower);
+          if (!matched) {
+            await tx.userSkill.create({ data: { userId, name: displayName } });
+          } else if (matched.name !== displayName) {
+            await tx.userSkill.update({ where: { id: matched.id }, data: { name: displayName } });
+          }
         }
       }
     });
@@ -478,9 +760,14 @@ export class TraineeService {
   async getCertificateDownload(userId: string, certificateId: string) {
     const certificate = await this.prisma.certificate.findFirst({ where: { id: certificateId, userId } });
     if (!certificate?.fileUrl) throw new NotFoundException('Certificate file is unavailable.');
-    const signedUrl = await this.storage.getSignedDownloadUrl(certificate.fileUrl, 300);
-    if (!signedUrl) throw new NotFoundException('Certificate file is unavailable in storage.');
-    return signedUrl;
+    try {
+      const signedUrl = await this.storage.getSignedDownloadUrl(certificate.fileUrl, 300);
+      if (!signedUrl) throw new NotFoundException('Certificate file is unavailable in storage.');
+      return signedUrl;
+    } catch (error) {
+      if (error instanceof NotFoundException) throw error;
+      throw new NotFoundException('Certificate file is currently unavailable in storage. Please retry.');
+    }
   }
 
   async getCompetencies(userId: string) {
@@ -631,6 +918,14 @@ export class TraineeService {
   async uploadEvidence(userId: string, input: { provider?: string; year?: string }, file: Express.Multer.File) {
     if (!file?.buffer || !file.originalname) throw new BadRequestException('A certificate file is required.');
     this.validateEvidenceFile(file.buffer, file.originalname);
+    const trimmedYear = input.year?.trim() || '';
+    if (trimmedYear) {
+      const yr = Number(trimmedYear);
+      const maxYear = new Date().getFullYear() + 1;
+      if (!/^\d{4}$/.test(trimmedYear) || yr < 1950 || yr > maxYear) {
+        throw new BadRequestException(`Completion year must be a valid 4-digit year between 1950 and ${maxYear}.`);
+      }
+    }
     const safeName = this.storage.sanitizeFilename(file.originalname);
     const key = `evidence/${userId}/${Date.now()}-${safeName}`;
     const stored = await this.storage.uploadBuffer(key, file.buffer, file.mimetype || 'application/octet-stream');
@@ -642,7 +937,7 @@ export class TraineeService {
           fileName: safeName,
           fileUrl: stored.key,
           provider: input.provider?.trim() || 'Not provided',
-          year: input.year?.trim() || String(new Date().getFullYear()),
+          year: trimmedYear,
           isVerified: false,
           verificationStatus: 'PENDING',
         },
@@ -654,8 +949,8 @@ export class TraineeService {
     return {
       id: evidence.id,
       fileName: evidence.fileName,
-      provider: evidence.provider,
-      year: evidence.year,
+      provider: evidence.provider || 'Not provided',
+      year: evidence.year || 'Not provided',
       uploadedDate: evidence.createdAt.toISOString(),
       evidenceCheck: 'Pending',
       notes: 'Submitted for review.',
@@ -665,9 +960,14 @@ export class TraineeService {
   async getEvidenceDownload(userId: string, evidenceId: string) {
     const evidence = await this.prisma.profileEvidence.findFirst({ where: { id: evidenceId, userId } });
     if (!evidence?.fileUrl) throw new NotFoundException('Evidence file not found.');
-    const signedUrl = await this.storage.getSignedDownloadUrl(evidence.fileUrl, 300);
-    if (!signedUrl) throw new NotFoundException('Evidence file is unavailable in storage.');
-    return signedUrl;
+    try {
+      const signedUrl = await this.storage.getSignedDownloadUrl(evidence.fileUrl, 300);
+      if (!signedUrl) throw new NotFoundException('Evidence file is unavailable in storage.');
+      return signedUrl;
+    } catch (error) {
+      if (error instanceof NotFoundException) throw error;
+      throw new NotFoundException('Evidence file is currently unavailable in storage. Please retry.');
+    }
   }
 
   async getNotifications(userId: string) {
@@ -681,12 +981,12 @@ export class TraineeService {
         where: { status: 'PUBLISHED' },
         orderBy: { createdAt: 'desc' },
       }),
-      (this.prisma as any).announcementRead.findMany({
+      this.prisma.announcementRead.findMany({
         where: { userId },
         select: { announcementId: true },
       }),
     ]);
-    const readAnnouncementIds = new Set((reads || []).map((r: any) => r.announcementId));
+    const readAnnouncementIds = new Set(reads.map((r) => r.announcementId));
     const toCategory = (type: string) => {
       const value = type.toLowerCase();
       if (value.includes('deadline')) return 'Deadlines';
@@ -717,7 +1017,7 @@ export class TraineeService {
       const announcementId = id.slice('announcement-'.length);
       const exists = await this.prisma.announcement.findUnique({ where: { id: announcementId }, select: { id: true } });
       if (!exists) throw new NotFoundException('Announcement not found.');
-      await (this.prisma as any).announcementRead.upsert({
+      await this.prisma.announcementRead.upsert({
         where: { announcementId_userId: { announcementId, userId } },
         create: { announcementId, userId },
         update: {},
@@ -730,17 +1030,21 @@ export class TraineeService {
   }
 
   async markAllNotificationsRead(userId: string) {
-    const [recipRes, published] = await Promise.all([
-      this.prisma.notificationRecipient.updateMany({ where: { userId, isRead: false }, data: { isRead: true } }),
-      this.prisma.announcement.findMany({ where: { status: 'PUBLISHED' }, select: { id: true } }),
-    ]);
-    if (published.length > 0) {
-      await (this.prisma as any).announcementRead.createMany({
-        data: published.map((a) => ({ announcementId: a.id, userId })),
-        skipDuplicates: true,
-      });
-    }
-    return { updated: recipRes.count + published.length };
+    return this.prisma.$transaction(async (tx) => {
+      const [recipRes, published] = await Promise.all([
+        tx.notificationRecipient.updateMany({ where: { userId, isRead: false }, data: { isRead: true } }),
+        tx.announcement.findMany({ where: { status: 'PUBLISHED' }, select: { id: true } }),
+      ]);
+      let newAnnouncementReads = 0;
+      if (published.length > 0) {
+        const res = await tx.announcementRead.createMany({
+          data: published.map((a) => ({ announcementId: a.id, userId })),
+          skipDuplicates: true,
+        });
+        newAnnouncementReads = res?.count ?? published.length;
+      }
+      return { updated: recipRes.count + newAnnouncementReads };
+    });
   }
 
   private async syncDueAssessmentStatuses() {
@@ -788,7 +1092,7 @@ export class TraineeService {
   }
 
   async getSavedCourses(userId: string): Promise<string[]> {
-    const saved = await (this.prisma as any).savedCourse.findMany({
+    const saved = await this.prisma.savedCourse.findMany({
       where: { userId },
       select: { courseId: true },
       orderBy: { createdAt: 'desc' },
@@ -805,7 +1109,7 @@ export class TraineeService {
       throw new NotFoundException(`Course ${courseId} not found`);
     }
 
-    await (this.prisma as any).savedCourse.upsert({
+    await this.prisma.savedCourse.upsert({
       where: { courseId_userId: { courseId, userId } },
       create: { courseId, userId },
       update: {},
@@ -815,7 +1119,7 @@ export class TraineeService {
   }
 
   async unsaveCourse(userId: string, courseId: string) {
-    await (this.prisma as any).savedCourse.deleteMany({
+    await this.prisma.savedCourse.deleteMany({
       where: { courseId, userId },
     });
     return { courseId, saved: false };
@@ -873,9 +1177,7 @@ export class TraineeService {
     return courses.map((c) => {
       const enrollment = c.enrollments[0];
       const allLessons = c.modules.flatMap((module) => module.lessons);
-      const completedLessonsCount = allLessons.filter((lesson) => lesson.progress[0]?.isCompleted).length;
-      const calculatedProgress =
-        allLessons.length > 0 ? Math.round((completedLessonsCount / allLessons.length) * 100) : 0;
+      const { percentage: calculatedProgress } = this.calculateCourseProgress(c.modules);
       const nextLesson = allLessons.find((lesson) => !lesson.progress[0]?.isCompleted);
       const avgRating =
         c.reviews.length > 0
@@ -888,7 +1190,7 @@ export class TraineeService {
         title: c.title,
         subject: c.category?.name || 'Not provided',
         trainer: c.author?.fullName || 'Not provided',
-        institution: c.institution,
+        institution: c.institution || 'Not provided',
         imageUrl: c.imageUrl,
         modulesCount: c.modules.length,
         languages: ['English'],
@@ -896,7 +1198,7 @@ export class TraineeService {
         progress: enrollment ? calculatedProgress : 0,
         deadline: c.deadline,
         status: enrollment
-          ? calculatedProgress >= 100
+          ? allLessons.length > 0 && calculatedProgress >= 100
             ? 'COMPLETED'
             : 'ENROLLED'
           : 'AVAILABLE',
@@ -905,24 +1207,27 @@ export class TraineeService {
         lessonsCount: allLessons.length,
         nextModule: nextLesson?.title,
         level: c.level,
-        hours: c.duration,
+        hours: c.duration || '',
         description: c.description,
-        assessments: c.assessments.map((a) => ({
-          id: a.id,
-          title: a.title,
-          type: this.formatTypeLabel(a.type),
-          instructions: a.instructions || '',
-          status: a.status,
-          timeLimitMinutes: a.timeLimitMinutes,
-          totalMarks: a.totalMarks,
-          passMarks: a.passMarks,
-          maxAttempts: a.maxAttempts,
-          attemptsUsed: a.attempts.length,
-          latestScore: a.attempts[0]?.percentage ?? null,
-          deadline: a.deadline ? a.deadline.toISOString() : null,
-          scheduledAt: a.scheduledAt ? a.scheduledAt.toISOString() : null,
-          questionsCount: a.questions.length,
-        })),
+        assessments: c.assessments.map((a) => {
+          const submittedAttempts = a.attempts.filter((att) => att.status !== 'IN_PROGRESS');
+          return {
+            id: a.id,
+            title: a.title,
+            type: this.formatTypeLabel(a.type),
+            instructions: a.instructions || '',
+            status: a.status,
+            timeLimitMinutes: a.timeLimitMinutes,
+            totalMarks: a.totalMarks,
+            passMarks: a.passMarks,
+            maxAttempts: a.maxAttempts,
+            attemptsUsed: submittedAttempts.length,
+            latestScore: submittedAttempts[0]?.percentage ?? null,
+            deadline: a.deadline ? a.deadline.toISOString() : null,
+            scheduledAt: a.scheduledAt ? a.scheduledAt.toISOString() : null,
+            questionsCount: a.questions.length,
+          };
+        }),
       };
     });
     });
@@ -960,20 +1265,25 @@ export class TraineeService {
       throw new NotFoundException('Course not found.');
     }
     const canAccessContent = Boolean(enrollment && enrollment.status !== 'DROPPED');
+    const { totalLessons, percentage: calculatedProgress } = this.calculateCourseProgress(
+      course.modules,
+    );
     return {
       id: course.id,
       code: course.code,
       title: course.title,
       description: course.description,
-      subject: course.category.name,
-      trainer: course.author.fullName,
-      institution: course.institution,
+      subject: course.category?.name || 'Not provided',
+      trainer: course.author?.fullName || 'Not provided',
+      institution: course.institution || 'Not provided',
       imageUrl: course.imageUrl,
       level: course.level,
-      duration: course.duration,
+      duration: course.duration || '',
       deadline: course.deadline,
+      modulesCount: course.modules.length,
+      lessonsCount: totalLessons,
       enrolled: canAccessContent,
-      progress: enrollment?.completionPercentage ?? 0,
+      progress: canAccessContent ? calculatedProgress : 0,
       modules: canAccessContent ? course.modules.map((module) => ({
         id: module.id,
         title: module.title,
@@ -994,7 +1304,7 @@ export class TraineeService {
       materials: canAccessContent ? course.materials.map((material) => ({
         id: material.id,
         moduleId: material.moduleId,
-        lessonId: (material as any).lessonId || null,
+        lessonId: material.lessonId || null,
         title: material.title,
         description: material.description,
         collection: material.collection,
@@ -1013,26 +1323,60 @@ export class TraineeService {
   }
 
   async enrollCourse(userId: string, courseId: string) {
-    const course = await this.prisma.course.findUnique({ where: { id: courseId } });
-    if (!course) throw new NotFoundException(`Course ${courseId} not found`);
-    if (course.status !== CourseStatus.ACTIVE) {
-      throw new ForbiddenException('This course is not currently available for enrollment.');
-    }
+    const enrollment = await this.prisma.$transaction(async (tx) => {
+      const course = await tx.course.findUnique({ where: { id: courseId } });
+      if (!course) throw new NotFoundException(`Course ${courseId} not found`);
+      if (course.status !== CourseStatus.ACTIVE) {
+        throw new ForbiddenException('This course is not currently available for enrollment.');
+      }
 
-    const existing = await this.prisma.courseEnrollment.findUnique({
-      where: { courseId_userId: { courseId, userId } },
+      const existing = await tx.courseEnrollment.findUnique({
+        where: { courseId_userId: { courseId, userId } },
+      });
+      if (existing) {
+        if (existing.status !== 'DROPPED') {
+          return existing;
+        }
+        // Re-enroll while preserving prior lesson progress accurately
+        const [totalLessons, completedLessons] = await Promise.all([
+          tx.courseLesson.count({ where: { module: { courseId } } }),
+          tx.lessonProgress.count({
+            where: { userId, isCompleted: true, lesson: { module: { courseId } } },
+          }),
+        ]);
+        const pct =
+          totalLessons > 0
+            ? Math.min(100, Math.round((completedLessons / totalLessons) * 100))
+            : existing.completionPercentage;
+        return tx.courseEnrollment.update({
+          where: { id: existing.id },
+          data: {
+            completionPercentage: pct,
+            status:
+              totalLessons > 0 && pct >= 100
+                ? 'COMPLETED'
+                : pct > 0
+                  ? 'IN_PROGRESS'
+                  : 'ENROLLED',
+            completedAt:
+              totalLessons > 0 && pct >= 100 ? existing.completedAt || new Date() : null,
+          },
+        });
+      }
+
+      try {
+        return await tx.courseEnrollment.create({
+          data: { courseId, userId, completionPercentage: 0 },
+        });
+      } catch (error) {
+        if (!this.isPrismaUniqueViolation(error)) throw error;
+        const raced = await tx.courseEnrollment.findUnique({
+          where: { courseId_userId: { courseId, userId } },
+        });
+        if (!raced) throw error;
+        return raced;
+      }
     });
-    const enrollment = existing
-      ? existing.status === 'DROPPED'
-        ? await this.prisma.courseEnrollment.update({
-            where: { id: existing.id },
-            data: {
-              status: existing.completionPercentage >= 100 ? 'COMPLETED' : existing.completionPercentage > 0 ? 'IN_PROGRESS' : 'ENROLLED',
-              completedAt: existing.completionPercentage >= 100 ? existing.completedAt : null,
-            },
-          })
-        : existing
-      : await this.prisma.courseEnrollment.create({ data: { courseId, userId, completionPercentage: 0 } });
 
     await this.redis.incrGeneration(`cc:v1:gen:trainee:${userId}`).catch(() => {});
     return enrollment;
@@ -1081,45 +1425,54 @@ export class TraineeService {
       throw new BadRequestException('positionSec must be a non-negative integer.');
     }
 
-    const progress = await this.prisma.lessonProgress.upsert({
-      where: { lessonId_userId: { lessonId, userId } },
-      create: {
-        lessonId,
-        userId,
-        isCompleted: input.isCompleted ?? false,
-        positionSec: input.positionSec ?? 0,
-        completedAt: input.isCompleted ? new Date() : null,
-      },
-      update: {
-        ...(input.isCompleted !== undefined ? { isCompleted: input.isCompleted } : {}),
-        ...(input.positionSec !== undefined ? { positionSec: input.positionSec } : {}),
-        ...(input.isCompleted !== undefined
-          ? { completedAt: input.isCompleted ? new Date() : null }
-          : {}),
-      },
-    });
+    const { progress, completionPercentage } = await this.prisma.$transaction(async (tx) => {
+      const savedProgress = await tx.lessonProgress.upsert({
+        where: { lessonId_userId: { lessonId, userId } },
+        create: {
+          lessonId,
+          userId,
+          isCompleted: input.isCompleted ?? false,
+          positionSec: input.positionSec ?? 0,
+          completedAt: input.isCompleted ? new Date() : null,
+        },
+        update: {
+          ...(input.isCompleted !== undefined ? { isCompleted: input.isCompleted } : {}),
+          ...(input.positionSec !== undefined ? { positionSec: input.positionSec } : {}),
+          ...(input.isCompleted !== undefined
+            ? { completedAt: input.isCompleted ? new Date() : null }
+            : {}),
+        },
+      });
 
-    if (enrollment) {
-      await this.redis.incrGeneration(`cc:v1:gen:trainee:${userId}`).catch(() => {});
       const [totalLessons, completedLessons] = await Promise.all([
-        this.prisma.courseLesson.count({ where: { module: { courseId: course.id } } }),
-        this.prisma.lessonProgress.count({
+        tx.courseLesson.count({ where: { module: { courseId: course.id } } }),
+        tx.lessonProgress.count({
           where: { userId, isCompleted: true, lesson: { module: { courseId: course.id } } },
         }),
       ]);
-      const completionPercentage = totalLessons
+      const pct = totalLessons
         ? Math.min(100, Math.round((completedLessons / totalLessons) * 100))
         : 0;
-      await this.prisma.courseEnrollment.update({
+
+      await tx.courseEnrollment.update({
         where: { id: enrollment.id },
         data: {
-          completionPercentage,
-          status: completionPercentage === 100 ? 'COMPLETED' : completionPercentage > 0 ? 'IN_PROGRESS' : 'ENROLLED',
-          completedAt: completionPercentage === 100 ? new Date() : null,
+          completionPercentage: pct,
+          status:
+            totalLessons > 0 && pct === 100
+              ? 'COMPLETED'
+              : pct > 0
+                ? 'IN_PROGRESS'
+                : 'ENROLLED',
+          completedAt: totalLessons > 0 && pct === 100 ? new Date() : null,
         },
       });
-    }
-    return progress;
+
+      return { progress: savedProgress, completionPercentage: pct };
+    });
+
+    await this.redis.incrGeneration(`cc:v1:gen:trainee:${userId}`).catch(() => {});
+    return { ...progress, completionPercentage };
   }
 
   private async verifyEnrolledInLessonCourse(userId: string, role: string | undefined, lessonId: string) {
@@ -1142,7 +1495,7 @@ export class TraineeService {
 
   async getLessonNote(userId: string, lessonId: string) {
     await this.verifyEnrolledInLessonCourse(userId, Role.TRAINEE, lessonId);
-    const note = await (this.prisma as any).lessonNote.findUnique({
+    const note = await this.prisma.lessonNote.findUnique({
       where: { userId_lessonId: { userId, lessonId } },
     });
     return note ? { id: note.id, content: note.content, updatedAt: note.updatedAt.toISOString() } : { id: null, content: '', updatedAt: null };
@@ -1151,7 +1504,7 @@ export class TraineeService {
   async upsertLessonNote(userId: string, lessonId: string, content: string) {
     const { courseId } = await this.verifyEnrolledInLessonCourse(userId, Role.TRAINEE, lessonId);
     const trimmed = String(content || '');
-    const saved = await (this.prisma as any).lessonNote.upsert({
+    const saved = await this.prisma.lessonNote.upsert({
       where: { userId_lessonId: { userId, lessonId } },
       create: { userId, courseId, lessonId, content: trimmed },
       update: { content: trimmed },
@@ -1161,24 +1514,26 @@ export class TraineeService {
 
   async deleteLessonNote(userId: string, lessonId: string) {
     await this.verifyEnrolledInLessonCourse(userId, Role.TRAINEE, lessonId);
-    await (this.prisma as any).lessonNote.deleteMany({ where: { userId, lessonId } });
+    await this.prisma.lessonNote.deleteMany({ where: { userId, lessonId } });
     return { deleted: true };
   }
 
   async getLessonDiscussions(userId: string, role: string | undefined, lessonId: string) {
     await this.verifyEnrolledInLessonCourse(userId, role, lessonId);
-    const posts = await (this.prisma as any).lessonDiscussion.findMany({
+    const posts = await this.prisma.lessonDiscussion.findMany({
       where: { lessonId },
       include: { user: { select: { id: true, fullName: true, role: true } } },
       orderBy: { createdAt: 'desc' },
     });
-    return posts.map((post: any) => ({
+    return posts.map((post) => ({
       id: post.id,
       userId: post.userId,
       author: post.user?.fullName || 'Participant',
       role: post.user?.role || 'TRAINEE',
       text: post.content,
       time: post.createdAt.toISOString(),
+      updatedAt: post.updatedAt.toISOString(),
+      edited: post.updatedAt.getTime() - post.createdAt.getTime() > 1000,
       isOwner: post.userId === userId,
     }));
   }
@@ -1188,7 +1543,7 @@ export class TraineeService {
       throw new BadRequestException('Discussion comment cannot be empty.');
     }
     const { courseId } = await this.verifyEnrolledInLessonCourse(userId, role, lessonId);
-    const created = await (this.prisma as any).lessonDiscussion.create({
+    const created = await this.prisma.lessonDiscussion.create({
       data: { userId, courseId, lessonId, content: String(text).trim() },
       include: { user: { select: { id: true, fullName: true, role: true } } },
     });
@@ -1199,18 +1554,193 @@ export class TraineeService {
       role: created.user?.role || 'TRAINEE',
       text: created.content,
       time: created.createdAt.toISOString(),
+      updatedAt: created.updatedAt.toISOString(),
+      edited: false,
+      isOwner: true,
+    };
+  }
+
+  async updateLessonDiscussion(userId: string, commentId: string, text: string) {
+    if (!text || !String(text).trim()) {
+      throw new BadRequestException('Discussion comment cannot be empty.');
+    }
+    const existing = await this.prisma.lessonDiscussion.findUnique({ where: { id: commentId } });
+    if (!existing) throw new NotFoundException('Discussion comment not found.');
+    if (existing.userId !== userId) {
+      throw new ForbiddenException('You can only edit your own discussion comments.');
+    }
+    const updated = await this.prisma.lessonDiscussion.update({
+      where: { id: commentId },
+      data: { content: String(text).trim() },
+      include: { user: { select: { id: true, fullName: true, role: true } } },
+    });
+    return {
+      id: updated.id,
+      userId: updated.userId,
+      author: updated.user?.fullName || 'Participant',
+      role: updated.user?.role || 'TRAINEE',
+      text: updated.content,
+      time: updated.createdAt.toISOString(),
+      updatedAt: updated.updatedAt.toISOString(),
+      edited: true,
       isOwner: true,
     };
   }
 
   async deleteLessonDiscussion(userId: string, commentId: string) {
-    const existing = await (this.prisma as any).lessonDiscussion.findUnique({ where: { id: commentId } });
+    const existing = await this.prisma.lessonDiscussion.findUnique({ where: { id: commentId } });
     if (!existing) throw new NotFoundException('Discussion comment not found.');
     if (existing.userId !== userId) {
       throw new ForbiddenException('You can only delete your own discussion comments.');
     }
-    await (this.prisma as any).lessonDiscussion.delete({ where: { id: commentId } });
+    await this.prisma.lessonDiscussion.delete({ where: { id: commentId } });
     return { deleted: true, id: commentId };
+  }
+
+  private buildAssessmentSnapshot(
+    assessment: {
+      title: string;
+      course?: { title?: string | null } | null;
+      passMarks: number;
+      totalMarks: number;
+      timeLimitMinutes: number;
+      deadline?: Date | null;
+      showAnswersAfterDeadline?: boolean;
+      updatedAt?: Date | null;
+    },
+    orderedQuestions: any[],
+  ) {
+    const computedMax =
+      orderedQuestions.reduce((sum, q) => sum + (Number(q.points) || 0), 0) ||
+      assessment.totalMarks ||
+      100;
+    return {
+      version: assessment.updatedAt ? assessment.updatedAt.toISOString() : new Date().toISOString(),
+      title: assessment.title,
+      courseTitle: assessment.course?.title || 'Not provided',
+      passMarks: assessment.passMarks,
+      totalMarks: computedMax,
+      timeLimitMinutes: assessment.timeLimitMinutes,
+      deadline: assessment.deadline ? assessment.deadline.toISOString() : null,
+      showAnswersAfterDeadline: Boolean(assessment.showAnswersAfterDeadline),
+      questions: orderedQuestions.map((q, idx) => ({
+        id: q.id,
+        sequenceNumber: idx + 1,
+        prompt: q.prompt,
+        type: q.type,
+        points: q.points,
+        topic: q.topic || '',
+        correctAnswerText: q.correctAnswerText || null,
+        explanation: q.explanation || '',
+        options: (q.options || []).map((o: any) => ({
+          id: o.id,
+          text: o.text,
+          indexNum: o.indexNum,
+          isCorrect: o.isCorrect,
+        })),
+      })),
+    };
+  }
+
+  private extractSnapshot(
+    rawSnapshot: unknown,
+    fallbackAssessment: {
+      title?: string;
+      course?: { title?: string | null } | null;
+      passMarks?: number;
+      totalMarks?: number;
+      timeLimitMinutes?: number;
+      deadline?: Date | null;
+      showAnswersAfterDeadline?: boolean;
+      questions?: any[];
+    },
+  ) {
+    if (
+      rawSnapshot &&
+      typeof rawSnapshot === 'object' &&
+      !Array.isArray(rawSnapshot) &&
+      Array.isArray((rawSnapshot as any).questions)
+    ) {
+      const snap = rawSnapshot as any;
+      const questions: any[] = snap.questions;
+      const computedMax =
+        Number(snap.totalMarks) ||
+        questions.reduce((s, q) => s + (Number(q.points) || 0), 0) ||
+        fallbackAssessment.totalMarks ||
+        100;
+      return {
+        version: snap.version || null,
+        title: snap.title || fallbackAssessment.title || 'Assessment',
+        courseTitle: snap.courseTitle || fallbackAssessment.course?.title || 'Not provided',
+        passMarks:
+          snap.passMarks !== undefined
+            ? Number(snap.passMarks)
+            : (fallbackAssessment.passMarks ?? 0),
+        totalMarks: computedMax,
+        timeLimitMinutes:
+          snap.timeLimitMinutes !== undefined
+            ? Number(snap.timeLimitMinutes)
+            : (fallbackAssessment.timeLimitMinutes ?? 30),
+        deadline: snap.deadline
+          ? new Date(snap.deadline)
+          : fallbackAssessment.deadline || null,
+        showAnswersAfterDeadline:
+          snap.showAnswersAfterDeadline !== undefined
+            ? Boolean(snap.showAnswersAfterDeadline)
+            : Boolean(fallbackAssessment.showAnswersAfterDeadline),
+        questions,
+      };
+    }
+
+    const legacyQuestions = Array.isArray(rawSnapshot)
+      ? rawSnapshot
+      : fallbackAssessment.questions || [];
+    const computedMax =
+      legacyQuestions.reduce((s: number, q: any) => s + (Number(q.points) || 0), 0) ||
+      fallbackAssessment.totalMarks ||
+      100;
+    return {
+      version: null,
+      title: fallbackAssessment.title || 'Assessment',
+      courseTitle: fallbackAssessment.course?.title || 'Not provided',
+      passMarks: fallbackAssessment.passMarks ?? 0,
+      totalMarks: computedMax,
+      timeLimitMinutes: fallbackAssessment.timeLimitMinutes ?? 30,
+      deadline: fallbackAssessment.deadline || null,
+      showAnswersAfterDeadline: Boolean(fallbackAssessment.showAnswersAfterDeadline),
+      questions: legacyQuestions,
+    };
+  }
+
+  private computeClassAverage(
+    attempts: Array<{
+      userId?: string;
+      status?: string;
+      gradingStatus?: string;
+      percentage?: number | null;
+      score?: number | null;
+    }>,
+  ): number {
+    // Only consider submitted (non-IN_PROGRESS, non-EXPIRED) attempts, latest per trainee
+    const completed = attempts.filter(
+      (att) =>
+        att.status !== 'IN_PROGRESS' &&
+        att.status !== 'EXPIRED' &&
+        att.gradingStatus !== 'IN_PROGRESS',
+    );
+    const seenUsers = new Set<string>();
+    const pool: typeof completed = [];
+    for (const att of completed) {
+      if (att.userId) {
+        if (seenUsers.has(att.userId)) continue;
+        seenUsers.add(att.userId);
+      }
+      pool.push(att);
+    }
+    if (pool.length === 0) return 0;
+    return Math.round(
+      pool.reduce((sum, att) => sum + (att.percentage ?? att.score ?? 0), 0) / pool.length,
+    );
   }
 
   async getAssessments(userId: string, courseIdFilter?: string) {
@@ -1243,6 +1773,7 @@ export class TraineeService {
           select: {
             id: true,
             userId: true,
+            status: true,
             attemptNumber: true,
             score: true,
             maxScore: true,
@@ -1260,32 +1791,36 @@ export class TraineeService {
 
     const now = new Date();
     return assessments.map((a) => {
-      const myAttempts = a.attempts.filter((att) => att.userId === userId);
-      const latest = myAttempts[0];
-      const allAttempts = a.attempts;
-      const classAvgScore =
-        allAttempts.length > 0
-          ? Math.round(
-              allAttempts.reduce((sum, att) => sum + (att.percentage ?? att.score ?? 0), 0) /
-                allAttempts.length,
-            )
-          : 0;
+      const myAllAttempts = a.attempts.filter((att) => att.userId === userId);
+      const myCompletedAttempts = myAllAttempts.filter((att) => att.status !== 'IN_PROGRESS');
+      const mySubmittedAttempts = myCompletedAttempts.filter(
+        (att) => att.status !== 'EXPIRED' && att.gradingStatus !== 'IN_PROGRESS',
+      );
+      const latest = mySubmittedAttempts[0];
+      const classAvgScore = this.computeClassAverage(a.attempts);
 
       const isEnrolled = !a.courseId || enrolledCourseIds.has(a.courseId);
+      const hasActiveInProgress = myAllAttempts.some((att) => att.status === 'IN_PROGRESS');
       const canAttempt =
         isEnrolled &&
         a.status === AssessmentStatus.LIVE &&
-        myAttempts.length < a.maxAttempts &&
+        (hasActiveInProgress || myCompletedAttempts.length < a.maxAttempts) &&
         (!a.deadline || a.deadline > now);
 
       let displayStatus: 'LIVE' | 'UPCOMING' | 'COMPLETED' = 'LIVE';
-      if (myAttempts.length > 0 && (!canAttempt || myAttempts.some((m) => m.passed))) {
+      if (
+        mySubmittedAttempts.length > 0 &&
+        (!canAttempt || mySubmittedAttempts.some((m) => m.passed))
+      ) {
         displayStatus = 'COMPLETED';
       } else if (a.status === AssessmentStatus.SCHEDULED) {
         displayStatus = 'UPCOMING';
       } else if (a.status === AssessmentStatus.COMPLETED) {
         displayStatus = 'COMPLETED';
       }
+
+      const recordedSec =
+        latest?.timeTakenSec != null && latest.timeTakenSec > 0 ? latest.timeTakenSec : null;
 
       return {
         id: a.id,
@@ -1297,7 +1832,7 @@ export class TraineeService {
         moduleTitle: a.module?.title || '',
         deadline: a.deadline ? a.deadline.toISOString() : null,
         scheduledAt: a.scheduledAt ? a.scheduledAt.toISOString() : null,
-        attemptsUsed: myAttempts.length,
+        attemptsUsed: mySubmittedAttempts.length,
         maxAttempts: a.maxAttempts,
         status: displayStatus,
         backendStatus: a.status,
@@ -1307,11 +1842,17 @@ export class TraineeService {
         rawScore: latest?.score,
         totalMarks: a.totalMarks,
         passMark: a.passMarks,
-        passed: latest?.passed,
+        passed:
+          latest &&
+          latest.gradingStatus !== 'PENDING_REVIEW' &&
+          latest.gradingStatus !== 'PARTIALLY_GRADED'
+            ? latest.passed
+            : undefined,
         gradingStatus: latest?.gradingStatus,
         timeLimitMinutes: a.timeLimitMinutes,
         completedDate: latest ? latest.submittedAt.toISOString() : undefined,
-        timeTakenMinutes: latest ? Math.max(1, Math.round((latest.timeTakenSec || 60) / 60)) : undefined,
+        timeTakenMinutes:
+          recordedSec !== null ? Math.max(1, Math.round(recordedSec / 60)) : undefined,
         classAvgScore,
         questionsCount: a.questions.length,
       };
@@ -1372,12 +1913,12 @@ export class TraineeService {
       throw new BadRequestException('The submission deadline for this assessment has passed.');
     }
 
-    const allAttempts = assessment.attempts as any[];
+    const allAttempts = assessment.attempts;
     let activeAttempt = allAttempts.find((a) => a.status === 'IN_PROGRESS');
     if (activeAttempt && activeAttempt.expiresAt && new Date(activeAttempt.expiresAt) <= now) {
-      await this.prisma.assessmentAttempt.update({
-        where: { id: activeAttempt.id },
-        data: { status: 'EXPIRED', gradingStatus: 'GRADED' } as any,
+      await this.prisma.assessmentAttempt.updateMany({
+        where: { id: activeAttempt.id, userId, status: 'IN_PROGRESS' },
+        data: { status: 'EXPIRED', gradingStatus: 'GRADED' },
       });
       activeAttempt.status = 'EXPIRED';
       activeAttempt = undefined;
@@ -1402,55 +1943,39 @@ export class TraineeService {
           ? assessment.deadline
           : timerEnd;
 
-      const snapshot = orderedQuestions.map((q, idx) => ({
-        id: q.id,
-        sequenceNumber: idx + 1,
-        prompt: q.prompt,
-        type: q.type,
-        points: q.points,
-        topic: q.topic || '',
-        correctAnswerText: q.correctAnswerText || null,
-        explanation: q.explanation || '',
-        options: q.options.map((o) => ({
-          id: o.id,
-          text: o.text,
-          indexNum: o.indexNum,
-          isCorrect: o.isCorrect,
-        })),
-      }));
+      const snapshot = this.buildAssessmentSnapshot(assessment, orderedQuestions);
 
-      activeAttempt = await this.prisma.assessmentAttempt.create({
-        data: {
-          assessmentId,
-          userId,
-          attemptNumber: completedAttempts.length + 1,
-          maxScore: orderedQuestions.reduce((s, q) => s + q.points, 0) || assessment.totalMarks || 100,
-          status: 'IN_PROGRESS',
-          startedAt: now,
-          expiresAt,
-          gradingStatus: 'IN_PROGRESS',
-          questionSnapshot: snapshot,
-        } as any,
-        include: { answers: true },
-      });
+      try {
+        activeAttempt = await this.prisma.assessmentAttempt.create({
+          data: {
+            assessmentId,
+            userId,
+            attemptNumber: completedAttempts.length + 1,
+            maxScore: snapshot.totalMarks,
+            status: 'IN_PROGRESS',
+            startedAt: now,
+            expiresAt,
+            gradingStatus: 'IN_PROGRESS',
+            questionSnapshot: snapshot as unknown as Prisma.InputJsonValue,
+          },
+          include: { answers: true },
+        });
+      } catch (error) {
+        if (!this.isPrismaUniqueViolation(error)) throw error;
+        const concurrent = await this.prisma.assessmentAttempt.findFirst({
+          where: { assessmentId, userId, status: 'IN_PROGRESS' },
+          include: { answers: true },
+        });
+        if (!concurrent) throw error;
+        activeAttempt = concurrent;
+      }
     }
 
-    const snapshotQuestions: any[] = Array.isArray(activeAttempt.questionSnapshot)
-      ? activeAttempt.questionSnapshot
-      : assessment.questions.map((q, idx) => ({
-          id: q.id,
-          sequenceNumber: idx + 1,
-          prompt: q.prompt,
-          type: q.type,
-          points: q.points,
-          topic: q.topic || '',
-          options: q.options.map((o) => ({ id: o.id, text: o.text, indexNum: o.indexNum })),
-        }));
-
+    const snapshotMeta = this.extractSnapshot(activeAttempt.questionSnapshot, assessment);
     const expiresAtDate = activeAttempt.expiresAt ? new Date(activeAttempt.expiresAt) : null;
     const remainingSeconds = expiresAtDate
       ? Math.max(0, Math.floor((expiresAtDate.getTime() - now.getTime()) / 1000))
-      : Math.max(60, (assessment.timeLimitMinutes || 30) * 60);
+      : Math.max(60, (snapshotMeta.timeLimitMinutes || 30) * 60);
 
     // Security: NEVER send isCorrect, correctAnswerText, or explanation during active attempt
     return {
@@ -1459,26 +1984,26 @@ export class TraineeService {
       startedAt: activeAttempt.startedAt ? new Date(activeAttempt.startedAt).toISOString() : now.toISOString(),
       expiresAt: expiresAtDate ? expiresAtDate.toISOString() : null,
       remainingSeconds,
-      savedAnswers: (activeAttempt.answers || []).map((ans: any) => ({
+      savedAnswers: (activeAttempt.answers || []).map((ans) => ({
         questionId: ans.questionId,
         selectedOptionId: ans.selectedId || null,
         selectedOptionIds: Array.isArray(ans.selectedIds) ? ans.selectedIds : [],
         textAnswer: ans.textAnswer || null,
       })),
-      title: assessment.title,
+      title: snapshotMeta.title,
       instructions: assessment.instructions || '',
       type: this.formatTypeLabel(assessment.type),
       courseId: assessment.courseId || '',
-      courseTitle: assessment.course?.title || 'Not provided',
+      courseTitle: snapshotMeta.courseTitle,
       moduleTitle: assessment.module?.title || '',
-      timeLimitMinutes: assessment.timeLimitMinutes,
-      totalMarks: assessment.totalMarks,
-      passMarks: assessment.passMarks,
+      timeLimitMinutes: snapshotMeta.timeLimitMinutes,
+      totalMarks: snapshotMeta.totalMarks,
+      passMarks: snapshotMeta.passMarks,
       maxAttempts: assessment.maxAttempts,
-      attemptsUsed: completedAttempts.length,
-      deadline: assessment.deadline ? assessment.deadline.toISOString() : null,
+      attemptsUsed: completedAttempts.filter((a) => a.status !== 'EXPIRED').length,
+      deadline: snapshotMeta.deadline ? snapshotMeta.deadline.toISOString() : null,
       detectTabSwitching: assessment.detectTabSwitching,
-      questions: snapshotQuestions.map((q, idx) => ({
+      questions: snapshotMeta.questions.map((q: any, idx: number) => ({
         id: q.id,
         sequenceNumber: q.sequenceNumber ?? idx + 1,
         prompt: q.prompt,
@@ -1503,20 +2028,50 @@ export class TraineeService {
     userId: string,
     role: string,
     assessmentId: string,
-    dto: { attemptId?: string; answers: any[]; tabSwitchCount?: number },
+    dto: {
+      attemptId?: string;
+      answers: any[];
+      tabSwitchCount?: number;
+      sequence?: number;
+      clientTimestamp?: number;
+    },
   ) {
-    return await this.prisma.$transaction(async (tx) => {
-      const attempt: any = await tx.assessmentAttempt.findFirst({
+    // Check expiration BEFORE transaction so EXPIRED state persists cleanly if expired
+    const preCheckAttempt = await this.prisma.assessmentAttempt?.findFirst?.({
+      where: {
+        ...(dto.attemptId ? { id: dto.attemptId } : {}),
+        assessmentId,
+        userId,
+        status: 'IN_PROGRESS',
+      },
+      include: { assessment: { select: { deadline: true } } },
+      orderBy: { startedAt: 'desc' },
+    });
+    const preCheckNow = new Date();
+    if (
+      preCheckAttempt &&
+      ((preCheckAttempt.expiresAt && new Date(preCheckAttempt.expiresAt) <= preCheckNow) ||
+        (preCheckAttempt.assessment?.deadline && preCheckAttempt.assessment.deadline <= preCheckNow))
+    ) {
+      await this.prisma.assessmentAttempt.updateMany({
+        where: { id: preCheckAttempt.id, userId, status: 'IN_PROGRESS' },
+        data: { status: 'EXPIRED' },
+      });
+      throw new BadRequestException('Assessment timer has expired; answers can no longer be updated.');
+    }
+
+    return this.prisma.$transaction(async (tx) => {
+      const attempt = await tx.assessmentAttempt.findFirst({
         where: {
           ...(dto.attemptId ? { id: dto.attemptId } : {}),
           assessmentId,
           userId,
           status: 'IN_PROGRESS',
-        } as any,
+        },
         include: {
           assessment: { include: { questions: { include: { options: true } } } },
         },
-        orderBy: { startedAt: 'desc' } as any,
+        orderBy: { startedAt: 'desc' },
       });
 
       if (!attempt) {
@@ -1533,39 +2088,93 @@ export class TraineeService {
       }
 
       const now = new Date();
-      if (attempt.expiresAt && new Date(attempt.expiresAt).getTime() + 30_000 < now.getTime()) {
+      if (
+        (attempt.expiresAt && new Date(attempt.expiresAt) <= now) ||
+        (attempt.assessment.deadline && attempt.assessment.deadline <= now)
+      ) {
         throw new BadRequestException('Assessment timer has expired; answers can no longer be updated.');
       }
 
-      const qMap = new Map(attempt.assessment.questions.map((q: any) => [q.id, q]));
-      await tx.assessmentAnswer.deleteMany({ where: { attemptId: attempt.id } });
+      // Guard against delayed older autosave requests overwriting newer state
+      if (dto.sequence !== undefined) {
+        const lastSeq = this.attemptAutosaveSeq.get(attempt.id) ?? -1;
+        if (dto.sequence <= lastSeq) {
+          return { saved: false, stale: true, attemptId: attempt.id, savedAt: now.toISOString() };
+        }
+        this.attemptAutosaveSeq.set(attempt.id, dto.sequence);
+      }
 
-      const rowsToCreate: any[] = [];
+      const snapshotMeta = this.extractSnapshot(attempt.questionSnapshot, attempt.assessment);
+      const qMap = new Map<string, any>(snapshotMeta.questions.map((q: any) => [q.id, q]));
+
+      // Validate all question and option IDs up-front before touching DB records
+      const preparedUpdates: Array<{
+        questionId: string;
+        selectedId: string | null;
+        selectedIds: string[];
+        textAnswer: string | null;
+      }> = [];
+
       for (const item of dto.answers || []) {
-        const q: any = qMap.get(item.questionId);
-        if (!q) continue;
-        const validOptIds = new Set((q.options || []).map((o: any) => o.id));
-        const selectedId = item.selectedOptionId && validOptIds.has(item.selectedOptionId) ? item.selectedOptionId : null;
+        const q = qMap.get(item.questionId);
+        if (!q) {
+          throw new BadRequestException('Answer references a question not in this attempt.');
+        }
+        const validOptIds = new Set<string>((q.options || []).map((o: any) => o.id));
+        if (item.selectedOptionId && !validOptIds.has(item.selectedOptionId)) {
+          throw new BadRequestException('Selected option does not belong to this question.');
+        }
+        if (Array.isArray(item.selectedOptionIds)) {
+          for (const oid of item.selectedOptionIds) {
+            if (!validOptIds.has(oid)) {
+              throw new BadRequestException('Selected option does not belong to this question.');
+            }
+          }
+        }
         const selectedIds = Array.isArray(item.selectedOptionIds)
-          ? Array.from(new Set(item.selectedOptionIds.filter((id: string) => validOptIds.has(id))))
-          : selectedId
-          ? [selectedId]
-          : [];
+          ? Array.from(new Set<string>(item.selectedOptionIds))
+          : item.selectedOptionId
+            ? [item.selectedOptionId]
+            : [];
+        const selectedId = item.selectedOptionId || selectedIds[0] || null;
 
-        rowsToCreate.push({
-          attemptId: attempt.id,
+        preparedUpdates.push({
           questionId: q.id,
           selectedId,
           selectedIds,
           textAnswer: item.textAnswer?.trim() || null,
-          isCorrect: false,
-          marksAwarded: 0,
         });
       }
 
-      if (rowsToCreate.length > 0) {
-        await tx.assessmentAnswer.createMany({ data: rowsToCreate });
+      // Partial record-level upsert: NEVER deletes answers for omitted questions
+      for (const row of preparedUpdates) {
+        const existingAns = await tx.assessmentAnswer.findFirst({
+          where: { attemptId: attempt.id, questionId: row.questionId },
+        });
+        if (existingAns) {
+          await tx.assessmentAnswer.update({
+            where: { id: existingAns.id },
+            data: {
+              selectedId: row.selectedId,
+              selectedIds: row.selectedIds,
+              textAnswer: row.textAnswer,
+            },
+          });
+        } else {
+          await tx.assessmentAnswer.create({
+            data: {
+              attemptId: attempt.id,
+              questionId: row.questionId,
+              selectedId: row.selectedId,
+              selectedIds: row.selectedIds,
+              textAnswer: row.textAnswer,
+              isCorrect: false,
+              marksAwarded: 0,
+            },
+          });
+        }
       }
+
       if (dto.tabSwitchCount !== undefined) {
         await tx.assessmentAttempt.update({
           where: { id: attempt.id },
@@ -1585,11 +2194,53 @@ export class TraineeService {
   ) {
     await this.syncDueAssessmentStatuses();
 
-    return await this.prisma.$transaction(
+    const formatAttemptSummary = (att: any) => ({
+      attemptId: att.id,
+      assessmentId: att.assessmentId,
+      attemptNumber: att.attemptNumber,
+      score: att.score,
+      maxScore: att.maxScore,
+      percentage: Math.round(att.percentage),
+      passed:
+        att.gradingStatus === 'PENDING_REVIEW' || att.gradingStatus === 'PARTIALLY_GRADED'
+          ? null
+          : att.passed,
+      gradingStatus: att.gradingStatus,
+      timeTakenSec: att.timeTakenSec,
+      submittedAt: att.submittedAt.toISOString(),
+    });
+
+    // Idempotency fast-path & strict pre-tx expiry persistence
+    if (dto.attemptId) {
+      const existingAttempt = await this.prisma.assessmentAttempt?.findFirst?.({
+        where: { id: dto.attemptId, assessmentId, userId },
+      });
+      if (existingAttempt && existingAttempt.status === 'SUBMITTED') {
+        return formatAttemptSummary(existingAttempt);
+      }
+      if (existingAttempt && existingAttempt.status === 'EXPIRED') {
+        throw new BadRequestException('Server assessment timer expired before submission.');
+      }
+      if (
+        existingAttempt &&
+        existingAttempt.status === 'IN_PROGRESS' &&
+        existingAttempt.expiresAt &&
+        new Date(existingAttempt.expiresAt) <= new Date()
+      ) {
+        await this.prisma.assessmentAttempt.updateMany({
+          where: { id: existingAttempt.id, userId, status: 'IN_PROGRESS' },
+          data: { status: 'EXPIRED' },
+        });
+        throw new BadRequestException('Server assessment timer expired before submission.');
+      }
+    }
+
+    const txResult = await this.prisma.$transaction(
       async (tx) => {
         const assessment = await tx.assessment.findUnique({
           where: { id: assessmentId },
           include: {
+            course: { select: { title: true } },
             questions: { include: { options: true }, orderBy: { sequenceNumber: 'asc' } },
           },
         });
@@ -1614,7 +2265,7 @@ export class TraineeService {
         }
 
         const now = new Date();
-        if (assessment.deadline && assessment.deadline.getTime() + 60_000 < now.getTime()) {
+        if (assessment.deadline && assessment.deadline <= now) {
           throw new BadRequestException('Submission deadline has passed.');
         }
 
@@ -1623,75 +2274,121 @@ export class TraineeService {
           orderBy: { submittedAt: 'desc' },
         });
 
-        const activeAttempt: any = dto.attemptId
-          ? priorAttempts.find((a: any) => a.id === dto.attemptId && a.status === 'IN_PROGRESS')
-          : priorAttempts.find((a: any) => a.status === 'IN_PROGRESS');
-
-        if (dto.attemptId && !activeAttempt) {
-          throw new BadRequestException('Attempt is already submitted or invalid.');
+        const matchingById = dto.attemptId
+          ? priorAttempts.find((a) => a.id === dto.attemptId)
+          : undefined;
+        if (matchingById && matchingById.status === 'SUBMITTED') {
+          return { alreadySubmitted: matchingById } as const;
+        }
+        if (dto.attemptId && (!matchingById || matchingById.status !== 'IN_PROGRESS')) {
+          throw new BadRequestException('Attempt is already submitted, expired, or invalid.');
         }
 
-        if (activeAttempt?.expiresAt && new Date(activeAttempt.expiresAt).getTime() + 60_000 < now.getTime()) {
-          await tx.assessmentAttempt.update({
-            where: { id: activeAttempt.id },
-            data: { status: 'EXPIRED' } as any,
-          });
+        const activeAttempt = dto.attemptId
+          ? matchingById
+          : priorAttempts.find((a) => a.status === 'IN_PROGRESS');
+
+        if (activeAttempt?.expiresAt && new Date(activeAttempt.expiresAt) <= now) {
           throw new BadRequestException('Server assessment timer expired before submission.');
         }
 
-        const submittedCount = priorAttempts.filter((a: any) => a.status !== 'IN_PROGRESS').length;
-        if (!activeAttempt && submittedCount >= assessment.maxAttempts) {
+        const completedCount = priorAttempts.filter((a) => a.status !== 'IN_PROGRESS').length;
+        if (!activeAttempt && completedCount >= assessment.maxAttempts) {
           throw new BadRequestException('Maximum attempts reached for this assessment.');
         }
 
-        const lastSubmitted = priorAttempts.find((a: any) => a.status !== 'IN_PROGRESS');
-        if (lastSubmitted && now.getTime() - lastSubmitted.submittedAt.getTime() < 5000) {
-          throw new BadRequestException('Duplicate submission detected. Your attempt was already recorded.');
+        // Authoritative snapshot definition
+        const snapshotMeta = activeAttempt
+          ? this.extractSnapshot(activeAttempt.questionSnapshot, assessment)
+          : this.buildAssessmentSnapshot(assessment, assessment.questions);
+        const snapQMap = new Map<string, any>(
+          snapshotMeta.questions.map((q: any) => [String(q.id), q] as const),
+        );
+
+        // Load persisted answers first so DB state is authoritative
+        const persistedAnswers = activeAttempt
+          ? await tx.assessmentAnswer.findMany({ where: { attemptId: activeAttempt.id } })
+          : [];
+        const authoritativeMap = new Map<
+          string,
+          { selectedOptionId: string | null; selectedOptionIds: string[]; textAnswer: string | null }
+        >();
+        for (const pa of persistedAnswers) {
+          authoritativeMap.set(pa.questionId, {
+            selectedOptionId: pa.selectedId || null,
+            selectedOptionIds: Array.isArray(pa.selectedIds) ? pa.selectedIds : [],
+            textAnswer: pa.textAnswer || null,
+          });
         }
 
-        const answerMap = new Map(dto.answers.map((a) => [a.questionId, a]));
+        // Validate and reconcile optional final payload answers onto persisted answers
+        for (const incoming of dto.answers || []) {
+          const snapQ = snapQMap.get(incoming.questionId);
+          if (!snapQ) {
+            throw new BadRequestException('Submission contains a question not in this attempt.');
+          }
+          const validOptIds = new Set<string>((snapQ.options || []).map((o: any) => o.id));
+          if (incoming.selectedOptionId && !validOptIds.has(incoming.selectedOptionId)) {
+            throw new BadRequestException('Invalid option selected in submission.');
+          }
+          if (Array.isArray(incoming.selectedOptionIds)) {
+            for (const oid of incoming.selectedOptionIds) {
+              if (!validOptIds.has(oid)) {
+                throw new BadRequestException('Invalid option selected for multi-select question.');
+              }
+            }
+          }
+          authoritativeMap.set(incoming.questionId, {
+            selectedOptionId: incoming.selectedOptionId || null,
+            selectedOptionIds: Array.isArray(incoming.selectedOptionIds)
+              ? Array.from(new Set(incoming.selectedOptionIds))
+              : incoming.selectedOptionId
+                ? [incoming.selectedOptionId]
+                : [],
+            textAnswer: incoming.textAnswer?.trim() || null,
+          });
+        }
 
         let earnedScore = 0;
         let hasPendingManualReview = false;
-        const maxScore =
-          assessment.questions.reduce((s, q) => s + q.points, 0) || assessment.totalMarks || 100;
+        let hasAutoGradable = false;
+        const maxScore = snapshotMeta.totalMarks;
 
-        const answersToCreate = assessment.questions.map((q) => {
-          const submitted = answerMap.get(q.id);
+        const gradedAnswers = snapshotMeta.questions.map((q: any) => {
+          const ans = authoritativeMap.get(q.id);
           let isCorrect = false;
           let marksAwarded = 0;
           let selectedId: string | null = null;
           let selectedIds: string[] = [];
-          const textAnswer = submitted?.textAnswer?.trim() || null;
+          const textAnswer = ans?.textAnswer?.trim() || null;
 
           if (q.type === QuestionType.MCQ || q.type === QuestionType.TRUE_FALSE) {
-            if (submitted?.selectedOptionId) {
-              const matchedOpt = q.options.find((o) => o.id === submitted.selectedOptionId);
+            hasAutoGradable = true;
+            if (ans?.selectedOptionId) {
+              const matchedOpt = (q.options || []).find((o: any) => o.id === ans.selectedOptionId);
               if (matchedOpt) {
                 selectedId = matchedOpt.id;
                 selectedIds = [matchedOpt.id];
-                isCorrect = matchedOpt.isCorrect;
+                isCorrect = Boolean(matchedOpt.isCorrect);
                 if (isCorrect) {
                   marksAwarded = q.points;
                 }
               }
             }
           } else if (q.type === QuestionType.MULTI_SELECT) {
-            const validOptionIds = new Set(q.options.map((o) => o.id));
-            const rawIds = Array.isArray(submitted?.selectedOptionIds)
-              ? submitted!.selectedOptionIds!
-              : submitted?.selectedOptionId
-              ? [submitted.selectedOptionId]
-              : [];
-            for (const oid of rawIds) {
-              if (!validOptionIds.has(oid)) {
-                throw new BadRequestException('Invalid option selected for multi-select question.');
-              }
-            }
+            hasAutoGradable = true;
+            const rawIds =
+              ans?.selectedOptionIds && ans.selectedOptionIds.length > 0
+                ? ans.selectedOptionIds
+                : ans?.selectedOptionId
+                  ? [ans.selectedOptionId]
+                  : [];
             const uniqueSelected = Array.from(new Set(rawIds));
             selectedIds = uniqueSelected;
             selectedId = uniqueSelected[0] || null;
-            const correctSet = new Set(q.options.filter((o) => o.isCorrect).map((o) => o.id));
+            const correctSet = new Set(
+              (q.options || []).filter((o: any) => o.isCorrect).map((o: any) => o.id),
+            );
             if (
               correctSet.size > 0 &&
               uniqueSelected.length === correctSet.size &&
@@ -1701,8 +2398,9 @@ export class TraineeService {
               marksAwarded = q.points;
             }
           } else if (q.type === QuestionType.SHORT_ANSWER) {
+            hasAutoGradable = true;
             if (textAnswer && q.correctAnswerText) {
-              const accepted = q.correctAnswerText
+              const accepted = String(q.correctAnswerText)
                 .split('|')
                 .map((s) => this.normalizeShortAnswer(s))
                 .filter(Boolean);
@@ -1729,34 +2427,25 @@ export class TraineeService {
         });
 
         const percentage = maxScore > 0 ? Number(((earnedScore / maxScore) * 100).toFixed(1)) : 0;
-        const passed = earnedScore >= assessment.passMarks;
+        const passed = hasPendingManualReview ? false : earnedScore >= snapshotMeta.passMarks;
+        const finalGradingStatus = hasPendingManualReview
+          ? hasAutoGradable
+            ? 'PARTIALLY_GRADED'
+            : 'PENDING_REVIEW'
+          : 'GRADED';
 
+        // Always compute duration strictly from server timestamps
         const serverTimeTakenSec = activeAttempt?.startedAt
-          ? Math.max(0, Math.round((now.getTime() - new Date(activeAttempt.startedAt).getTime()) / 1000))
-          : dto.timeTakenSec;
+          ? Math.max(
+              0,
+              Math.round((now.getTime() - new Date(activeAttempt.startedAt).getTime()) / 1000),
+            )
+          : 0;
 
-        const snapshot = assessment.questions.map((q, idx) => ({
-          id: q.id,
-          sequenceNumber: idx + 1,
-          prompt: q.prompt,
-          type: q.type,
-          points: q.points,
-          topic: q.topic || '',
-          correctAnswerText: q.correctAnswerText || null,
-          explanation: q.explanation || '',
-          options: q.options.map((o) => ({
-            id: o.id,
-            text: o.text,
-            indexNum: o.indexNum,
-            isCorrect: o.isCorrect,
-          })),
-        }));
-
-        let attempt: any;
         if (activeAttempt) {
-          await tx.assessmentAnswer.deleteMany({ where: { attemptId: activeAttempt.id } });
-          attempt = await tx.assessmentAttempt.update({
-            where: { id: activeAttempt.id },
+          // Atomic state transition: only ONE concurrent submission can claim IN_PROGRESS -> SUBMITTED
+          const transitioned = await tx.assessmentAttempt.updateMany({
+            where: { id: activeAttempt.id, userId, status: 'IN_PROGRESS' },
             data: {
               score: earnedScore,
               maxScore,
@@ -1764,55 +2453,97 @@ export class TraineeService {
               passed,
               timeTakenSec: serverTimeTakenSec,
               tabSwitchCount: dto.tabSwitchCount ?? activeAttempt.tabSwitchCount ?? 0,
-              gradingStatus: hasPendingManualReview ? 'PENDING_REVIEW' : 'GRADED',
+              gradingStatus: finalGradingStatus,
               status: 'SUBMITTED',
               submittedAt: now,
-              questionSnapshot: snapshot,
-              answers: { create: answersToCreate },
-            } as any,
-            include: { answers: true },
+              questionSnapshot: snapshotMeta as unknown as Prisma.InputJsonValue,
+            },
           });
-        } else {
-          attempt = await tx.assessmentAttempt.create({
-            data: {
+
+          if (transitioned.count === 0) {
+            const winner = await tx.assessmentAttempt.findFirst({
+              where: { id: activeAttempt.id, userId },
+            });
+            if (winner && winner.status === 'SUBMITTED') {
+              return { alreadySubmitted: winner } as const;
+            }
+            throw new ConflictException('Attempt state changed concurrently during submission.');
+          }
+
+          const persistedByQ = new Map(persistedAnswers.map((a) => [a.questionId, a]));
+          for (const row of gradedAnswers) {
+            const existingRow = persistedByQ.get(row.questionId);
+            if (existingRow) {
+              await tx.assessmentAnswer.update({
+                where: { id: existingRow.id },
+                data: {
+                  selectedId: row.selectedId,
+                  selectedIds: row.selectedIds,
+                  textAnswer: row.textAnswer,
+                  isCorrect: row.isCorrect,
+                  marksAwarded: row.marksAwarded,
+                },
+              });
+            } else {
+              await tx.assessmentAnswer.create({
+                data: {
+                  attemptId: activeAttempt.id,
+                  ...row,
+                },
+              });
+            }
+          }
+
+          return {
+            submitted: {
+              id: activeAttempt.id,
               assessmentId,
-              userId,
-              attemptNumber: submittedCount + 1,
+              attemptNumber: activeAttempt.attemptNumber,
               score: earnedScore,
               maxScore,
               percentage,
               passed,
+              gradingStatus: finalGradingStatus,
               timeTakenSec: serverTimeTakenSec,
-              tabSwitchCount: dto.tabSwitchCount || 0,
-              gradingStatus: hasPendingManualReview ? 'PENDING_REVIEW' : 'GRADED',
-              status: 'SUBMITTED',
-              startedAt: now,
               submittedAt: now,
-              questionSnapshot: snapshot,
-              answers: { create: answersToCreate },
-            } as any,
-            include: { answers: true },
-          });
+            },
+          } as const;
         }
 
-        return {
-          attemptId: attempt.id,
-          assessmentId: attempt.assessmentId,
-          attemptNumber: attempt.attemptNumber,
-          score: attempt.score,
-          maxScore: attempt.maxScore,
-          percentage: Math.round(attempt.percentage),
-          passed: attempt.passed,
-          gradingStatus: attempt.gradingStatus,
-          timeTakenSec: attempt.timeTakenSec,
-          submittedAt: attempt.submittedAt.toISOString(),
-        };
+        // Direct submit when no IN_PROGRESS attempt existed yet (still guarded by P2002 / count)
+        const created = await tx.assessmentAttempt.create({
+          data: {
+            assessmentId,
+            userId,
+            attemptNumber: completedCount + 1,
+            score: earnedScore,
+            maxScore,
+            percentage,
+            passed,
+            timeTakenSec: 0,
+            tabSwitchCount: dto.tabSwitchCount || 0,
+            gradingStatus: finalGradingStatus,
+            status: 'SUBMITTED',
+            startedAt: now,
+            submittedAt: now,
+            questionSnapshot: snapshotMeta as unknown as Prisma.InputJsonValue,
+            answers: { create: gradedAnswers },
+          },
+          include: { answers: true },
+        });
+        return { submitted: created } as const;
       },
       { maxWait: 10000, timeout: 30000 },
     );
+
+    if ('alreadySubmitted' in txResult) {
+      return formatAttemptSummary(txResult.alreadySubmitted);
+    }
+    this.attemptAutosaveSeq.delete(txResult.submitted.id);
+    return formatAttemptSummary(txResult.submitted);
   }
 
-  async getAssessmentResult(userId: string, assessmentId: string) {
+  async getAssessmentResult(userId: string, assessmentId: string, attemptId?: string) {
     const assessment = await this.prisma.assessment.findUnique({
       where: { id: assessmentId },
       include: {
@@ -1831,51 +2562,52 @@ export class TraineeService {
       throw new NotFoundException(`Assessment ${assessmentId} not found`);
     }
 
-    const myAttempts = (assessment.attempts as any[]).filter(
+    const mySubmittedAttempts = assessment.attempts.filter(
       (a) => a.userId === userId && a.status !== 'IN_PROGRESS',
     );
-    const latest = myAttempts[0];
+    const latest = attemptId
+      ? mySubmittedAttempts.find((a) => a.id === attemptId)
+      : mySubmittedAttempts[0];
     if (!latest) {
       throw new NotFoundException('No submitted attempt found for this assessment.');
     }
 
-    const submittedPool = (assessment.attempts as any[]).filter((a) => a.status !== 'IN_PROGRESS');
-    const classAvgScore =
-      submittedPool.length > 0
-        ? Math.round(
-            submittedPool.reduce((s, a) => s + (a.percentage ?? a.score ?? 0), 0) /
-              submittedPool.length,
-          )
-        : Math.round(latest.percentage);
+    const classAvgScore = this.computeClassAverage(assessment.attempts);
+    const snapshotMeta = this.extractSnapshot(latest.questionSnapshot, assessment);
+    const isPendingManual =
+      latest.gradingStatus === 'PENDING_REVIEW' || latest.gradingStatus === 'PARTIALLY_GRADED';
 
     const now = new Date();
     const canRevealAnswers =
-      !assessment.showAnswersAfterDeadline ||
-      !assessment.deadline ||
-      assessment.deadline <= now;
+      !snapshotMeta.showAnswersAfterDeadline ||
+      !snapshotMeta.deadline ||
+      snapshotMeta.deadline <= now;
 
     const weakTopicsMap = new Map<string, number>();
-
-    const sourceQuestions: any[] = Array.isArray(latest.questionSnapshot)
-      ? latest.questionSnapshot
-      : assessment.questions;
+    const sourceQuestions = snapshotMeta.questions;
 
     const answerReview = sourceQuestions.map((q: any, idx: number) => {
-      const ans = latest.answers.find((a: any) => a.questionId === q.id);
+      const ans = latest.answers.find((a) => a.questionId === q.id);
       const qOptions: any[] = q.options || [];
-      const selectedIds: string[] = Array.isArray(ans?.selectedIds) && ans.selectedIds.length > 0
-        ? ans.selectedIds
-        : ans?.selectedId
-        ? [ans.selectedId]
-        : [];
+      const selectedIds: string[] =
+        Array.isArray(ans?.selectedIds) && ans.selectedIds.length > 0
+          ? ans.selectedIds
+          : ans?.selectedId
+            ? [ans.selectedId]
+            : [];
       const selectedTexts = selectedIds
         .map((sid) => qOptions.find((o) => o.id === sid)?.text)
         .filter(Boolean);
       const correctTexts = qOptions.filter((o) => o.isCorrect).map((o) => o.text);
       const isCorrect = ans?.isCorrect ?? false;
+      const isItemPending =
+        q.type === QuestionType.DESCRIPTIVE &&
+        isPendingManual &&
+        !ans?.feedback &&
+        (ans?.marksAwarded ?? 0) === 0;
 
-      if (!isCorrect) {
-        const topicName = q.topic || assessment.course?.title || 'Not provided';
+      if (!isCorrect && !isItemPending) {
+        const topicName = q.topic || snapshotMeta.courseTitle || 'Not provided';
         weakTopicsMap.set(topicName, (weakTopicsMap.get(topicName) || 0) + 1);
       }
 
@@ -1894,6 +2626,7 @@ export class TraineeService {
           : null,
         explanation: canRevealAnswers ? q.explanation || '' : '',
         isCorrect,
+        pendingReview: isItemPending,
         marksAwarded: ans?.marksAwarded ?? 0,
         feedback: ans?.feedback || '',
       };
@@ -1902,28 +2635,31 @@ export class TraineeService {
     answerReview.sort((a, b) => Number(a.isCorrect) - Number(b.isCorrect));
 
     const correctCount = answerReview.filter((r) => r.isCorrect).length;
-    const recordedTimeSec = latest.timeTakenSec != null && latest.timeTakenSec > 0 ? latest.timeTakenSec : null;
-    const timeTakenMinutes = recordedTimeSec !== null ? Math.max(1, Math.round(recordedTimeSec / 60)) : null;
+    const recordedTimeSec =
+      latest.timeTakenSec != null && latest.timeTakenSec > 0 ? latest.timeTakenSec : null;
+    const timeTakenMinutes =
+      recordedTimeSec !== null ? Math.max(1, Math.round(recordedTimeSec / 60)) : null;
 
     return {
+      attemptId: latest.id,
       assessmentId: assessment.id,
-      title: assessment.title,
-      courseTitle: assessment.course?.title || 'Not provided',
+      title: snapshotMeta.title,
+      courseTitle: snapshotMeta.courseTitle,
       attemptNumber: latest.attemptNumber,
       score: latest.score,
-      maxScore: latest.maxScore,
+      maxScore: latest.maxScore || snapshotMeta.totalMarks,
       percentage: Math.round(latest.percentage),
-      passed: latest.passed,
-      passMarks: assessment.passMarks,
+      passed: isPendingManual ? null : latest.passed,
+      passMarks: snapshotMeta.passMarks,
       passPercentage:
-        assessment.totalMarks > 0
-          ? Math.round((assessment.passMarks / assessment.totalMarks) * 100)
+        snapshotMeta.totalMarks > 0
+          ? Math.round((snapshotMeta.passMarks / snapshotMeta.totalMarks) * 100)
           : 50,
       correctCount,
       totalQuestions: sourceQuestions.length,
       timeTakenMinutes,
       timeTakenLabel: timeTakenMinutes !== null ? `${timeTakenMinutes} mins` : 'Not recorded',
-      timeLimitMinutes: assessment.timeLimitMinutes,
+      timeLimitMinutes: snapshotMeta.timeLimitMinutes,
       classAvgScore,
       gradingStatus: latest.gradingStatus,
       canRevealAnswers,
@@ -1942,34 +2678,120 @@ export class TraineeService {
 
   async getLibraryPaginated(
     userId: string,
-    query: { page?: number; limit?: number; search?: string },
+    query: {
+      page?: number;
+      limit?: number;
+      search?: string;
+      collection?: string;
+      courseId?: string;
+      category?: string;
+      format?: string;
+    },
   ) {
-    const all = [...(await this.getLibrary(userId))].sort(
-      (a, b) => Number(b.enrolled) - Number(a.enrolled),
+    const page = Math.max(1, Number.isFinite(Number(query.page)) ? Math.floor(Number(query.page)) : 1);
+    const limit = Math.min(
+      50,
+      Math.max(1, Number.isFinite(Number(query.limit)) ? Math.floor(Number(query.limit)) : 10),
     );
-    const q = query.search?.trim().toLowerCase();
-    const filtered = q
-      ? all.filter(
-          (c) =>
-            c.courseTitle.toLowerCase().includes(q) ||
-            c.courseCode.toLowerCase().includes(q) ||
-            (c.courseBookItems || []).some(
-              (m: any) =>
-                m.title?.toLowerCase().includes(q) || m.fileName?.toLowerCase().includes(q),
-            ) ||
-            (c.trainerLibraryItems || []).some(
-              (m: any) =>
-                m.title?.toLowerCase().includes(q) || m.fileName?.toLowerCase().includes(q),
-            ),
-        )
-      : all;
-    const page = Math.max(1, Number(query.page) || 1);
-    const limit = Math.min(50, Math.max(1, Number(query.limit) || 10));
-    const total = filtered.length;
+
+    const authorizedCourseScope: Prisma.CourseWhereInput = {
+      status: CourseStatus.ACTIVE,
+      enrollments: { some: { userId, status: { not: 'DROPPED' } } },
+    };
+
+    const andFilters: Prisma.LearningMaterialWhereInput[] = [
+      { course: authorizedCourseScope },
+    ];
+
+    if (
+      query.collection === MaterialCollection.COURSE_BOOK ||
+      query.collection === MaterialCollection.TRAINER_LIBRARY
+    ) {
+      andFilters.push({ collection: query.collection });
+    }
+    if (query.courseId && query.courseId !== 'All') {
+      andFilters.push({ courseId: query.courseId });
+    }
+    if (query.category && query.category !== 'All') {
+      andFilters.push({ category: { equals: query.category.trim(), mode: 'insensitive' } });
+    }
+    if (query.format && query.format !== 'All') {
+      andFilters.push({ fileFormat: { equals: query.format.trim(), mode: 'insensitive' } });
+    }
+    if (query.search?.trim()) {
+      const term = query.search.trim();
+      andFilters.push({
+        OR: [
+          { title: { contains: term, mode: 'insensitive' } },
+          { description: { contains: term, mode: 'insensitive' } },
+          { chapterTitle: { contains: term, mode: 'insensitive' } },
+          { topicTitle: { contains: term, mode: 'insensitive' } },
+          { fileName: { contains: term, mode: 'insensitive' } },
+          { course: { title: { contains: term, mode: 'insensitive' } } },
+          { course: { code: { contains: term, mode: 'insensitive' } } },
+        ],
+      });
+    }
+
+    const where: Prisma.LearningMaterialWhereInput = { AND: andFilters };
+
+    const [total, enrolledCourses] = await Promise.all([
+      this.prisma.learningMaterial.count({ where }),
+      this.prisma.course.findMany({
+        where: authorizedCourseScope,
+        select: { id: true, title: true, code: true },
+        orderBy: { title: 'asc' },
+      }),
+    ]);
+
     const totalPages = Math.max(1, Math.ceil(total / limit));
     const safePage = Math.min(page, totalPages);
-    const items = filtered.slice((safePage - 1) * limit, safePage * limit);
-    return { items, total, page: safePage, limit, totalPages };
+
+    const materials = await this.prisma.learningMaterial.findMany({
+      where,
+      skip: (safePage - 1) * limit,
+      take: limit,
+      orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
+      include: {
+        course: { select: { id: true, title: true, code: true } },
+        module: { select: { id: true, title: true, sequenceNumber: true } },
+      },
+    });
+
+    const items = materials.map((m) => ({
+      id: m.id,
+      courseId: m.courseId,
+      courseTitle: m.course?.title || 'Not provided',
+      courseCode: m.course?.code || '',
+      collection: m.collection,
+      title: m.title,
+      description: m.description || '',
+      chapterTitle: m.chapterTitle || '',
+      topicTitle: m.topicTitle || '',
+      moduleId: m.moduleId || null,
+      lessonId: m.lessonId || null,
+      moduleTitle: m.module?.title || '',
+      category: m.category || 'Documents',
+      format: m.fileFormat || 'PDF',
+      fileName: m.fileName || m.title,
+      mimeType: m.mimeType || '',
+      size: m.fileSize || '0 KB',
+      url: `/api/v1/trainee/library/${m.id}/preview`,
+      version: m.version || 'v1.0',
+      tags: Array.isArray(m.tags) ? m.tags : [],
+      viewsCount: m.viewsCount || 0,
+      downloadsCount: m.downloads || 0,
+      uploadDate: m.createdAt.toISOString().split('T')[0],
+    }));
+
+    return {
+      items,
+      total,
+      page: safePage,
+      limit,
+      totalPages,
+      courses: enrolledCourses,
+    };
   }
 
   async getLibrary(userId: string) {

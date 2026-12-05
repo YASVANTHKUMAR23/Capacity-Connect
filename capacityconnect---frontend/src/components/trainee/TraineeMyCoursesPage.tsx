@@ -30,6 +30,8 @@ export const TraineeMyCoursesPage: React.FC<TraineeMyCoursesPageProps> = ({
   const { t } = useTranslation(['courses', 'common']);
   const {
     courses,
+    coursesError,
+    refreshTraineeData,
     selectedCourseId,
     setSelectedCourseId,
     savedCourseIds,
@@ -78,6 +80,18 @@ export const TraineeMyCoursesPage: React.FC<TraineeMyCoursesPageProps> = ({
 
   return (
     <div className="space-y-6 max-w-7xl mx-auto">
+      {coursesError && (
+        <div className="p-4 rounded-2xl bg-red-50 border border-red-200 flex items-center justify-between gap-3 text-xs text-red-800">
+          <span>{coursesError}</span>
+          <button
+            type="button"
+            onClick={() => void refreshTraineeData()}
+            className="px-3 py-1.5 rounded-lg bg-white border border-red-200 font-semibold hover:bg-red-100 cursor-pointer shrink-0"
+          >
+            Retry
+          </button>
+        </div>
+      )}
       {/* Top Header Row matching image_ee9f16cc.png */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-1">
         <div>
@@ -203,7 +217,7 @@ export const TraineeMyCoursesPage: React.FC<TraineeMyCoursesPageProps> = ({
                       </h3>
 
                       <p className="text-xs text-[#5b6478] mt-0.5">
-                        {c.modulesCount} Modules · {c.lessonsCount ?? 0} Lessons · {c.hours || 'Duration not set'}
+                        {c.modulesCount} Modules · {c.lessonsCount ?? 0} Lessons · {c.hours || 'Not provided'}
                       </p>
 
                       {/* Progress bar row */}

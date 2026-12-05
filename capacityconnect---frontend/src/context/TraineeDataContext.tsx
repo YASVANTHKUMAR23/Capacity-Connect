@@ -1,5 +1,5 @@
 import { subscribeToRealtimeEvents } from '../services/realtimeClient';
-import React, { createContext, useContext, useState, useCallback, useEffect } from 'react';
+import React, { createContext, useContext, useState, useCallback, useEffect, useRef } from 'react';
 import {
   TraineeCourseItem,
   TraineeAssessmentItem,
@@ -44,8 +44,8 @@ interface TraineeDataContextType {
   uploadedEvidence: TraineeUploadedEvidence[];
   addEvidence: (file: File, provider: string, year: string) => Promise<void>;
   notifications: TraineeNotificationItem[];
-  markNotificationAsRead: (id: string) => void;
-  markAllNotificationsAsRead: () => void;
+  markNotificationAsRead: (id: string) => Promise<void>;
+  markAllNotificationsAsRead: () => Promise<void>;
   activeLanguage: 'English' | 'Hindi';
   setActiveLanguage: (lang: 'English' | 'Hindi') => void;
   isChatbotOpen: boolean;
@@ -62,6 +62,13 @@ interface TraineeDataContextType {
   isCourseSaved: (courseId: string) => boolean;
   refreshSavedCourses: () => Promise<void>;
   coursesError: string | null;
+  domainErrors: {
+    courses?: string | null;
+    assessments?: string | null;
+    profile?: string | null;
+    certificates?: string | null;
+    notifications?: string | null;
+  };
   isLoading: boolean;
 
   // Real Application Data for Graphs
@@ -77,6 +84,14 @@ export const TraineeDataProvider: React.FC<{ children: React.ReactNode }> = ({ c
   const [isChatbotOpen, setIsChatbotOpen] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [coursesError, setCoursesError] = useState<string | null>(null);
+  const [domainErrors, setDomainErrors] = useState<{
+    courses?: string | null;
+    assessments?: string | null;
+    profile?: string | null;
+    certificates?: string | null;
+    notifications?: string | null;
+  }>({});
+  const refreshSeqRef = useRef(0);
 
   const [selectedResultAssessmentId, setSelectedResultAssessmentId] = useState<string | null>(null);
 
@@ -86,6 +101,8 @@ export const TraineeDataProvider: React.FC<{ children: React.ReactNode }> = ({ c
       setIsLoading(false);
       return;
     }
+
+    const seq = ++refreshSeqRef.current;
 
     try {
       const [coursesRes, savedCoursesRes, assessmentsRes, profileRes, certificatesRes, notificationsRes, competenciesRes, mentorsRes, mentorRequestsRes, studyRes, onboardingRes] = await Promise.allSettled([
@@ -102,20 +119,33 @@ export const TraineeDataProvider: React.FC<{ children: React.ReactNode }> = ({ c
         traineeApi.getOnboardingState(),
       ]);
 
+      if (seq !== refreshSeqRef.current) return;
+
+      const nextErrors: {
+        courses?: string | null;
+        assessments?: string | null;
+        profile?: string | null;
+        certificates?: string | null;
+        notifications?: string | null;
+      } = {};
+
+      const extractErr = (reason: unknown, fallback: string) =>
+        reason instanceof Error ? reason.message : fallback;
+
       if (coursesRes.status === 'fulfilled' && Array.isArray(coursesRes.value)) {
         setCoursesError(null);
+        nextErrors.courses = null;
         setCourses(coursesRes.value);
       } else if (coursesRes.status === 'rejected') {
-        setCoursesError(
-          coursesRes.reason instanceof Error
-            ? coursesRes.reason.message
-            : 'Failed to load courses from the server.',
-        );
+        const msg = extractErr(coursesRes.reason, 'Failed to load courses from the server.');
+        setCoursesError(msg);
+        nextErrors.courses = msg;
       }
       if (savedCoursesRes.status === 'fulfilled' && Array.isArray(savedCoursesRes.value)) {
         setSavedCourseIds(savedCoursesRes.value);
       }
       if (assessmentsRes.status === 'fulfilled' && Array.isArray(assessmentsRes.value)) {
+        nextErrors.assessments = null;
         setAssessments(assessmentsRes.value);
         if (assessmentsRes.value.length > 0) {
           const completed = assessmentsRes.value.find((a) => a.attemptsUsed > 0);
@@ -123,13 +153,29 @@ export const TraineeDataProvider: React.FC<{ children: React.ReactNode }> = ({ c
             setSelectedResultAssessmentId((prev) => prev || completed.id);
           }
         }
+      } else if (assessmentsRes.status === 'rejected') {
+        nextErrors.assessments = extractErr(assessmentsRes.reason, 'Failed to load assessments.');
       }
       if (profileRes.status === 'fulfilled' && profileRes.value) {
+        nextErrors.profile = null;
         setProfile(profileRes.value);
         setUploadedEvidence(profileRes.value.evidences || []);
+      } else if (profileRes.status === 'rejected') {
+        nextErrors.profile = extractErr(profileRes.reason, 'Failed to load profile details.');
       }
-      if (certificatesRes.status === 'fulfilled') setEarnedCertificates(certificatesRes.value);
-      if (notificationsRes.status === 'fulfilled') setNotifications(notificationsRes.value);
+      if (certificatesRes.status === 'fulfilled') {
+        nextErrors.certificates = null;
+        setEarnedCertificates(certificatesRes.value);
+      } else if (certificatesRes.status === 'rejected') {
+        nextErrors.certificates = extractErr(certificatesRes.reason, 'Failed to load certificates.');
+      }
+      if (notificationsRes.status === 'fulfilled') {
+        nextErrors.notifications = null;
+        setNotifications(notificationsRes.value);
+      } else if (notificationsRes.status === 'rejected') {
+        nextErrors.notifications = extractErr(notificationsRes.reason, 'Failed to load notifications.');
+      }
+      setDomainErrors(nextErrors);
       if (competenciesRes.status === 'fulfilled') setCompetencies(competenciesRes.value);
       if (mentorsRes.status === 'fulfilled') setMentors(mentorsRes.value);
       if (mentorRequestsRes.status === 'fulfilled') setSessionRequests(mentorRequestsRes.value);
@@ -141,7 +187,9 @@ export const TraineeDataProvider: React.FC<{ children: React.ReactNode }> = ({ c
     } catch (err) {
       console.error('[TraineeDataContext] Failed to synchronize data:', err);
     } finally {
-      setIsLoading(false);
+      if (seq === refreshSeqRef.current) {
+        setIsLoading(false);
+      }
     }
   }, []);
 
@@ -196,7 +244,13 @@ export const TraineeDataProvider: React.FC<{ children: React.ReactNode }> = ({ c
   const enrollCourse = async (courseId: string) => {
     if (!getAccessToken()) throw new Error('Sign in to enroll in a course.');
     await traineeApi.enrollCourse(courseId);
-    await refreshTraineeData();
+    const [freshCourses, freshAssessments] = await Promise.all([
+      traineeApi.getCourses(),
+      traineeApi.getAssessments(),
+    ]);
+    setCourses(freshCourses);
+    setCoursesError(null);
+    setAssessments(freshAssessments);
   };
 
   const [assessments, setAssessments] = useState<TraineeAssessmentItem[]>([]);
@@ -313,7 +367,15 @@ export const TraineeDataProvider: React.FC<{ children: React.ReactNode }> = ({ c
 
   useEffect(() => {
     const unsub = subscribeToRealtimeEvents((ev) => {
-      if (ev.type?.startsWith('course.') || ev.type?.startsWith('announcement.') || ev.type?.startsWith('material.')) {
+      if (
+        ev.type?.startsWith('course.') ||
+        ev.type?.startsWith('announcement.') ||
+        ev.type?.startsWith('material.') ||
+        ev.type?.startsWith('notification.') ||
+        ev.type?.startsWith('assessment.') ||
+        ev.type?.startsWith('certificate.') ||
+        ev.type?.startsWith('evidence.')
+      ) {
         void refreshTraineeData();
       }
     });
@@ -357,6 +419,7 @@ export const TraineeDataProvider: React.FC<{ children: React.ReactNode }> = ({ c
         isCourseSaved,
         refreshSavedCourses,
         coursesError,
+        domainErrors,
         monthlyProgress,
         weeklyEngagement,
         recordStudyHour: async (day, hours, topic) => {

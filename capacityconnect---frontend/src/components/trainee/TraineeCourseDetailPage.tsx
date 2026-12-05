@@ -40,17 +40,37 @@ export const TraineeCourseDetailPage: React.FC<TraineeCourseDetailPageProps> = (
   const course = courses.find((c) => c.id === selectedCourseId);
   const isSaved = course?.id ? isCourseSaved(course.id) : false;
   const [courseDetails, setCourseDetails] = useState<TraineeCourseDetails | null>(null);
+  const [detailsLoading, setDetailsLoading] = useState(false);
+  const [detailsError, setDetailsError] = useState<string | null>(null);
+  const [reloadNonce, setReloadNonce] = useState(0);
+
   useEffect(() => {
     let active = true;
     setCourseDetails(null);
-    if (!course) return () => { active = false; };
-    traineeApi.getCourseDetails(course.id).then((data) => {
-      if (active) setCourseDetails(data);
-    }).catch(() => {
-      if (active) setCourseDetails(null);
-    });
+    setDetailsError(null);
+    if (!course) {
+      setDetailsLoading(false);
+      return () => { active = false; };
+    }
+    const targetCourseId = course.id;
+    setDetailsLoading(true);
+    traineeApi
+      .getCourseDetails(targetCourseId)
+      .then((data) => {
+        if (!active || data.id !== targetCourseId) return;
+        setCourseDetails(data);
+        setDetailsError(null);
+      })
+      .catch((err: any) => {
+        if (!active) return;
+        setCourseDetails(null);
+        setDetailsError(err?.message || 'Unable to load course details from the server.');
+      })
+      .finally(() => {
+        if (active) setDetailsLoading(false);
+      });
     return () => { active = false; };
-  }, [course?.id, course?.enrolled]);
+  }, [course?.id, course?.enrolled, reloadNonce]);
 
   if (!course) {
     return <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-600">Select a course from the catalog to view its details.</div>;
@@ -110,7 +130,19 @@ export const TraineeCourseDetailPage: React.FC<TraineeCourseDetailPageProps> = (
         </div>
       </div>
 
-      {/* 2. Main 2-Column Split matching image_ee9f16cc.png */}
+      {/* 2. Main 2-Column Split */}
+      {detailsError && (
+        <div className="p-4 rounded-2xl bg-red-50 border border-red-200 flex items-center justify-between gap-3 text-xs sm:text-sm text-red-800">
+          <span>{detailsError}</span>
+          <button
+            type="button"
+            onClick={() => setReloadNonce((n) => n + 1)}
+            className="px-3.5 py-1.5 rounded-xl bg-white border border-red-200 font-semibold text-red-800 hover:bg-red-100 cursor-pointer shrink-0"
+          >
+            Retry
+          </button>
+        </div>
+      )}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* ======================================================== */}
         {/* LEFT COLUMN: Video Preview & Tabs Content (7 Cols) */}
@@ -273,7 +305,14 @@ export const TraineeCourseDetailPage: React.FC<TraineeCourseDetailPageProps> = (
             {activeTab === 'curriculum' && (
               <div className="space-y-3">
                 <h3 className="text-base font-bold text-[#1c2333] mb-2">Curriculum Breakdown</h3>
-                {courseDetails?.enrolled ? courseDetails.modules.map((mod) => (
+                {detailsLoading ? (
+                  <p className="text-sm text-slate-500 flex items-center gap-2">
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    Loading curriculum...
+                  </p>
+                ) : detailsError ? (
+                  <p className="text-sm text-red-600">{detailsError}</p>
+                ) : courseDetails?.enrolled ? courseDetails.modules.map((mod) => (
                   <div key={mod.id} className="p-3.5 rounded-xl border border-slate-200/80 flex items-center justify-between">
                     <div className="flex items-center gap-3">
                       <span className="px-2 py-1 rounded-md text-xs font-bold bg-blue-50 text-[#1f5eff]">
@@ -297,12 +336,19 @@ export const TraineeCourseDetailPage: React.FC<TraineeCourseDetailPageProps> = (
               <div className="space-y-4">
                 <div className="flex items-center gap-4">
                   <div className="w-14 h-14 rounded-full bg-blue-600 text-white font-bold text-lg flex items-center justify-center shadow-md">
-                    RM
+                    {(course.trainer && course.trainer !== 'Not provided'
+                      ? course.trainer
+                          .split(/\s+/)
+                          .filter(Boolean)
+                          .slice(0, 2)
+                          .map((p) => p[0].toUpperCase())
+                          .join('')
+                      : '—')}
                   </div>
                   <div>
-                    <h4 className="text-base font-bold text-slate-900">{course.trainer}</h4>
+                    <h4 className="text-base font-bold text-slate-900">{course.trainer || 'Not provided'}</h4>
                     <p className="text-xs text-blue-600 font-semibold">Course trainer</p>
-                    <p className="text-[11px] text-slate-400">{course.institution || 'Institution not provided'}</p>
+                    <p className="text-[11px] text-slate-400">{course.institution || 'Not provided'}</p>
                   </div>
                 </div>
               </div>
@@ -443,17 +489,26 @@ export const TraineeCourseDetailPage: React.FC<TraineeCourseDetailPageProps> = (
             <div className="space-y-3.5 text-xs text-slate-700">
               <div className="flex items-center gap-3">
                 <Layers className="w-4 h-4 text-slate-500 shrink-0" />
-                <span className="font-medium">6 Modules · 24 Lessons</span>
+                <span className="font-medium">
+                  {courseDetails?.modulesCount ?? course.modulesCount ?? 0} Modules ·{' '}
+                  {courseDetails?.lessonsCount ?? course.lessonsCount ?? 0} Lessons
+                </span>
               </div>
 
               <div className="flex items-center gap-3">
                 <Video className="w-4 h-4 text-slate-500 shrink-0" />
-                <span className="font-medium">Video lectures (12+ hours)</span>
+                <span className="font-medium">
+                  Duration: {courseDetails?.duration || course.hours || 'Not provided'}
+                </span>
               </div>
 
               <div className="flex items-center gap-3">
                 <FileText className="w-4 h-4 text-slate-500 shrink-0" />
-                <span className="font-medium">Reading materials & datasets</span>
+                <span className="font-medium">
+                  {courseDetails?.materials?.length
+                    ? `${courseDetails.materials.length} reading materials & study files`
+                    : 'Course reading materials'}
+                </span>
               </div>
 
               <div className="flex items-center gap-3">

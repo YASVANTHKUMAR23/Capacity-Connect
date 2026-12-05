@@ -54,8 +54,14 @@ export class TraineeController {
 
   @Post('onboarding/preassessment/submit')
   @Roles(Role.TRAINEE)
-  async submitOnboardingPreassessment(@CurrentUser('userId') userId: string, @Body() body: { timeTakenSec: number }) {
-    return { success: true, data: await this.traineeService.submitOnboardingPreassessment(userId, body.timeTakenSec) };
+  async submitOnboardingPreassessment(
+    @CurrentUser('userId') userId: string,
+    @Body() body?: { timeTakenSec?: number },
+  ) {
+    return {
+      success: true,
+      data: await this.traineeService.submitOnboardingPreassessment(userId, body?.timeTakenSec),
+    };
   }
 
   @Post('onboarding/complete')
@@ -310,6 +316,18 @@ export class TraineeController {
     };
   }
 
+  @Patch('lessons/discussions/:commentId')
+  async updateLessonDiscussion(
+    @CurrentUser('userId') userId: string,
+    @Param('commentId') commentId: string,
+    @Body('content') content: string,
+  ) {
+    return {
+      success: true,
+      data: await this.traineeService.updateLessonDiscussion(userId, commentId, content),
+    };
+  }
+
   @Delete('lessons/discussions/:commentId')
   async deleteLessonDiscussion(
     @CurrentUser('userId') userId: string,
@@ -375,10 +393,11 @@ export class TraineeController {
   async getAssessmentResult(
     @CurrentUser('userId') userId: string,
     @Param('id') assessmentId: string,
+    @Query('attemptId') attemptId?: string,
   ) {
     return {
       success: true,
-      data: await this.traineeService.getAssessmentResult(userId, assessmentId),
+      data: await this.traineeService.getAssessmentResult(userId, assessmentId, attemptId),
     };
   }
 
@@ -388,14 +407,30 @@ export class TraineeController {
     @Query('page') page?: string,
     @Query('limit') limit?: string,
     @Query('search') search?: string,
+    @Query('collection') collection?: string,
+    @Query('courseId') courseId?: string,
+    @Query('category') category?: string,
+    @Query('format') format?: string,
   ) {
-    if (page !== undefined || limit !== undefined || search !== undefined) {
+    if (
+      page !== undefined ||
+      limit !== undefined ||
+      search !== undefined ||
+      collection !== undefined ||
+      courseId !== undefined ||
+      category !== undefined ||
+      format !== undefined
+    ) {
       return {
         success: true,
         data: await this.traineeService.getLibraryPaginated(userId, {
           page: page ? parseInt(page, 10) : 1,
           limit: limit ? parseInt(limit, 10) : 10,
           search,
+          collection,
+          courseId,
+          category,
+          format,
         }),
       };
     }

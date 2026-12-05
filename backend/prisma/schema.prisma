@@ -370,8 +370,8 @@ model ProfileEvidence {
   userId             String                  @db.Uuid
   fileName           String
   fileUrl            String?
-  provider           String                  @default("IMD Training Institute")
-  year               String                  @default("2024")
+  provider           String                  @default("Not provided")
+  year               String                  @default("")
   isVerified         Boolean                 @default(true)
   verificationStatus CertificateReviewStatus @default(PENDING)
   createdAt          DateTime                @default(now()) @db.Timestamptz(6)
@@ -712,10 +712,11 @@ model AssessmentAttempt {
   tabSwitchCount Int      @default(0)
   gradingStatus  String   @default("GRADED")
   status         String   @default("SUBMITTED")
-  startedAt      DateTime @default(now()) @db.Timestamptz(6)
-  expiresAt      DateTime? @db.Timestamptz(6)
+  startedAt       DateTime  @default(now()) @db.Timestamptz(6)
+  expiresAt       DateTime? @db.Timestamptz(6)
   questionSnapshot Json?
-  submittedAt    DateTime @default(now()) @db.Timestamptz(6)
+  lastAutosaveSeq Int       @default(0)
+  submittedAt     DateTime  @default(now()) @db.Timestamptz(6)
 
   assessment Assessment         @relation(fields: [assessmentId], references: [id], onDelete: Cascade)
   user       User               @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -733,13 +734,15 @@ model AssessmentAnswer {
   selectedId   String? @db.Uuid
   selectedIds  String[] @default([])
   textAnswer   String?
-  isCorrect    Boolean @default(false)
-  marksAwarded Float   @default(0.0)
+  isCorrect    Boolean  @default(false)
+  marksAwarded Float    @default(0.0)
   feedback     String?
+  updatedAt    DateTime @default(now()) @updatedAt @db.Timestamptz(6)
 
   attempt  AssessmentAttempt  @relation(fields: [attemptId], references: [id], onDelete: Cascade)
   question AssessmentQuestion @relation(fields: [questionId], references: [id], onDelete: Cascade)
 
+  @@unique([attemptId, questionId])
   @@index([attemptId])
   @@map("assessment_answers")
 }

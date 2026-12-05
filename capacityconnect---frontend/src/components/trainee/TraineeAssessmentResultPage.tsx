@@ -85,7 +85,9 @@ export const TraineeAssessmentResultPage: React.FC<TraineeAssessmentResultPagePr
   });
   const diffAvg = result.percentage - result.classAvgScore;
   const isPendingReview =
-    result.gradingStatus === 'PENDING_REVIEW' || result.gradingStatus === 'PARTIALLY_GRADED';
+    result.gradingStatus === 'PENDING_REVIEW' ||
+    result.gradingStatus === 'PARTIALLY_GRADED' ||
+    result.passed === null;
 
   return (
     <div className="space-y-6 max-w-7xl mx-auto">
@@ -132,7 +134,7 @@ export const TraineeAssessmentResultPage: React.FC<TraineeAssessmentResultPagePr
         <div className="p-5 rounded-[14px] bg-white border border-[#e6e9f2] shadow-2xs">
           <span className="text-xs font-medium text-[#5b6478] block">Result</span>
           <span className="text-2xl sm:text-3xl font-bold text-[#1c2333] mt-1 block">
-            {isPendingReview
+            {isPendingReview || result.passed === null
               ? 'Pending'
               : result.passed
               ? 'Pass'
@@ -140,14 +142,14 @@ export const TraineeAssessmentResultPage: React.FC<TraineeAssessmentResultPagePr
           </span>
           <span
             className={`text-xs font-semibold mt-1 block ${
-              isPendingReview
+              isPendingReview || result.passed === null
                 ? 'text-amber-600'
                 : result.passed
                 ? 'text-[#15803d]'
                 : 'text-[#b91c1c]'
             }`}
           >
-            {isPendingReview
+            {isPendingReview || result.passed === null
               ? 'Descriptive review pending'
               : `Pass mark ${result.passMarks} (${result.passPercentage}%)`}
           </span>
@@ -211,14 +213,14 @@ export const TraineeAssessmentResultPage: React.FC<TraineeAssessmentResultPagePr
                 </div>
                 <span
                   className={`px-3 py-1 rounded-full text-xs font-semibold shrink-0 ${
-                    item.type === 'DESCRIPTIVE' && isPendingReview
+                    item.pendingReview || (item.type === 'DESCRIPTIVE' && isPendingReview)
                       ? 'bg-amber-50 text-amber-700'
                       : item.isCorrect
                       ? 'bg-[#e7f7ee] text-[#15803d]'
                       : 'bg-[#fde8ea] text-[#b91c1c]'
                   }`}
                 >
-                  {item.type === 'DESCRIPTIVE' && isPendingReview
+                  {item.pendingReview || (item.type === 'DESCRIPTIVE' && isPendingReview)
                     ? 'Pending'
                     : item.isCorrect
                     ? `Correct (+${item.marksAwarded})`

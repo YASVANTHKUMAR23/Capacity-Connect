@@ -42,9 +42,14 @@ export const TraineeTakeAssessmentPage: React.FC<TraineeTakeAssessmentPageProps>
   const [showConfirmSubmit, setShowConfirmSubmit] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [saveStatus, setSaveStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
+  const [expirationNotice, setExpirationNotice] = useState<string | null>(null);
   const [warningToast, setWarningToast] = useState<string | null>(null);
   const hasAutoSubmittedRef = useRef(false);
   const autosaveTimerRef = useRef<number | null>(null);
+  const retryTimerRef = useRef<number | null>(null);
+  const autosaveSeqRef = useRef(0);
+  const serverRemainingAtLoadRef = useRef<number | null>(null);
+  const loadedAtMsRef = useRef<number>(Date.now());
   const paperRef = useRef<TraineeAttemptPaper | null>(null);
   const answersRef = useRef<
     Record<string, { selectedOptionId?: string; selectedOptionIds?: string[]; textAnswer?: string }>
@@ -78,6 +83,9 @@ export const TraineeTakeAssessmentPage: React.FC<TraineeTakeAssessmentPageProps>
       if (autosaveTimerRef.current) {
         window.clearTimeout(autosaveTimerRef.current);
       }
+      if (retryTimerRef.current) {
+        window.clearTimeout(retryTimerRef.current);
+      }
     };
   }, []);
 
@@ -101,6 +109,42 @@ export const TraineeTakeAssessmentPage: React.FC<TraineeTakeAssessmentPageProps>
       };
     });
 
+  const flushAutosaveNow = async (
+    nextAnswers: Record<
+      string,
+      { selectedOptionId?: string; selectedOptionIds?: string[]; textAnswer?: string }
+    >,
+  ) => {
+    const activePaper = paperRef.current;
+    if (!activePaper) return;
+    const seq = ++autosaveSeqRef.current;
+    setSaveStatus('saving');
+    try {
+      const res = await traineeApi.saveAssessmentAnswers(activePaper.id, {
+        attemptId: activePaper.attemptId,
+        answers: buildFormattedAnswers(activePaper, nextAnswers),
+        tabSwitchCount: tabSwitchWarningsRef.current,
+        sequence: seq,
+        clientTimestamp: Date.now(),
+      });
+      if (seq === autosaveSeqRef.current) {
+        if (res?.saved) {
+          setSaveStatus('saved');
+        } else if (!res?.stale) {
+          setSaveStatus('error');
+        }
+      }
+    } catch {
+      if (seq === autosaveSeqRef.current) {
+        setSaveStatus('error');
+        if (retryTimerRef.current) window.clearTimeout(retryTimerRef.current);
+        retryTimerRef.current = window.setTimeout(() => {
+          void flushAutosaveNow(answersRef.current);
+        }, 2500);
+      }
+    }
+  };
+
   const scheduleAutosave = (
     nextAnswers: Record<
       string,
@@ -110,20 +154,14 @@ export const TraineeTakeAssessmentPage: React.FC<TraineeTakeAssessmentPageProps>
     if (autosaveTimerRef.current) {
       window.clearTimeout(autosaveTimerRef.current);
     }
+    if (retryTimerRef.current) {
+      window.clearTimeout(retryTimerRef.current);
+    }
     const activePaper = paperRef.current;
     if (!activePaper) return;
     setSaveStatus('saving');
-    autosaveTimerRef.current = window.setTimeout(async () => {
-      try {
-        await traineeApi.saveAssessmentAnswers(activePaper.id, {
-          attemptId: activePaper.attemptId,
-          answers: buildFormattedAnswers(activePaper, nextAnswers),
-          tabSwitchCount: tabSwitchWarningsRef.current,
-        });
-        setSaveStatus('saved');
-      } catch {
-        setSaveStatus('error');
-      }
+    autosaveTimerRef.current = window.setTimeout(() => {
+      void flushAutosaveNow(nextAnswers);
     }, 800);
   };
 
@@ -154,10 +192,13 @@ export const TraineeTakeAssessmentPage: React.FC<TraineeTakeAssessmentPageProps>
         const durSecs = Math.max(60, (data.timeLimitMinutes || 30) * 60);
         const remaining =
           typeof data.remainingSeconds === 'number' ? Math.max(0, data.remainingSeconds) : durSecs;
+        serverRemainingAtLoadRef.current = remaining;
+        loadedAtMsRef.current = Date.now();
         setSecondsLeft(remaining);
         secondsLeftRef.current = remaining;
         setTotalDurationSec(durSecs);
         totalDurationSecRef.current = durSecs;
+        setExpirationNotice(null);
 
         if (Array.isArray(data.savedAnswers) && data.savedAnswers.length > 0) {
           const restored: Record<
@@ -202,6 +243,10 @@ export const TraineeTakeAssessmentPage: React.FC<TraineeTakeAssessmentPageProps>
       window.clearTimeout(autosaveTimerRef.current);
       autosaveTimerRef.current = null;
     }
+    if (retryTimerRef.current) {
+      window.clearTimeout(retryTimerRef.current);
+      retryTimerRef.current = null;
+    }
     setIsSubmitting(true);
     try {
       const timeTakenSec = Math.max(1, totalDurationSecRef.current - secondsLeftRef.current);
@@ -219,27 +264,37 @@ export const TraineeTakeAssessmentPage: React.FC<TraineeTakeAssessmentPageProps>
       showToast('Assessment submitted and evaluated successfully!');
       onFinishTest();
     } catch (err: any) {
-      showToast(err?.message || 'Failed to submit assessment. Please retry.');
+      const msg = err?.message || 'Failed to submit assessment. Please retry.';
+      if (msg.toLowerCase().includes('expired')) {
+        setExpirationNotice(msg);
+      }
+      showToast(msg);
       setShowConfirmSubmit(false);
     } finally {
       setIsSubmitting(false);
     }
   };
 
-  // Server-anchored countdown timer
+  // Server-synchronized countdown timer anchored to initial server remainingSeconds
   useEffect(() => {
     if (!paper || isLoadingPaper || loadError) return;
-    const expiresAtMs = paper.expiresAt ? new Date(paper.expiresAt).getTime() : null;
+    const initialRemaining = serverRemainingAtLoadRef.current;
+    const loadTimestamp = loadedAtMsRef.current;
     const timer = window.setInterval(() => {
-      if (expiresAtMs && !Number.isNaN(expiresAtMs)) {
-        const nextSecs = Math.max(0, Math.ceil((expiresAtMs - Date.now()) / 1000));
+      if (initialRemaining !== null) {
+        const elapsedSecs = Math.floor((Date.now() - loadTimestamp) / 1000);
+        const nextSecs = Math.max(0, initialRemaining - elapsedSecs);
         setSecondsLeft(nextSecs);
         secondsLeftRef.current = nextSecs;
+        if (nextSecs <= 60 && nextSecs > 0) {
+          setExpirationNotice('Less than 1 minute remaining before the server deadline.');
+        }
         if (nextSecs <= 0) {
           window.clearInterval(timer);
+          setExpirationNotice('Time expired — submitting your saved answers to the server.');
           if (!hasAutoSubmittedRef.current) {
             hasAutoSubmittedRef.current = true;
-            handleSubmitTest();
+            void handleSubmitTest();
           }
         }
         return;
@@ -357,21 +412,25 @@ export const TraineeTakeAssessmentPage: React.FC<TraineeTakeAssessmentPageProps>
 
           <div className="flex items-center gap-3">
             {saveStatus !== 'idle' && (
-              <span
-                className={`text-[11px] font-semibold px-2.5 py-1 rounded-full border ${
-                  saveStatus === 'error'
-                    ? 'bg-red-50 text-red-700 border-red-200'
-                    : saveStatus === 'saving'
+              saveStatus === 'error' ? (
+                <button
+                  type="button"
+                  onClick={() => void flushAutosaveNow(answersRef.current)}
+                  className="text-[11px] font-semibold px-2.5 py-1 rounded-full border bg-red-50 text-red-700 border-red-200 hover:bg-red-100 cursor-pointer"
+                >
+                  Save failed · Retry
+                </button>
+              ) : (
+                <span
+                  className={`text-[11px] font-semibold px-2.5 py-1 rounded-full border ${
+                    saveStatus === 'saving'
                       ? 'bg-slate-50 text-[#5b6478] border-[#e6e9f2]'
                       : 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                }`}
-              >
-                {saveStatus === 'saving'
-                  ? 'Saving progress...'
-                  : saveStatus === 'error'
-                    ? 'Autosave retrying'
-                    : 'Progress saved'}
-              </span>
+                  }`}
+                >
+                  {saveStatus === 'saving' ? 'Saving...' : 'Saved'}
+                </span>
+              )
             )}
             <div className="px-3.5 py-1.5 rounded-full bg-[#fff1e0] text-[#b45309] font-bold text-xs sm:text-sm flex items-center gap-1.5 border border-amber-200 shadow-2xs">
               <Clock className="w-4 h-4 text-[#b45309]" />
@@ -390,6 +449,13 @@ export const TraineeTakeAssessmentPage: React.FC<TraineeTakeAssessmentPageProps>
           </div>
         </div>
       </header>
+
+      {expirationNotice && (
+        <div className="bg-amber-50 border-b border-amber-200 px-6 py-2.5 text-xs text-amber-900 font-semibold flex items-center justify-center gap-2">
+          <Clock className="w-4 h-4 shrink-0 text-amber-700" />
+          <span>{expirationNotice}</span>
+        </div>
+      )}
 
       {(tabSwitchWarnings > 0 || warningToast) && (
         <div className="bg-[#fde8ea] border-b border-[#b91c1c]/20 px-6 py-2.5 text-xs text-[#b91c1c] font-semibold flex items-center justify-center gap-2">

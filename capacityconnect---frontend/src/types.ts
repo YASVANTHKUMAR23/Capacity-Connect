@@ -478,11 +478,11 @@ export interface TraineeAssessmentItem {
   rawScore?: number;
   totalMarks?: number;
   passMark?: number;
-  passed?: boolean;
+  passed?: boolean | null;
   gradingStatus?: string;
   timeLimitMinutes: number;
   completedDate?: string;
-  timeTakenMinutes?: number;
+  timeTakenMinutes?: number | null;
   classAvgScore?: number;
   questionsCount?: number;
 }
@@ -559,8 +559,8 @@ export interface TraineeProfileData {
   role: string;
   employeeId: string;
   phone?: string;
-  qualifications: { degree: string; institution: string; year: string }[];
-  workExperience: { role: string; organization: string; duration: string }[];
+  qualifications: { id?: string; degree: string; institution: string; year: string }[];
+  workExperience: { id?: string; role: string; organization: string; duration: string }[];
   interests: string[];
   skills: string[];
 }

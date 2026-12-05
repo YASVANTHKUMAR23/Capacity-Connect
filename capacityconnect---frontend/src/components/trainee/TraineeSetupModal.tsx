@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useTraineeData } from '../../context/TraineeDataContext';
 import {
   Upload,
@@ -61,6 +61,8 @@ export const TraineeSetupModal: React.FC<TraineeSetupModalProps> = ({
   const [isSavingAnswer, setIsSavingAnswer] = useState(false);
   const [isSubmittingAssessment, setIsSubmittingAssessment] = useState(false);
   const [autoSubmitAttempted, setAutoSubmitAttempted] = useState(false);
+  const diagRemainingAtSyncRef = useRef<number | null>(null);
+  const diagSyncedAtMsRef = useRef<number>(Date.now());
 
   useEffect(() => {
     let active = true;
@@ -82,6 +84,11 @@ export const TraineeSetupModal: React.FC<TraineeSetupModalProps> = ({
           if (!active) return;
           setDiagnostic(paper);
           setAssessmentStartedAt(paper.startedAt);
+          if (typeof paper.remainingSeconds === 'number') {
+            diagRemainingAtSyncRef.current = Math.max(0, paper.remainingSeconds);
+            diagSyncedAtMsRef.current = Date.now();
+            setTimeLeftSeconds(Math.max(0, paper.remainingSeconds));
+          }
           const savedAnswers = Object.fromEntries((paper.answers || []).filter((answer) => answer.optionId).map((answer) => [answer.questionId, answer.optionId as string]));
           setAnswers(savedAnswers);
           const nextQuestion = paper.questions.findIndex((question) => !savedAnswers[question.id]);
@@ -100,8 +107,13 @@ export const TraineeSetupModal: React.FC<TraineeSetupModalProps> = ({
   useEffect(() => {
     if (currentStep !== 3 || !assessmentStartedAt || !diagnostic) return;
     const interval = setInterval(() => {
-      const elapsed = Math.floor((Date.now() - new Date(assessmentStartedAt).getTime()) / 1000);
-      setTimeLeftSeconds(Math.max(0, diagnostic.timeLimitMinutes * 60 - elapsed));
+      if (diagRemainingAtSyncRef.current !== null) {
+        const elapsedSinceSync = Math.floor((Date.now() - diagSyncedAtMsRef.current) / 1000);
+        setTimeLeftSeconds(Math.max(0, diagRemainingAtSyncRef.current - elapsedSinceSync));
+      } else {
+        const elapsed = Math.floor((Date.now() - new Date(assessmentStartedAt).getTime()) / 1000);
+        setTimeLeftSeconds(Math.max(0, diagnostic.timeLimitMinutes * 60 - elapsed));
+      }
     }, 1000);
     return () => clearInterval(interval);
   }, [assessmentStartedAt, currentStep, diagnostic]);
@@ -152,6 +164,11 @@ export const TraineeSetupModal: React.FC<TraineeSetupModalProps> = ({
       const paper = await traineeApi.getOnboardingPreassessment();
       setDiagnostic(paper);
       setAssessmentStartedAt(paper.startedAt);
+      if (typeof paper.remainingSeconds === 'number') {
+        diagRemainingAtSyncRef.current = Math.max(0, paper.remainingSeconds);
+        diagSyncedAtMsRef.current = Date.now();
+        setTimeLeftSeconds(Math.max(0, paper.remainingSeconds));
+      }
       const savedAnswers = Object.fromEntries((paper.answers || []).filter((answer) => answer.optionId).map((answer) => [answer.questionId, answer.optionId as string]));
       setAnswers(savedAnswers);
       const nextQuestion = paper.questions.findIndex((question) => !savedAnswers[question.id]);
@@ -194,8 +211,7 @@ export const TraineeSetupModal: React.FC<TraineeSetupModalProps> = ({
     }
     setIsSubmittingAssessment(true);
     try {
-      const timeTakenSec = assessmentStartedAt ? Math.max(0, Math.floor((Date.now() - new Date(assessmentStartedAt).getTime()) / 1000)) : 0;
-      const savedResults = await traineeApi.submitOnboardingPreassessment(timeTakenSec);
+      const savedResults = await traineeApi.submitOnboardingPreassessment();
       setResults(savedResults);
       setCurrentStep(4);
       window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -238,9 +254,13 @@ export const TraineeSetupModal: React.FC<TraineeSetupModalProps> = ({
 
   const handleCertificateUpload = async (file?: File) => {
     if (!file) return;
+    if (file.size > 10 * 1024 * 1024) {
+      showToast('File exceeds the 10 MB maximum upload limit.');
+      return;
+    }
     setIsUploading(true);
     try {
-      await addEvidence(file, 'IMD Training Institute', String(new Date().getFullYear()));
+      await addEvidence(file, 'Not provided', '');
       setIsUploading(false);
       showToast('Certificate stored securely and queued for review.');
     } catch (error: any) {

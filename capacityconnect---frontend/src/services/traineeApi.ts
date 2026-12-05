@@ -57,6 +57,7 @@ export interface TraineeAssessmentSubmissionResult {
 }
 
 export interface TraineeAssessmentResultDetail {
+  attemptId?: string;
   assessmentId: string;
   title: string;
   courseTitle: string;
@@ -64,7 +65,7 @@ export interface TraineeAssessmentResultDetail {
   score: number;
   maxScore: number;
   percentage: number;
-  passed: boolean;
+  passed: boolean | null;
   passMarks: number;
   passPercentage: number;
   correctCount: number;
@@ -86,6 +87,7 @@ export interface TraineeAssessmentResultDetail {
     correctAnswer: string | null;
     explanation: string;
     isCorrect: boolean;
+    pendingReview?: boolean;
     marksAwarded: number;
     feedback: string;
   }[];
@@ -93,6 +95,7 @@ export interface TraineeAssessmentResultDetail {
 }
 
 export interface TraineeCourseDetails extends TraineeCourseItem {
+  duration?: string;
   modules: {
     id: string;
     title: string;
@@ -131,6 +134,8 @@ export interface OnboardingDiagnostic {
   questions: { id: string; prompt: string; topic: string; options: { id: string; text: string }[] }[];
   answers: { questionId: string; optionId: string | null }[];
   startedAt: string | null;
+  expiresAt?: string | null;
+  remainingSeconds?: number;
   submitted: boolean;
   results: {
     attemptId: string;
@@ -164,18 +169,29 @@ export const traineeApi = {
     return res.data as OnboardingDiagnostic;
   },
 
-  async startOnboardingPreassessment(): Promise<{ startedAt: string | null; submitted: boolean }> {
+  async startOnboardingPreassessment(): Promise<{
+    startedAt: string | null;
+    expiresAt?: string | null;
+    remainingSeconds?: number;
+    submitted: boolean;
+  }> {
     const res = await authFetch('/trainee/onboarding/preassessment/start', { method: 'POST', body: JSON.stringify({}) });
     return res.data;
   },
 
-  async saveOnboardingAnswer(questionId: string, optionId: string): Promise<{ saved: boolean; startedAt: string }> {
+  async saveOnboardingAnswer(
+    questionId: string,
+    optionId: string,
+  ): Promise<{ saved: boolean; startedAt: string; expiresAt?: string | null }> {
     const res = await authFetch('/trainee/onboarding/preassessment/answers', { method: 'PUT', body: JSON.stringify({ questionId, optionId }) });
     return res.data;
   },
 
-  async submitOnboardingPreassessment(timeTakenSec: number): Promise<NonNullable<OnboardingDiagnostic['results']>> {
-    const res = await authFetch('/trainee/onboarding/preassessment/submit', { method: 'POST', body: JSON.stringify({ timeTakenSec }) });
+  async submitOnboardingPreassessment(timeTakenSec?: number): Promise<NonNullable<OnboardingDiagnostic['results']>> {
+    const res = await authFetch('/trainee/onboarding/preassessment/submit', {
+      method: 'POST',
+      body: JSON.stringify(timeTakenSec !== undefined ? { timeTakenSec } : {}),
+    });
     return res.data;
   },
 
@@ -330,10 +346,30 @@ export const traineeApi = {
   },
 
   async getLessonDiscussions(lessonId: string): Promise<
-    { id: string; userId: string; author: string; role: string; text: string; time: string; isOwner: boolean }[]
+    {
+      id: string;
+      userId: string;
+      author: string;
+      role: string;
+      text: string;
+      time: string;
+      updatedAt?: string;
+      edited?: boolean;
+      isOwner: boolean;
+    }[]
   > {
     const res = await authFetch<
-      { id: string; userId: string; author: string; role: string; text: string; time: string; isOwner: boolean }[]
+      {
+        id: string;
+        userId: string;
+        author: string;
+        role: string;
+        text: string;
+        time: string;
+        updatedAt?: string;
+        edited?: boolean;
+        isOwner: boolean;
+      }[]
     >(`/trainee/lessons/${encodeURIComponent(lessonId)}/discussions`);
     return res.data || [];
   },
@@ -341,7 +377,17 @@ export const traineeApi = {
   async postLessonDiscussion(
     lessonId: string,
     content: string,
-  ): Promise<{ id: string; userId: string; author: string; role: string; text: string; time: string; isOwner: boolean }> {
+  ): Promise<{
+    id: string;
+    userId: string;
+    author: string;
+    role: string;
+    text: string;
+    time: string;
+    updatedAt?: string;
+    edited?: boolean;
+    isOwner: boolean;
+  }> {
     const res = await authFetch<{
       id: string;
       userId: string;
@@ -349,9 +395,42 @@ export const traineeApi = {
       role: string;
       text: string;
       time: string;
+      updatedAt?: string;
+      edited?: boolean;
       isOwner: boolean;
     }>(`/trainee/lessons/${encodeURIComponent(lessonId)}/discussions`, {
       method: 'POST',
+      body: JSON.stringify({ content }),
+    });
+    return res.data!;
+  },
+
+  async updateLessonDiscussion(
+    commentId: string,
+    content: string,
+  ): Promise<{
+    id: string;
+    userId: string;
+    author: string;
+    role: string;
+    text: string;
+    time: string;
+    updatedAt?: string;
+    edited?: boolean;
+    isOwner: boolean;
+  }> {
+    const res = await authFetch<{
+      id: string;
+      userId: string;
+      author: string;
+      role: string;
+      text: string;
+      time: string;
+      updatedAt?: string;
+      edited?: boolean;
+      isOwner: boolean;
+    }>(`/trainee/lessons/discussions/${encodeURIComponent(commentId)}`, {
+      method: 'PATCH',
       body: JSON.stringify({ content }),
     });
     return res.data!;
@@ -415,9 +494,11 @@ export const traineeApi = {
         textAnswer?: string | null;
       }[];
       tabSwitchCount?: number;
+      sequence?: number;
+      clientTimestamp?: number;
     },
-  ): Promise<{ saved: boolean; attemptId: string; savedAt: string }> {
-    const res = await authFetch<{ saved: boolean; attemptId: string; savedAt: string }>(
+  ): Promise<{ saved: boolean; stale?: boolean; attemptId: string; savedAt: string }> {
+    const res = await authFetch<{ saved: boolean; stale?: boolean; attemptId: string; savedAt: string }>(
       `/trainee/assessments/${assessmentId}/answers`,
       {
         method: 'PUT',
@@ -431,13 +512,13 @@ export const traineeApi = {
     assessmentId: string,
     payload: {
       attemptId?: string;
-      answers: {
+      answers?: {
         questionId: string;
         selectedOptionId?: string | null;
         selectedOptionIds?: string[] | null;
         textAnswer?: string | null;
       }[];
-      timeTakenSec: number;
+      timeTakenSec?: number;
       tabSwitchCount?: number;
     },
   ): Promise<TraineeAssessmentSubmissionResult> {
@@ -451,9 +532,10 @@ export const traineeApi = {
     return res.data!;
   },
 
-  async getAssessmentResult(assessmentId: string): Promise<TraineeAssessmentResultDetail> {
+  async getAssessmentResult(assessmentId: string, attemptId?: string): Promise<TraineeAssessmentResultDetail> {
+    const qs = attemptId ? `?attemptId=${encodeURIComponent(attemptId)}` : '';
     const res = await authFetch<TraineeAssessmentResultDetail>(
-      `/trainee/assessments/${assessmentId}/results`,
+      `/trainee/assessments/${assessmentId}/results${qs}`,
     );
     return res.data!;
   },
@@ -462,14 +544,34 @@ export const traineeApi = {
     page: number;
     limit: number;
     search?: string;
-  }): Promise<{ items: any[]; total: number; page: number; limit: number; totalPages: number }> {
+    collection?: 'COURSE_BOOK' | 'TRAINER_LIBRARY' | 'ALL';
+    courseId?: string;
+    category?: string;
+    format?: string;
+  }): Promise<{
+    items: any[];
+    total: number;
+    page: number;
+    limit: number;
+    totalPages: number;
+    courses?: { id: string; title: string; code: string }[];
+  }> {
     const qs = new URLSearchParams();
     qs.set('page', String(params.page));
     qs.set('limit', String(params.limit));
     if (params.search?.trim()) qs.set('search', params.search.trim());
-    const res = await authFetch<{ items: any[]; total: number; page: number; limit: number; totalPages: number }>(
-      `/trainee/library?${qs.toString()}`,
-    );
+    if (params.collection && params.collection !== 'ALL') qs.set('collection', params.collection);
+    if (params.courseId && params.courseId !== 'All') qs.set('courseId', params.courseId);
+    if (params.category && params.category !== 'All') qs.set('category', params.category);
+    if (params.format && params.format !== 'All') qs.set('format', params.format);
+    const res = await authFetch<{
+      items: any[];
+      total: number;
+      page: number;
+      limit: number;
+      totalPages: number;
+      courses?: { id: string; title: string; code: string }[];
+    }>(`/trainee/library?${qs.toString()}`);
     return res.data!;
   },
 

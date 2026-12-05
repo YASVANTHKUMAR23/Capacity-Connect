@@ -34,21 +34,36 @@ export class SaveAssessmentAnswersDto {
   @IsInt()
   @Min(0)
   tabSwitchCount?: number;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  sequence?: number;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  clientTimestamp?: number;
 }
 
 export class SubmitAssessmentDto {
   @IsOptional()
   @IsUUID('4')
   attemptId?: string;
+
+  @IsOptional()
   @IsArray()
   @ValidateNested({ each: true })
   @Type(() => SubmitAnswerItemDto)
-  answers: SubmitAnswerItemDto[];
+  answers?: SubmitAnswerItemDto[];
 
+  @IsOptional()
   @Type(() => Number)
   @IsInt()
   @Min(0)
-  timeTakenSec: number;
+  timeTakenSec?: number;
 
   @IsOptional()
   @Type(() => Number)

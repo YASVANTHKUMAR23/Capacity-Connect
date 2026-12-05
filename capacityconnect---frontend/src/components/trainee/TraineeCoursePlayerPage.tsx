@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useTraineeData } from '../../context/TraineeDataContext';
 import { TraineeTab } from '../../types';
 import { traineeApi, TraineeCourseDetails } from '../../services/traineeApi';
@@ -51,6 +51,7 @@ interface LessonItem {
   type: 'video' | 'text';
   contentUrl?: string | null;
   completed?: boolean;
+  positionSec?: number;
   videoTime?: string;
   readingBadge?: string;
   description: string;
@@ -134,9 +135,16 @@ export const TraineeCoursePlayerPage: React.FC<TraineeCoursePlayerPageProps> = (
         type: (lesson.type.toUpperCase() === 'VIDEO' ? 'video' : 'text') as 'video' | 'text',
         contentUrl: lesson.contentUrl,
         completed: lesson.completed,
+        positionSec: lesson.positionSec ?? 0,
         description: lesson.description || '',
         takeaways: [],
-        materials: (courseDetails?.materials || []).filter((material) => !material.moduleId || material.moduleId === module.id).map((material) => ({
+        materials: (courseDetails?.materials || [])
+          .filter((material) =>
+            material.lessonId
+              ? material.lessonId === lesson.id
+              : !material.moduleId || material.moduleId === module.id,
+          )
+          .map((material) => ({
           id: material.id,
           type: (material.fileFormat.toUpperCase().includes('PPT') ? 'PPT' : material.fileFormat.toUpperCase().includes('XLS') ? 'XLS' : 'PDF') as 'PDF' | 'PPT' | 'XLS',
           name: material.title,
@@ -168,11 +176,34 @@ export const TraineeCoursePlayerPage: React.FC<TraineeCoursePlayerPageProps> = (
 
   // Discussion comments
   const [comments, setComments] = useState<
-    { id: string; author: string; role: string; time: string; text: string; isOwner?: boolean }[]
+    {
+      id: string;
+      author: string;
+      role: string;
+      time: string;
+      updatedAt?: string;
+      edited?: boolean;
+      text: string;
+      isOwner?: boolean;
+    }[]
   >([]);
   const [newCommentText, setNewCommentText] = useState('');
   const [isPostingComment, setIsPostingComment] = useState(false);
   const [isLoadingComments, setIsLoadingComments] = useState(false);
+  const [editingCommentId, setEditingCommentId] = useState<string | null>(null);
+  const [editingCommentText, setEditingCommentText] = useState('');
+  const [isUpdatingComment, setIsUpdatingComment] = useState(false);
+  const [isUpdatingProgress, setIsUpdatingProgress] = useState(false);
+  const videoPositionSaveTimerRef = useRef<number | null>(null);
+  const lastSavedVideoSecRef = useRef<number>(0);
+
+  useEffect(() => {
+    return () => {
+      if (videoPositionSaveTimerRef.current) {
+        window.clearTimeout(videoPositionSaveTimerRef.current);
+      }
+    };
+  }, []);
 
   const currentModule = curriculum.modules[activeModuleIdx];
   const currentLesson = currentModule?.lessons[activeLessonIdx];
@@ -275,13 +306,57 @@ export const TraineeCoursePlayerPage: React.FC<TraineeCoursePlayerPageProps> = (
     setIsPlaying(false);
   };
 
-  const handleNextLesson = async () => {
+  const markLessonCompleted = async (lessonId: string, isCompleted: boolean) => {
+    if (isUpdatingProgress) return false;
+    setIsUpdatingProgress(true);
     try {
-      await traineeApi.updateLessonProgress(currentLesson.id, { isCompleted: true });
+      await traineeApi.updateLessonProgress(lessonId, { isCompleted });
+      setCourseDetails((prev) =>
+        prev
+          ? {
+              ...prev,
+              modules: prev.modules.map((m) => ({
+                ...m,
+                lessons: m.lessons.map((l) => (l.id === lessonId ? { ...l, completed: isCompleted } : l)),
+              })),
+            }
+          : prev,
+      );
       await refreshTraineeData();
+      return true;
     } catch (error: any) {
       showToast(error?.message || 'Unable to save lesson progress.');
-      return;
+      return false;
+    } finally {
+      setIsUpdatingProgress(false);
+    }
+  };
+
+  const handleVideoPositionPersist = (lessonId: string, positionSec: number, immediate = false) => {
+    const rounded = Math.max(0, Math.floor(positionSec));
+    if (!immediate && Math.abs(rounded - lastSavedVideoSecRef.current) < 10) return;
+    if (videoPositionSaveTimerRef.current) {
+      window.clearTimeout(videoPositionSaveTimerRef.current);
+    }
+    const saveNow = async () => {
+      try {
+        lastSavedVideoSecRef.current = rounded;
+        await traineeApi.updateLessonProgress(lessonId, { positionSec: rounded });
+      } catch {
+        // Non-blocking background sync
+      }
+    };
+    if (immediate) {
+      void saveNow();
+    } else {
+      videoPositionSaveTimerRef.current = window.setTimeout(() => void saveNow(), 1500);
+    }
+  };
+
+  const handleNextLesson = async () => {
+    if (!currentLesson.completed) {
+      const saved = await markLessonCompleted(currentLesson.id, true);
+      if (!saved) return;
     }
     if (activeLessonIdx < currentModule.lessons.length - 1) {
       setActiveLessonIdx(activeLessonIdx + 1);
@@ -364,6 +439,22 @@ export const TraineeCoursePlayerPage: React.FC<TraineeCoursePlayerPageProps> = (
       showToast('Comment removed.');
     } catch (error: any) {
       showToast(error?.message || 'Unable to delete comment.');
+    }
+  };
+
+  const handleSaveEditComment = async (commentId: string) => {
+    if (!editingCommentText.trim() || isUpdatingComment) return;
+    setIsUpdatingComment(true);
+    try {
+      const updated = await traineeApi.updateLessonDiscussion(commentId, editingCommentText.trim());
+      setComments((prev) => prev.map((c) => (c.id === commentId ? updated : c)));
+      setEditingCommentId(null);
+      setEditingCommentText('');
+      showToast('Comment updated.');
+    } catch (error: any) {
+      showToast(error?.message || 'Unable to update comment.');
+    } finally {
+      setIsUpdatingComment(false);
     }
   };
 
@@ -698,15 +789,46 @@ export const TraineeCoursePlayerPage: React.FC<TraineeCoursePlayerPageProps> = (
                 </span>
               </div>
 
-              {/* Magic UI HeroVideoDialog in course video player */}
+              {/* Video player supporting direct media playback position persistence + embed dialog */}
               <div className="w-full rounded-2xl overflow-hidden bg-black shadow-md border border-slate-800">
-                <HeroVideoDialog
-                  className="w-full"
-                  animationStyle="from-center"
-                  videoSrc={currentLesson.contentUrl || ''}
-                  thumbnailSrc="https://images.unsplash.com/photo-1527482797697-8795b05a13fe?w=1200&auto=format&fit=crop&q=80"
-                  thumbnailAlt={currentLesson.title}
-                />
+                {currentLesson.contentUrl &&
+                /\.(mp4|webm|ogg)(\?.*)?$/i.test(currentLesson.contentUrl) ? (
+                  <video
+                    key={currentLesson.id}
+                    src={currentLesson.contentUrl}
+                    controls
+                    className="w-full aspect-video bg-black"
+                    onLoadedMetadata={(e) => {
+                      if (currentLesson.positionSec && currentLesson.positionSec > 0) {
+                        e.currentTarget.currentTime = currentLesson.positionSec;
+                      }
+                      lastSavedVideoSecRef.current = currentLesson.positionSec || 0;
+                    }}
+                    onTimeUpdate={(e) =>
+                      handleVideoPositionPersist(currentLesson.id, e.currentTarget.currentTime, false)
+                    }
+                    onPause={(e) =>
+                      handleVideoPositionPersist(currentLesson.id, e.currentTarget.currentTime, true)
+                    }
+                    onEnded={() => {
+                      if (!currentLesson.completed) {
+                        void markLessonCompleted(currentLesson.id, true);
+                      }
+                    }}
+                  />
+                ) : currentLesson.contentUrl ? (
+                  <HeroVideoDialog
+                    className="w-full"
+                    animationStyle="from-center"
+                    videoSrc={currentLesson.contentUrl}
+                    thumbnailSrc="https://images.unsplash.com/photo-1527482797697-8795b05a13fe?w=1200&auto=format&fit=crop&q=80"
+                    thumbnailAlt={currentLesson.title}
+                  />
+                ) : (
+                  <div className="aspect-video flex items-center justify-center text-xs text-slate-300 bg-slate-900">
+                    No video source attached to this lesson.
+                  </div>
+                )}
               </div>
             </div>
           ) : (
@@ -720,7 +842,7 @@ export const TraineeCoursePlayerPage: React.FC<TraineeCoursePlayerPageProps> = (
                 </span>
                 <span className="text-[#5b6478] text-[11px] flex items-center gap-1">
                   <span>·</span>
-                  <span>{currentLesson.readingBadge || '18 min read'}</span>
+                  <span>{currentLesson.duration} min read</span>
                 </span>
                 <span className="px-2.5 py-1 rounded-md bg-slate-100 text-slate-700 font-semibold text-[11px] flex items-center gap-1">
                   <Eye className="w-3.5 h-3.5 text-slate-500" />
@@ -868,7 +990,7 @@ export const TraineeCoursePlayerPage: React.FC<TraineeCoursePlayerPageProps> = (
           )}
 
           {/* Footer Navigation Bar matching image_ee9f16cc.png */}
-          <div className="flex items-center justify-between gap-3 pt-4 border-t border-slate-100">
+          <div className="flex flex-wrap items-center justify-between gap-3 pt-4 border-t border-slate-100">
             <button
               type="button"
               disabled={isFirstLesson}
@@ -883,14 +1005,31 @@ export const TraineeCoursePlayerPage: React.FC<TraineeCoursePlayerPageProps> = (
               <span>Previous lesson</span>
             </button>
 
-            <span className="text-xs text-[#5b6478] font-medium hidden sm:inline">
-              Lesson {activeLessonIdx + 1} of {currentModule.lessons.length} · {currentLesson.duration} min
-            </span>
+            <button
+              type="button"
+              disabled={isUpdatingProgress}
+              onClick={() => void markLessonCompleted(currentLesson.id, !currentLesson.completed)}
+              className={`px-3.5 py-2 rounded-xl text-xs font-semibold border transition-colors cursor-pointer flex items-center gap-1.5 ${
+                currentLesson.completed
+                  ? 'bg-emerald-50 border-emerald-200 text-emerald-700 hover:bg-emerald-100'
+                  : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+              }`}
+            >
+              <CheckCircle2 className="w-3.5 h-3.5" />
+              <span>
+                {isUpdatingProgress
+                  ? 'Saving...'
+                  : currentLesson.completed
+                    ? 'Completed'
+                    : 'Mark complete'}
+              </span>
+            </button>
 
             <button
               type="button"
+              disabled={isUpdatingProgress}
               onClick={handleNextLesson}
-              className="px-5 py-2 rounded-xl text-xs font-semibold bg-[#1f5eff] hover:bg-blue-600 text-white transition-all cursor-pointer flex items-center gap-1 shadow-xs"
+              className="px-5 py-2 rounded-xl text-xs font-semibold bg-[#1f5eff] hover:bg-blue-600 disabled:opacity-60 text-white transition-all cursor-pointer flex items-center gap-1 shadow-xs"
             >
               <span>{isLastLesson ? 'Finish course ✓' : 'Next lesson'}</span>
               {!isLastLesson && <ChevronRight className="w-3.5 h-3.5" />}
@@ -1102,25 +1241,69 @@ export const TraineeCoursePlayerPage: React.FC<TraineeCoursePlayerPageProps> = (
                             <span className="font-bold text-slate-900">{c.author}</span>
                             <div className="flex items-center gap-2">
                               <span className="text-[10px] text-slate-400">
-                                {new Date(c.time).toLocaleString()}
+                                {new Date(c.updatedAt || c.time).toLocaleString()}
+                                {c.edited ? ' (edited)' : ''}
                               </span>
                               {c.isOwner && (
-                                <button
-                                  type="button"
-                                  onClick={() => void handleDeleteComment(c.id)}
-                                  className="text-[10px] text-rose-600 hover:underline cursor-pointer"
-                                >
-                                  Delete
-                                </button>
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setEditingCommentId(c.id);
+                                      setEditingCommentText(c.text);
+                                    }}
+                                    className="text-[10px] text-blue-600 hover:underline cursor-pointer"
+                                  >
+                                    Edit
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => void handleDeleteComment(c.id)}
+                                    className="text-[10px] text-rose-600 hover:underline cursor-pointer"
+                                  >
+                                    Delete
+                                  </button>
+                                </>
                               )}
                             </div>
                           </div>
                           <span className="text-[10px] text-blue-700 font-medium block">
                             {c.role}
                           </span>
-                          <p className="text-slate-600 text-[11px] mt-1 leading-relaxed">
-                            {c.text}
-                          </p>
+                          {editingCommentId === c.id ? (
+                            <div className="mt-1.5 space-y-1.5">
+                              <textarea
+                                rows={2}
+                                value={editingCommentText}
+                                onChange={(e) => setEditingCommentText(e.target.value)}
+                                className="w-full p-2 bg-white border border-slate-200 rounded-lg text-[11px] text-slate-800"
+                              />
+                              <div className="flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  disabled={isUpdatingComment || !editingCommentText.trim()}
+                                  onClick={() => void handleSaveEditComment(c.id)}
+                                  className="px-2.5 py-1 rounded-lg bg-[#1f5eff] text-white text-[10px] font-semibold cursor-pointer disabled:opacity-60"
+                                >
+                                  {isUpdatingComment ? 'Saving...' : 'Save'}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setEditingCommentId(null);
+                                    setEditingCommentText('');
+                                  }}
+                                  className="px-2.5 py-1 rounded-lg bg-slate-200 text-slate-700 text-[10px] font-semibold cursor-pointer"
+                                >
+                                  Cancel
+                                </button>
+                              </div>
+                            </div>
+                          ) : (
+                            <p className="text-slate-600 text-[11px] mt-1 leading-relaxed">
+                              {c.text}
+                            </p>
+                          )}
                         </div>
                       ))
                     )}
