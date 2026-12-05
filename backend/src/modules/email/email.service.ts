@@ -137,6 +137,30 @@ export class EmailService {
     return this.sendTrainerLifecycleEmail(email, subject, text);
   }
 
+  async sendReminderEmail(
+    email: string,
+    subject: string,
+    message: string,
+  ): Promise<{ sent: boolean; providerConfigured: boolean }> {
+    const from = this.configService.get<string>('smtp.from');
+    if (!this.transporter) {
+      this.logger.warn(`[DEV EMAIL] SMTP not configured. Reminder email skipped for ${email} | Subject: ${subject}`);
+      return { sent: false, providerConfigured: false };
+    }
+    try {
+      await this.transporter.sendMail({
+        from,
+        to: email,
+        subject,
+        text: message,
+      });
+      return { sent: true, providerConfigured: true };
+    } catch (err) {
+      this.logger.error(`Failed to send reminder email to ${email}:`, err);
+      return { sent: false, providerConfigured: true };
+    }
+  }
+
   async sendTraineeDeletedEmail(email: string, traineeName: string): Promise<boolean> {
     const subject = 'Important: Your Capacity Connect Trainee Account Has Been Deleted';
     const text = `Dear ${traineeName},\n\nThis is to inform you that your trainee account on the Capacity Connect – IMD Training Portal has been deleted by the Administrator.\n\nYour access to Capacity Connect has been removed. If you believe this deletion was unexpected, please contact the system administrator.\n\nRegards,\n\nCapacity Connect Administration Team\nIndia Meteorological Department`;

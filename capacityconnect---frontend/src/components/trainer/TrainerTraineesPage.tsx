@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   Users,
   Search,
@@ -19,6 +19,7 @@ import {
   Plus,
 } from 'lucide-react';
 import { useTrainerData } from '../../context/TrainerDataContext';
+import { trainerApi } from '../../services/trainerApi';
 import { TrainerTrainee } from '../../types';
 import { TableSkeleton } from '../common/Skeleton';
 
@@ -38,10 +39,15 @@ export const TrainerTraineesPage: React.FC<TrainerTraineesPageProps> = ({ showTo
 
   // View state: 'list' | 'detail'
   const [viewState, setViewState] = useState<'list' | 'detail'>('list');
-  const [filterTab, setFilterTab] = useState<'All' | 'On track' | 'Needs attention' | 'Inactive'>('All');
+  const [filterTab, setFilterTab] = useState<'All' | 'On Track' | 'Needs Attention' | 'Completed' | 'Inactive'>('All');
   const [searchQuery, setSearchQuery] = useState('');
   const [divisionFilter, setDivisionFilter] = useState('All');
   const [courseFilter, setCourseFilter] = useState('All');
+  const [sortBy, setSortBy] = useState<'name' | 'progress' | 'lastActive'>('name');
+  const [page, setPage] = useState(1);
+  const pageSize = 10;
+  const [isSavingNote, setIsSavingNote] = useState(false);
+  const [isLoadingNotes, setIsLoadingNotes] = useState(false);
 
   // Individual reminder modal state
   const [reminderTargetTrainee, setReminderTargetTrainee] = useState<any | null>(null);
@@ -57,26 +63,75 @@ export const TrainerTraineesPage: React.FC<TrainerTraineesPageProps> = ({ showTo
   // Intervention note on detail page
   const [trainerNoteText, setTrainerNoteText] = useState('');
   const [interventionNotes, setInterventionNotes] = useState<
-    { id: string; date: string; author: string; note: string }[]
+    { id: string; date: string; author: string; note: string; courseTitle?: string | null }[]
   >([]);
 
   const activeTrainee = trainees.find((t) => t.id === selectedTraineeId) || trainees[0];
 
-  // Filtering
-  const filteredTrainees = trainees.filter((t) => {
-    if (filterTab !== 'All' && t.status !== filterTab) return false;
-    if (divisionFilter !== 'All' && !t.division.includes(divisionFilter)) return false;
-    if (courseFilter !== 'All' && t.enrolledCourseTitle !== courseFilter) return false;
-    if (searchQuery.trim()) {
-      const q = searchQuery.toLowerCase();
-      return (
-        t.name.toLowerCase().includes(q) ||
-        t.email.toLowerCase().includes(q) ||
-        t.division.toLowerCase().includes(q)
-      );
+  useEffect(() => {
+    setPage(1);
+  }, [filterTab, divisionFilter, courseFilter, searchQuery, sortBy]);
+
+  useEffect(() => {
+    let cancelled = false;
+    if (viewState !== 'detail' || !activeTrainee?.id) {
+      setInterventionNotes([]);
+      return;
     }
-    return true;
-  });
+    setIsLoadingNotes(true);
+    trainerApi
+      .getTraineeNotes(activeTrainee.id)
+      .then((notes) => {
+        if (!cancelled) setInterventionNotes(notes);
+      })
+      .catch(() => {
+        if (!cancelled) setInterventionNotes([]);
+      })
+      .finally(() => {
+        if (!cancelled) setIsLoadingNotes(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [viewState, activeTrainee?.id]);
+
+  const normalizeStatus = (s: string) => {
+    const lower = (s || '').toLowerCase();
+    if (lower === 'completed') return 'Completed';
+    if (lower === 'needs attention' || lower === 'at-risk') return 'Needs Attention';
+    if (lower === 'inactive') return 'Inactive';
+    return 'On Track';
+  };
+
+  // Filtering & sorting
+  const filteredTrainees = trainees
+    .filter((t) => {
+      if (filterTab !== 'All' && normalizeStatus(t.status) !== filterTab) return false;
+      if (divisionFilter !== 'All' && (t.division || '') !== divisionFilter) return false;
+      if (courseFilter !== 'All') {
+        const hasCourse =
+          t.enrollments?.some((e) => e.courseId === courseFilter) || t.enrolledCourseId === courseFilter;
+        if (!hasCourse) return false;
+      }
+      if (searchQuery.trim()) {
+        const q = searchQuery.trim().toLowerCase();
+        return (
+          t.name.toLowerCase().includes(q) ||
+          t.email.toLowerCase().includes(q) ||
+          (t.division || '').toLowerCase().includes(q)
+        );
+      }
+      return true;
+    })
+    .sort((a, b) => {
+      if (sortBy === 'progress') return (b.courseProgress ?? 0) - (a.courseProgress ?? 0);
+      if (sortBy === 'lastActive') return String(b.lastActive || '').localeCompare(String(a.lastActive || ''));
+      return a.name.localeCompare(b.name);
+    });
+
+  const totalPages = Math.max(1, Math.ceil(filteredTrainees.length / pageSize));
+  const safePage = Math.min(page, totalPages);
+  const paginatedTrainees = filteredTrainees.slice((safePage - 1) * pageSize, safePage * pageSize);
 
   const handleOpenDetail = (id: string) => {
     setSelectedTraineeId(id);
@@ -147,21 +202,25 @@ export const TrainerTraineesPage: React.FC<TrainerTraineesPageProps> = ({ showTo
     }
   };
 
-  const handleAddInterventionNote = (e: React.FormEvent) => {
+  const handleAddInterventionNote = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!trainerNoteText.trim()) return;
+    if (!trainerNoteText.trim() || !activeTrainee?.id || isSavingNote) return;
 
-    setInterventionNotes((prev) => [
-      {
-        id: `nt-${Date.now()}`,
-        date: 'Today',
-        author: 'Dr. Ravi Menon',
-        note: trainerNoteText,
-      },
-      ...prev,
-    ]);
-    showToast('Intervention note recorded in trainee dossier.');
-    setTrainerNoteText('');
+    setIsSavingNote(true);
+    try {
+      const saved = await trainerApi.addTraineeNote(
+        activeTrainee.id,
+        trainerNoteText.trim(),
+        courseFilter !== 'All' ? courseFilter : activeTrainee.enrolledCourseId || undefined,
+      );
+      setInterventionNotes((prev) => [saved, ...prev]);
+      showToast('Intervention note saved to trainee record.');
+      setTrainerNoteText('');
+    } catch (err: any) {
+      showToast(err?.message || 'Failed to save intervention note.');
+    } finally {
+      setIsSavingNote(false);
+    }
   };
 
   if (isLoading && viewState === 'list') {
@@ -214,9 +273,10 @@ export const TrainerTraineesPage: React.FC<TrainerTraineesPageProps> = ({ showTo
             <div className="flex items-center gap-1.5 overflow-x-auto pb-1 border-b border-slate-100 text-xs">
               {[
                 { id: 'All', label: 'All Trainees', count: trainees.length },
-                { id: 'On track', label: 'On Track', count: trainees.filter((t) => t.status === 'On Track' || t.status === 'Completed').length },
-                { id: 'Needs attention', label: 'Needs Attention', count: trainees.filter((t) => t.status === 'At-Risk').length },
-                { id: 'Inactive', label: 'Inactive / Dormant', count: trainees.filter((t) => t.status === 'Inactive' || t.progress === 0).length },
+                { id: 'On Track', label: 'On Track', count: trainees.filter((t) => normalizeStatus(t.status) === 'On Track').length },
+                { id: 'Needs Attention', label: 'Needs Attention', count: trainees.filter((t) => normalizeStatus(t.status) === 'Needs Attention').length },
+                { id: 'Completed', label: 'Completed', count: trainees.filter((t) => normalizeStatus(t.status) === 'Completed').length },
+                { id: 'Inactive', label: 'Inactive', count: trainees.filter((t) => normalizeStatus(t.status) === 'Inactive').length },
               ].map((tab) => {
                 const isActive = filterTab === tab.id;
                 return (
@@ -256,31 +316,46 @@ export const TrainerTraineesPage: React.FC<TrainerTraineesPageProps> = ({ showTo
                 />
               </div>
 
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <select
                   value={divisionFilter}
                   onChange={(e) => setDivisionFilter(e.target.value)}
+                  aria-label="Filter by division"
                   className="px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-700 focus:outline-hidden focus:border-blue-600 cursor-pointer"
                 >
                   <option value="All">All Divisions</option>
-                  <option value="Pune">RMC Pune</option>
-                  <option value="Kolkata">RMC Kolkata</option>
-                  <option value="Chennai">RMC Chennai</option>
-                  <option value="Ahmedabad">MC Ahmedabad</option>
-                  <option value="New Delhi">IMD HQ New Delhi</option>
+                  {Array.from(new Set(trainees.map((t) => t.division).filter(Boolean)))
+                    .sort()
+                    .map((div) => (
+                      <option key={div} value={div}>
+                        {div}
+                      </option>
+                    ))}
                 </select>
 
                 <select
                   value={courseFilter}
                   onChange={(e) => setCourseFilter(e.target.value)}
+                  aria-label="Filter by course"
                   className="px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-700 focus:outline-hidden focus:border-blue-600 cursor-pointer"
                 >
                   <option value="All">All Courses</option>
                   {courses.map((c) => (
-                    <option key={c.id} value={c.title}>
+                    <option key={c.id} value={c.id}>
                       {c.title}
                     </option>
                   ))}
+                </select>
+
+                <select
+                  value={sortBy}
+                  onChange={(e) => setSortBy(e.target.value as any)}
+                  aria-label="Sort trainees"
+                  className="px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-700 focus:outline-hidden focus:border-blue-600 cursor-pointer"
+                >
+                  <option value="name">Sort: Name (A–Z)</option>
+                  <option value="progress">Sort: Highest Progress</option>
+                  <option value="lastActive">Sort: Recently Active</option>
                 </select>
               </div>
             </div>
@@ -302,7 +377,28 @@ export const TrainerTraineesPage: React.FC<TrainerTraineesPageProps> = ({ showTo
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {filteredTrainees.map((trainee) => {
+                  {paginatedTrainees.length === 0 ? (
+                    <tr>
+                      <td colSpan={7} className="py-10 px-4 text-center text-xs text-slate-500">
+                        {trainees.length === 0
+                          ? 'No trainees are currently enrolled in your courses.'
+                          : 'No trainees match your current search or filter criteria.'}
+                      </td>
+                    </tr>
+                  ) : (
+                  paginatedTrainees.map((trainee) => {
+                    const matchedEnrollment =
+                      courseFilter !== 'All'
+                        ? trainee.enrollments?.find((e) => e.courseId === courseFilter)
+                        : trainee.enrollments?.[0];
+                    const displayedCourseTitle =
+                      matchedEnrollment?.courseTitle || trainee.enrolledCourseTitle || 'No active enrollment';
+                    const extraCoursesCount =
+                      courseFilter === 'All' && (trainee.enrollments?.length || 0) > 1
+                        ? (trainee.enrollments?.length || 1) - 1
+                        : 0;
+                    const displayedProgress = matchedEnrollment ? matchedEnrollment.progress : trainee.courseProgress ?? 0;
+                    const normalizedStatus = normalizeStatus(trainee.status);
                     return (
                       <tr
                         key={trainee.id}
@@ -320,54 +416,65 @@ export const TrainerTraineesPage: React.FC<TrainerTraineesPageProps> = ({ showTo
                                 {trainee.name}
                               </span>
                               <span className="text-[11px] text-slate-400 block mt-0.5">
-                                {trainee.division}
+                                {trainee.division || 'Not provided'}
                               </span>
                             </div>
                           </div>
                         </td>
-                        <td className="py-3 px-3 max-w-[190px]">
-                          <span className="font-medium text-slate-800 truncate block">
-                            {trainee.enrolledCourseTitle}
-                          </span>
+                        <td className="py-3 px-3 max-w-[210px]">
+                          <div className="flex items-center gap-1.5">
+                            <span className="font-medium text-slate-800 truncate block">
+                              {displayedCourseTitle}
+                            </span>
+                            {extraCoursesCount > 0 && (
+                              <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 shrink-0">
+                                +{extraCoursesCount}
+                              </span>
+                            )}
+                          </div>
                         </td>
                         <td className="py-3 px-3">
                           <div className="flex items-center gap-2">
                             <div className="w-16 bg-slate-100 h-1.5 rounded-full overflow-hidden">
                               <div
                                 className={`h-full rounded-full ${
-                                  trainee.courseProgress >= 70
+                                  displayedProgress >= 70
                                     ? 'bg-emerald-500'
-                                    : trainee.courseProgress >= 40
+                                    : displayedProgress >= 40
                                     ? 'bg-blue-600'
                                     : 'bg-amber-500'
                                 }`}
-                                style={{ width: `${trainee.courseProgress}%` }}
+                                style={{ width: `${displayedProgress}%` }}
                               />
                             </div>
                             <span className="font-bold text-slate-900 tabular-nums text-[11px]">
-                              {trainee.courseProgress}%
+                              {displayedProgress}%
                             </span>
                           </div>
                         </td>
                         <td className="py-3 px-3">
-                          <span className="font-bold text-slate-900 tabular-nums">
-                            {trainee.avgScore}%
-                          </span>
+                          {trainee.avgScore !== null && trainee.avgScore !== undefined ? (
+                            <span className="font-bold text-slate-900 tabular-nums">
+                              {trainee.avgScore}%
+                            </span>
+                          ) : (
+                            <span className="text-[11px] text-slate-400">No attempts</span>
+                          )}
                         </td>
                         <td className="py-3 px-3 font-mono text-[11px] text-slate-500 whitespace-nowrap">
-                          {trainee.lastActive}
+                          {trainee.lastActive || 'Not provided'}
                         </td>
                         <td className="py-3 px-3 whitespace-nowrap">
                           <span
                             className={`text-[10px] font-semibold px-2 py-0.5 rounded ${
-                              trainee.status === 'On track'
+                              normalizedStatus === 'On Track' || normalizedStatus === 'Completed'
                                 ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                                : trainee.status === 'Needs attention'
+                                : normalizedStatus === 'Needs Attention'
                                 ? 'bg-amber-50 text-amber-700 border border-amber-200'
                                 : 'bg-slate-100 text-slate-600'
                             }`}
                           >
-                            {trainee.status}
+                            {normalizedStatus}
                           </span>
                         </td>
                         <td className="py-3 px-3 text-right whitespace-nowrap">
@@ -393,10 +500,40 @@ export const TrainerTraineesPage: React.FC<TrainerTraineesPageProps> = ({ showTo
                         </td>
                       </tr>
                     );
-                  })}
+                  })
+                  )}
                 </tbody>
               </table>
             </div>
+            {filteredTrainees.length > pageSize && (
+              <div className="px-4 py-3 border-t border-slate-100 flex items-center justify-between text-xs text-slate-600">
+                <span>
+                  Showing {(safePage - 1) * pageSize + 1}–{Math.min(safePage * pageSize, filteredTrainees.length)} of{' '}
+                  {filteredTrainees.length} trainees
+                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={safePage <= 1}
+                    onClick={() => setPage((p) => Math.max(1, p - 1))}
+                    className="px-2.5 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-50 cursor-pointer"
+                  >
+                    Previous
+                  </button>
+                  <span className="font-mono text-[11px]">
+                    Page {safePage} of {totalPages}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={safePage >= totalPages}
+                    onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                    className="px-2.5 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-50 cursor-pointer"
+                  >
+                    Next
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -449,7 +586,7 @@ export const TrainerTraineesPage: React.FC<TrainerTraineesPageProps> = ({ showTo
                     </span>
                   </div>
                   <p className="text-xs text-slate-500 mt-1">
-                    {activeTrainee.designation} · {activeTrainee.division}
+                    {[activeTrainee.designation, activeTrainee.division].filter(Boolean).join(' · ') || 'Not provided'}
                   </p>
                   <p className="text-[11px] text-slate-400 mt-0.5">{activeTrainee.email}</p>
                 </div>
@@ -466,19 +603,21 @@ export const TrainerTraineesPage: React.FC<TrainerTraineesPageProps> = ({ showTo
                 <div>
                   <span className="text-[10px] text-slate-400 block">Avg. Score</span>
                   <span className="text-base font-bold text-slate-900 tabular-nums">
-                    {activeTrainee.avgScore}%
+                    {activeTrainee.avgScore !== null && activeTrainee.avgScore !== undefined
+                      ? `${activeTrainee.avgScore}%`
+                      : 'No attempts'}
                   </span>
                 </div>
                 <div>
                   <span className="text-[10px] text-slate-400 block">Assessments</span>
                   <span className="text-base font-bold text-slate-900 tabular-nums">
-                    {activeTrainee.attemptsCount} attempts
+                    {activeTrainee.attemptsCount ?? 0} attempts
                   </span>
                 </div>
                 <div>
                   <span className="text-[10px] text-slate-400 block">Last Active</span>
                   <span className="text-xs font-mono font-medium text-slate-700 block mt-0.5">
-                    {activeTrainee.lastActive}
+                    {activeTrainee.lastActive || 'Not provided'}
                   </span>
                 </div>
               </div>
@@ -494,7 +633,10 @@ export const TrainerTraineesPage: React.FC<TrainerTraineesPageProps> = ({ showTo
                 <p className="text-xs text-slate-500 mt-0.5">Competency scores evaluated across module quizzes</p>
 
                 <div className="mt-4 space-y-3.5">
-                  {activeTrainee.skillGaps.map((gap) => (
+                  {(!activeTrainee.skillGaps || activeTrainee.skillGaps.length === 0) ? (
+                    <p className="text-xs text-slate-400">No skill-gap diagnostic data available yet.</p>
+                  ) : (
+                  activeTrainee.skillGaps.map((gap) => (
                     <div key={gap.skill} className="space-y-1 text-xs">
                       <div className="flex items-center justify-between">
                         <span className="font-medium text-slate-700">{gap.skill}</span>
@@ -515,23 +657,59 @@ export const TrainerTraineesPage: React.FC<TrainerTraineesPageProps> = ({ showTo
                         />
                       </div>
                     </div>
-                  ))}
+                  ))
+                  )}
                 </div>
               </div>
 
-              {/* Enrolled Course Card */}
-              <div className="bg-white p-5 rounded-2xl border border-slate-200/90 shadow-2xs">
-                <h3 className="text-sm font-bold text-slate-900">Active Course Enrollment</h3>
-                <div className="mt-3 p-3.5 rounded-xl bg-slate-50 border border-slate-200/70 text-xs">
-                  <span className="font-semibold text-slate-900 block">{activeTrainee.enrolledCourseTitle}</span>
-                  <div className="mt-2 flex items-center justify-between text-slate-500">
-                    <span>Syllabus Completed</span>
-                    <span className="font-bold text-slate-800 tabular-nums">{activeTrainee.courseProgress}%</span>
-                  </div>
-                  <div className="w-full bg-slate-200 h-1.5 rounded-full mt-1.5 overflow-hidden">
-                    <div className="bg-blue-600 h-full rounded-full" style={{ width: `${activeTrainee.courseProgress}%` }} />
-                  </div>
-                </div>
+              {/* Enrolled Courses Card */}
+              <div className="bg-white p-5 rounded-2xl border border-slate-200/90 shadow-2xs space-y-3">
+                <h3 className="text-sm font-bold text-slate-900">Active Course Enrollments</h3>
+                {(activeTrainee.enrollments && activeTrainee.enrollments.length > 0
+                  ? activeTrainee.enrollments
+                  : activeTrainee.enrolledCourseTitle
+                  ? [
+                      {
+                        courseId: activeTrainee.enrolledCourseId,
+                        courseTitle: activeTrainee.enrolledCourseTitle,
+                        status: activeTrainee.status,
+                        progress: activeTrainee.courseProgress ?? 0,
+                        enrolledDate: activeTrainee.enrolledDate || '',
+                      },
+                    ]
+                  : []
+                ).length === 0 ? (
+                  <p className="text-xs text-slate-500 py-2">No active course enrollments.</p>
+                ) : (
+                  (activeTrainee.enrollments && activeTrainee.enrollments.length > 0
+                    ? activeTrainee.enrollments
+                    : [
+                        {
+                          courseId: activeTrainee.enrolledCourseId,
+                          courseTitle: activeTrainee.enrolledCourseTitle,
+                          status: activeTrainee.status,
+                          progress: activeTrainee.courseProgress ?? 0,
+                          enrolledDate: activeTrainee.enrolledDate || '',
+                        },
+                      ]
+                  ).map((enr) => (
+                    <div key={enr.courseId} className="p-3.5 rounded-xl bg-slate-50 border border-slate-200/70 text-xs">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-semibold text-slate-900 block">{enr.courseTitle || 'Course'}</span>
+                        {enr.enrolledDate && (
+                          <span className="text-[10px] text-slate-400 font-mono">Enrolled {enr.enrolledDate}</span>
+                        )}
+                      </div>
+                      <div className="mt-2 flex items-center justify-between text-slate-500">
+                        <span>Syllabus Completed</span>
+                        <span className="font-bold text-slate-800 tabular-nums">{enr.progress}%</span>
+                      </div>
+                      <div className="w-full bg-slate-200 h-1.5 rounded-full mt-1.5 overflow-hidden">
+                        <div className="bg-blue-600 h-full rounded-full" style={{ width: `${enr.progress}%` }} />
+                      </div>
+                    </div>
+                  ))
+                )}
               </div>
             </div>
 
@@ -541,7 +719,10 @@ export const TrainerTraineesPage: React.FC<TrainerTraineesPageProps> = ({ showTo
               <div className="bg-white p-5 rounded-2xl border border-slate-200/90 shadow-2xs">
                 <h3 className="text-sm font-bold text-slate-900">Assessment History</h3>
                 <div className="mt-3 divide-y divide-slate-100">
-                  {activeTrainee.attempts.map((att, i) => (
+                  {(!activeTrainee.attempts || activeTrainee.attempts.length === 0) ? (
+                    <p className="text-xs text-slate-500 py-3">No assessment attempts recorded yet.</p>
+                  ) : (
+                  activeTrainee.attempts.map((att, i) => (
                     <div key={i} className="py-2.5 flex items-center justify-between text-xs">
                       <div>
                         <span className="font-semibold text-slate-900 block">{att.assessmentTitle}</span>
@@ -560,7 +741,8 @@ export const TrainerTraineesPage: React.FC<TrainerTraineesPageProps> = ({ showTo
                         </span>
                       </div>
                     </div>
-                  ))}
+                  ))
+                  )}
                 </div>
               </div>
 
@@ -579,16 +761,21 @@ export const TrainerTraineesPage: React.FC<TrainerTraineesPageProps> = ({ showTo
                   <div className="flex justify-end">
                     <button
                       type="submit"
-                      disabled={!trainerNoteText.trim()}
+                      disabled={!trainerNoteText.trim() || isSavingNote}
                       className="px-3 py-1.5 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 disabled:bg-slate-200 disabled:text-slate-400 rounded-xl transition-colors cursor-pointer"
                     >
-                      Record Note
+                      {isSavingNote ? 'Saving...' : 'Record Note'}
                     </button>
                   </div>
                 </form>
 
                 <div className="space-y-3 pt-2 border-t border-slate-100">
-                  {interventionNotes.map((n) => (
+                  {isLoadingNotes ? (
+                    <p className="text-xs text-slate-400 py-2">Loading intervention notes...</p>
+                  ) : interventionNotes.length === 0 ? (
+                    <p className="text-xs text-slate-400 py-2">No intervention notes recorded yet.</p>
+                  ) : (
+                    interventionNotes.map((n) => (
                     <div key={n.id} className="p-3 rounded-xl bg-slate-50 text-xs space-y-1">
                       <div className="flex items-center justify-between text-slate-500 text-[10px]">
                         <span className="font-semibold text-slate-700">{n.author}</span>
@@ -596,7 +783,8 @@ export const TrainerTraineesPage: React.FC<TrainerTraineesPageProps> = ({ showTo
                       </div>
                       <p className="text-slate-700 leading-relaxed text-[11px]">{n.note}</p>
                     </div>
-                  ))}
+                  ))
+                  )}
                 </div>
               </div>
             </div>
@@ -612,7 +800,7 @@ export const TrainerTraineesPage: React.FC<TrainerTraineesPageProps> = ({ showTo
               <div>
                 <h3 className="text-sm font-bold text-slate-900">Send Trainee Reminder</h3>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  To: <strong className="text-slate-800">{selectedTraineeIds.length} selected forecasters</strong>
+                  To: <strong className="text-slate-800">{reminderTargetTrainee?.name || 'Trainee'}</strong>
                 </p>
               </div>
               <button
@@ -707,10 +895,11 @@ export const TrainerTraineesPage: React.FC<TrainerTraineesPageProps> = ({ showTo
                 </button>
                 <button
                   type="submit"
-                  className="px-4 py-2 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-xl shadow-xs transition-colors cursor-pointer flex items-center gap-1.5"
+                  disabled={isSendingReminder}
+                  className="px-4 py-2 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-60 rounded-xl shadow-xs transition-colors cursor-pointer flex items-center gap-1.5"
                 >
                   <Send className="w-3.5 h-3.5" />
-                  <span>Send reminder</span>
+                  <span>{isSendingReminder ? 'Sending...' : 'Send reminder'}</span>
                 </button>
               </div>
             </form>

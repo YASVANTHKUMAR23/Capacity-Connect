@@ -199,13 +199,42 @@ export const trainerApi = {
     return res.data || [];
   },
 
+  async getTraineeNotes(traineeId: string): Promise<
+    { id: string; note: string; courseId?: string | null; courseTitle?: string | null; author: string; date: string; createdAt: string }[]
+  > {
+    const res = await authFetch<
+      { id: string; note: string; courseId?: string | null; courseTitle?: string | null; author: string; date: string; createdAt: string }[]
+    >(`/trainer/trainees/${traineeId}/notes`);
+    return res.data || [];
+  },
+
+  async addTraineeNote(
+    traineeId: string,
+    note: string,
+    courseId?: string,
+  ): Promise<{ id: string; note: string; courseId?: string | null; courseTitle?: string | null; author: string; date: string; createdAt: string }> {
+    const res = await authFetch<{
+      id: string;
+      note: string;
+      courseId?: string | null;
+      courseTitle?: string | null;
+      author: string;
+      date: string;
+      createdAt: string;
+    }>(`/trainer/trainees/${traineeId}/notes`, {
+      method: 'POST',
+      body: JSON.stringify({ note, courseId }),
+    });
+    return res.data!;
+  },
+
   async sendReminder(
     traineeIds: string[],
     subject: string,
     message: string,
     channels: { email: boolean; inApp: boolean },
-  ): Promise<{ success: boolean; sentToCount: number }> {
-    const res = await authFetch<{ success: boolean; sentToCount: number }>('/trainer/trainees/remind', {
+  ): Promise<{ success: boolean; sentToCount: number; emailSentCount?: number }> {
+    const res = await authFetch<{ success: boolean; sentToCount: number; emailSentCount?: number }>('/trainer/trainees/remind', {
       method: 'POST',
       body: JSON.stringify({ traineeIds, subject, message, channels }),
     });

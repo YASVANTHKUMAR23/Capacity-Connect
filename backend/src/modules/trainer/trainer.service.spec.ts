@@ -54,6 +54,23 @@ describe('TrainerService - Courses', () => {
       learningMaterial: {
         findMany: jest.fn(),
       },
+      courseEnrollment: {
+        findFirst: jest.fn(),
+        findMany: jest.fn(),
+      },
+      user: {
+        findMany: jest.fn(),
+      },
+      notification: {
+        create: jest.fn(),
+      },
+      notificationRecipient: {
+        createMany: jest.fn(),
+      },
+      interventionNote: {
+        findMany: jest.fn(),
+        create: jest.fn(),
+      },
       $transaction: jest.fn((ops: any[]) => Promise.all(ops)),
     };
 
@@ -64,7 +81,11 @@ describe('TrainerService - Courses', () => {
     events = { emit: jest.fn() };
     redis = { cleanupByPrefix: jest.fn().mockResolvedValue(undefined) };
 
-    service = new TrainerService(prisma, r2Storage, redis, events);
+    const emailService = {
+      sendReminderEmail: jest.fn().mockResolvedValue({ sent: true, providerConfigured: true }),
+    };
+
+    service = new TrainerService(prisma, r2Storage, redis, events, emailService as any);
   });
 
   it('creates a draft course with rating=0 and does not emit course.published', async () => {
@@ -147,5 +168,128 @@ describe('TrainerService - Courses', () => {
     prisma.lessonProgress.count.mockResolvedValue(2);
 
     await expect(service.deleteLesson('trainer-1', 'les-1')).rejects.toThrow(BadRequestException);
+  });
+
+  it('returns empty trainees array when trainer has no courses (no fallback)', async () => {
+    prisma.courseTrainer.findMany.mockResolvedValue([]);
+    prisma.course.findMany.mockResolvedValue([]);
+
+    const result = await service.getTrainees('trainer-empty');
+    expect(result).toEqual([]);
+    expect(prisma.user.findMany).not.toHaveBeenCalled();
+  });
+
+  it('maps trainee with null avgScore when no attempts and preserves multi-enrollments', async () => {
+    prisma.courseTrainer.findMany.mockResolvedValue([{ courseId: 'c1' }, { courseId: 'c2' }]);
+    prisma.course.findMany.mockResolvedValue([]);
+    prisma.user.findMany.mockResolvedValue([
+      {
+        id: 't1',
+        fullName: 'Asha Rao',
+        email: 'asha@imd.gov.in',
+        lastLoginAt: null,
+        profile: null,
+        traineeProfile: null,
+        enrollments: [
+          {
+            courseId: 'c1',
+            status: 'IN_PROGRESS',
+            completionPercentage: 50,
+            enrolledAt: new Date('2026-11-01T00:00:00Z'),
+            course: { title: 'Course One', modules: [{ id: 'm1' }] },
+          },
+          {
+            courseId: 'c2',
+            status: 'COMPLETED',
+            completionPercentage: 100,
+            enrolledAt: new Date('2026-10-01T00:00:00Z'),
+            course: { title: 'Course Two', modules: [{ id: 'm2' }] },
+          },
+        ],
+        assessmentAttempts: [],
+      },
+    ]);
+
+    const result = await service.getTrainees('trainer-1');
+    expect(result).toHaveLength(1);
+    expect(result[0].avgScore).toBeNull();
+    expect(result[0].division).toBeNull();
+    expect(result[0].lastActive).toBeNull();
+    expect(result[0].enrollments).toHaveLength(2);
+    expect(result[0].initials).toBe('AR');
+  });
+
+  it('rejects sendReminder for trainee not enrolled in trainer courses', async () => {
+    prisma.courseTrainer.findMany.mockResolvedValue([{ courseId: 'c1' }]);
+    prisma.course.findMany.mockResolvedValue([]);
+    prisma.courseEnrollment.findMany.mockResolvedValue([]);
+
+    await expect(
+      service.sendReminder('trainer-1', {
+        traineeIds: ['unrelated-trainee'],
+        subject: 'Hello',
+        message: 'Check course',
+        channels: { email: true, inApp: true },
+      }),
+    ).rejects.toThrow(ForbiddenException);
+  });
+
+  it('persists and reads trainee intervention notes only for authorized trainer', async () => {
+    prisma.courseTrainer.findMany.mockResolvedValue([{ courseId: 'c1' }]);
+    prisma.course.findMany.mockResolvedValue([]);
+    prisma.courseEnrollment.findFirst.mockResolvedValue({ id: 'enr-1' });
+    prisma.interventionNote.create.mockResolvedValue({
+      id: 'note-1',
+      note: 'Reviewed module 1',
+      courseId: 'c1',
+      course: { id: 'c1', title: 'Course One' },
+      trainer: { fullName: 'Dr. Trainer' },
+      createdAt: new Date('2026-12-05T00:00:00Z'),
+    });
+
+    const created = await service.addTraineeNote('trainer-1', 't1', 'Reviewed module 1', 'c1');
+    expect(created.id).toBe('note-1');
+    expect(created.note).toBe('Reviewed module 1');
+    expect(created.author).toBe('Dr. Trainer');
+  });
+
+  it('computes enrollmentDistribution and excludes DROPPED enrollments in getCourses', async () => {
+    prisma.courseTrainer.findMany.mockResolvedValue([{ courseId: 'c1' }]);
+    prisma.course.findMany.mockResolvedValue([
+      {
+        id: 'c1',
+        code: 'MET-1',
+        title: 'Course 1',
+        description: 'Desc',
+        imageUrl: null,
+        level: CourseLevel.INTERMEDIATE,
+        language: 'English',
+        duration: '4 weeks',
+        learningObjectives: [],
+        tags: [],
+        status: CourseStatus.ACTIVE,
+        updatedAt: new Date('2026-12-05T00:00:00Z'),
+        category: { name: 'Synoptic' },
+        modules: [],
+        enrollments: [
+          { id: 'e1', status: 'COMPLETED', completionPercentage: 100 },
+          { id: 'e2', status: 'IN_PROGRESS', completionPercentage: 50 },
+          { id: 'e3', status: 'ENROLLED', completionPercentage: 0 },
+          { id: 'e4', status: 'DROPPED', completionPercentage: 10 },
+        ],
+        reviews: [],
+      },
+    ]);
+    prisma.learningMaterial.findMany.mockResolvedValue([]);
+
+    const courses = await service.getCourses('trainer-1');
+    expect(courses[0].enrolled).toBe(3);
+    expect(courses[0].completed).toBe(1);
+    expect(courses[0].avgProgress).toBe(50);
+    expect(courses[0].enrollmentDistribution).toEqual({
+      completed: 1,
+      inProgress: 1,
+      notStarted: 1,
+    });
   });
 });

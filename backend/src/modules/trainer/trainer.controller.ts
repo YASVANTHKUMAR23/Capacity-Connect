@@ -310,6 +310,29 @@ export class TrainerController {
     };
   }
 
+  @Get('trainees/:id/notes')
+  async getTraineeNotes(
+    @CurrentUser('userId') trainerId: string,
+    @Param('id') traineeId: string,
+  ) {
+    return {
+      success: true,
+      data: await this.trainerService.getTraineeNotes(trainerId, traineeId),
+    };
+  }
+
+  @Post('trainees/:id/notes')
+  async addTraineeNote(
+    @CurrentUser('userId') trainerId: string,
+    @Param('id') traineeId: string,
+    @Body() body: { note: string; courseId?: string },
+  ) {
+    return {
+      success: true,
+      data: await this.trainerService.addTraineeNote(trainerId, traineeId, body.note, body.courseId),
+    };
+  }
+
   @Post('trainees/remind')
   async sendReminder(
     @CurrentUser('userId') trainerId: string,

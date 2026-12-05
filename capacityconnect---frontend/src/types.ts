@@ -47,7 +47,14 @@ export interface TrainerCourse {
   enrolled: number;
   completed: number;
   completionRate: number;
+  avgProgress?: number;
+  enrollmentDistribution?: {
+    completed: number;
+    inProgress: number;
+    notStarted: number;
+  };
   rating: number;
+  ratingCount?: number;
   status: 'Active' | 'Draft' | 'Inactive' | 'Archived';
   lastUpdated: string;
   description: string;
@@ -219,10 +226,20 @@ export interface TrainerTrainee {
   enrolledCourseId: string;
   enrolledCourseTitle: string;
   courseProgress: number;
-  avgScore: number;
+  avgScore: number | null;
   attemptsCount: number;
-  lastActive: string;
-  status: 'On track' | 'Needs attention' | 'Inactive';
+  lastActive: string | null;
+  phone?: string | null;
+  station?: string | null;
+  enrolledDate?: string | null;
+  enrollments?: {
+    courseId: string;
+    courseTitle: string | null;
+    status: string;
+    progress: number;
+    enrolledDate: string;
+  }[];
+  status: 'On track' | 'On Track' | 'Needs attention' | 'Needs Attention' | 'Completed' | 'Inactive';
   skillGaps: { skill: string; score: number }[];
   attempts: {
     assessmentTitle: string;

@@ -153,6 +153,8 @@ model User {
   enrollments            CourseEnrollment[]
   lessonProgress         LessonProgress[]
   savedCourses           SavedCourse[]
+  trainerNotes           InterventionNote[] @relation("TrainerInterventionNotes")
+  traineeNotes           InterventionNote[] @relation("TraineeInterventionNotes")
   studyActivities        StudyActivity[]
   authoredAssessments    Assessment[]            @relation("AssessmentAuthor")
   assessmentAttempts     AssessmentAttempt[]
@@ -421,6 +423,7 @@ model Course {
   competencies CourseCompetency[]
   materials    LearningMaterial[]
   savedBy      SavedCourse[]
+  interventionNotes InterventionNote[]
 
   @@index([categoryId])
   @@index([authorId])
@@ -532,6 +535,24 @@ model SavedCourse {
   @@index([userId])
   @@index([courseId])
   @@map("saved_courses")
+}
+
+model InterventionNote {
+  id        String   @id @default(uuid()) @db.Uuid
+  trainerId String   @db.Uuid
+  traineeId String   @db.Uuid
+  courseId  String?  @db.Uuid
+  note      String
+  createdAt DateTime @default(now()) @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @db.Timestamptz(6)
+
+  trainer User    @relation("TrainerInterventionNotes", fields: [trainerId], references: [id], onDelete: Cascade)
+  trainee User    @relation("TraineeInterventionNotes", fields: [traineeId], references: [id], onDelete: Cascade)
+  course  Course? @relation(fields: [courseId], references: [id], onDelete: SetNull)
+
+  @@index([trainerId, traineeId])
+  @@index([traineeId])
+  @@map("intervention_notes")
 }
 
 model StudyActivity {

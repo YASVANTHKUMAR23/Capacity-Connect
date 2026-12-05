@@ -691,121 +691,161 @@ export const TrainerCoursesPage: React.FC<TrainerCoursesPageProps> = ({ showToas
             </div>
 
             {/* Right 1 Col: Donut Completion & Enrolled Trainees */}
-            <div className="space-y-6">
-              {/* Donut Card (matching t04) */}
-              <div className="bg-white p-5 rounded-2xl border border-slate-200/90 shadow-2xs space-y-4">
-                <h3 className="text-sm font-bold text-slate-900">Trainee Progress Breakdown</h3>
+            {(() => {
+              const totalEnrolled = selectedCourse.enrolled ?? 0;
+              const dist = selectedCourse.enrollmentDistribution ?? {
+                completed: selectedCourse.completed ?? 0,
+                inProgress: Math.max(0, totalEnrolled - (selectedCourse.completed ?? 0)),
+                notStarted: 0,
+              };
+              const completedPct = totalEnrolled > 0 ? Math.round((dist.completed / totalEnrolled) * 100) : 0;
+              const inProgressPct = totalEnrolled > 0 ? Math.round((dist.inProgress / totalEnrolled) * 100) : 0;
+              const notStartedPct = totalEnrolled > 0 ? Math.max(0, 100 - completedPct - inProgressPct) : 0;
 
-                {/* Donut Chart representation */}
-                <div className="flex items-center justify-center py-2">
-                  <div className="relative w-36 h-36 flex items-center justify-center">
-                    <svg className="w-full h-full transform -rotate-90" viewBox="0 0 36 36">
-                      <circle
-                        cx="18"
-                        cy="18"
-                        r="15.915"
-                        fill="transparent"
-                        stroke="#f1f5f9"
-                        strokeWidth="3.5"
-                      />
-                      <circle
-                        cx="18"
-                        cy="18"
-                        r="15.915"
-                        fill="transparent"
-                        stroke="#10b981"
-                        strokeWidth="3.5"
-                        strokeDasharray="38, 100"
-                        strokeDashoffset="0"
-                      />
-                      <circle
-                        cx="18"
-                        cy="18"
-                        r="15.915"
-                        fill="transparent"
-                        stroke="#3b82f6"
-                        strokeWidth="3.5"
-                        strokeDasharray="46, 100"
-                        strokeDashoffset="-38"
-                      />
-                      <circle
-                        cx="18"
-                        cy="18"
-                        r="15.915"
-                        fill="transparent"
-                        stroke="#cbd5e1"
-                        strokeWidth="3.5"
-                        strokeDasharray="16, 100"
-                        strokeDashoffset="-84"
-                      />
-                    </svg>
-                    <div className="absolute text-center">
-                      <span className="text-2xl font-bold text-slate-900 tabular-nums">
-                        {selectedCourse.completionRate ?? 0}%
-                      </span>
-                      <span className="text-[10px] text-slate-500 block">Completed</span>
-                    </div>
-                  </div>
-                </div>
+              const courseTrainees = trainees
+                .map((t) => {
+                  const match = t.enrollments?.find((e) => e.courseId === selectedCourse.id);
+                  if (!match && t.enrolledCourseId !== selectedCourse.id) return null;
+                  return {
+                    ...t,
+                    specificProgress: match ? match.progress : t.courseProgress,
+                  };
+                })
+                .filter(Boolean) as (typeof trainees[number] & { specificProgress: number })[];
 
-                <div className="space-y-2 text-xs pt-2 border-t border-slate-100">
-                  <div className="flex items-center justify-between">
-                    <span className="flex items-center gap-1.5 text-slate-600">
-                      <span className="w-2.5 h-2.5 rounded-xs bg-emerald-500" />
-                      Completed ({selectedCourse.completed ?? 0})
-                    </span>
-                    <span className="font-bold text-slate-900 tabular-nums">
-                      {selectedCourse.completionRate ?? 0}%
-                    </span>
-                  </div>
-                  <div className="flex items-center justify-between">
-                    <span className="flex items-center gap-1.5 text-slate-600">
-                      <span className="w-2.5 h-2.5 rounded-xs bg-blue-500" />
-                      In Progress ({Math.max(0, (selectedCourse.enrolled ?? 0) - (selectedCourse.completed ?? 0))})
-                    </span>
-                    <span className="font-bold text-slate-900 tabular-nums">
-                      {selectedCourse.enrolled > 0 ? Math.max(0, 100 - (selectedCourse.completionRate ?? 0)) : 0}%
-                    </span>
-                  </div>
-                  <div className="flex items-center justify-between">
-                    <span className="flex items-center gap-1.5 text-slate-600">
-                      <span className="w-2.5 h-2.5 rounded-xs bg-slate-300" />
-                      Total Enrolled ({selectedCourse.enrolled ?? 0})
-                    </span>
-                    <span className="font-bold text-slate-900 tabular-nums">
-                      {selectedCourse.completionRate !== undefined && selectedCourse.completionRate !== null ? `${selectedCourse.completionRate}%` : '—'}
-                    </span>
-                  </div>
-                </div>
-              </div>
+              return (
+                <div className="space-y-6">
+                  {/* Donut Card */}
+                  <div className="bg-white p-5 rounded-2xl border border-slate-200/90 shadow-2xs space-y-4">
+                    <h3 className="text-sm font-bold text-slate-900">Trainee Progress Breakdown</h3>
 
-              {/* Enrolled Trainees List - naturally expanded on desktop without inner scrollbar */}
-              <div className="bg-white p-5 rounded-2xl border border-slate-200/90 shadow-2xs space-y-3">
-                <div className="flex items-center justify-between pb-2 border-b border-slate-100">
-                  <h3 className="text-sm font-bold text-slate-900">Enrolled Trainees</h3>
-                  <span className="text-xs text-slate-500 tabular-nums">{trainees.length} forecasters</span>
-                </div>
-
-                <div className="divide-y divide-slate-100">
-                  {trainees.map((t) => (
-                    <div key={t.id} className="py-2.5 flex items-center justify-between text-xs">
-                      <div className="flex items-center gap-2">
-                        <div
-                          className={`w-7 h-7 rounded-lg ${t.avatarBg} flex items-center justify-center font-bold text-[10px]`}
-                        >
-                          {t.initials}
-                        </div>
-                        <div>
-                          <p className="font-semibold text-slate-900">{t.name}</p>
-                          <p className="text-[10px] text-slate-500">{t.division.split(',')[1] || t.division}</p>
-                        </div>
+                    {totalEnrolled === 0 ? (
+                      <div className="py-8 text-center text-xs text-slate-500">
+                        No trainees enrolled in this course yet.
                       </div>
-                      <span className="font-mono text-slate-700 tabular-nums">{t.courseProgress}%</span>
+                    ) : (
+                      <>
+                        <div className="flex items-center justify-center py-2">
+                          <div className="relative w-36 h-36 flex items-center justify-center">
+                            <svg className="w-full h-full transform -rotate-90" viewBox="0 0 36 36">
+                              <circle
+                                cx="18"
+                                cy="18"
+                                r="15.915"
+                                fill="transparent"
+                                stroke="#f1f5f9"
+                                strokeWidth="3.5"
+                              />
+                              {completedPct > 0 && (
+                                <circle
+                                  cx="18"
+                                  cy="18"
+                                  r="15.915"
+                                  fill="transparent"
+                                  stroke="#10b981"
+                                  strokeWidth="3.5"
+                                  strokeDasharray={`${completedPct}, 100`}
+                                  strokeDashoffset="0"
+                                />
+                              )}
+                              {inProgressPct > 0 && (
+                                <circle
+                                  cx="18"
+                                  cy="18"
+                                  r="15.915"
+                                  fill="transparent"
+                                  stroke="#3b82f6"
+                                  strokeWidth="3.5"
+                                  strokeDasharray={`${inProgressPct}, 100`}
+                                  strokeDashoffset={`${-completedPct}`}
+                                />
+                              )}
+                              {notStartedPct > 0 && (
+                                <circle
+                                  cx="18"
+                                  cy="18"
+                                  r="15.915"
+                                  fill="transparent"
+                                  stroke="#cbd5e1"
+                                  strokeWidth="3.5"
+                                  strokeDasharray={`${notStartedPct}, 100`}
+                                  strokeDashoffset={`${-(completedPct + inProgressPct)}`}
+                                />
+                              )}
+                            </svg>
+                            <div className="absolute text-center">
+                              <span className="text-2xl font-bold text-slate-900 tabular-nums">
+                                {completedPct}%
+                              </span>
+                              <span className="text-[10px] text-slate-500 block">Completed</span>
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="space-y-2 text-xs pt-2 border-t border-slate-100">
+                          <div className="flex items-center justify-between">
+                            <span className="flex items-center gap-1.5 text-slate-600">
+                              <span className="w-2.5 h-2.5 rounded-xs bg-emerald-500" />
+                              Completed ({dist.completed})
+                            </span>
+                            <span className="font-bold text-slate-900 tabular-nums">{completedPct}%</span>
+                          </div>
+                          <div className="flex items-center justify-between">
+                            <span className="flex items-center gap-1.5 text-slate-600">
+                              <span className="w-2.5 h-2.5 rounded-xs bg-blue-500" />
+                              In Progress ({dist.inProgress})
+                            </span>
+                            <span className="font-bold text-slate-900 tabular-nums">{inProgressPct}%</span>
+                          </div>
+                          <div className="flex items-center justify-between">
+                            <span className="flex items-center gap-1.5 text-slate-600">
+                              <span className="w-2.5 h-2.5 rounded-xs bg-slate-300" />
+                              Not Started ({dist.notStarted})
+                            </span>
+                            <span className="font-bold text-slate-900 tabular-nums">{notStartedPct}%</span>
+                          </div>
+                        </div>
+                      </>
+                    )}
+                  </div>
+
+                  {/* Course-specific Enrolled Trainees List */}
+                  <div className="bg-white p-5 rounded-2xl border border-slate-200/90 shadow-2xs space-y-3">
+                    <div className="flex items-center justify-between pb-2 border-b border-slate-100">
+                      <h3 className="text-sm font-bold text-slate-900">Enrolled Trainees</h3>
+                      <span className="text-xs text-slate-500 tabular-nums">{courseTrainees.length} forecasters</span>
                     </div>
-                  ))}
+
+                    {courseTrainees.length === 0 ? (
+                      <p className="text-xs text-slate-500 py-4 text-center">
+                        No trainees are currently enrolled in this course.
+                      </p>
+                    ) : (
+                      <div className="divide-y divide-slate-100">
+                        {courseTrainees.map((t) => (
+                          <div key={t.id} className="py-2.5 flex items-center justify-between text-xs">
+                            <div className="flex items-center gap-2">
+                              <div
+                                className={`w-7 h-7 rounded-lg ${t.avatarBg} flex items-center justify-center font-bold text-[10px]`}
+                              >
+                                {t.initials}
+                              </div>
+                              <div>
+                                <p className="font-semibold text-slate-900">{t.name}</p>
+                                <p className="text-[10px] text-slate-500">
+                                  {(t.division || 'Not provided').split(',')[1] || t.division || 'Not provided'}
+                                </p>
+                              </div>
+                            </div>
+                            <span className="font-mono text-slate-700 tabular-nums">{t.specificProgress}%</span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
                 </div>
-              </div>
-            </div>
+              );
+            })()}
           </div>
         </div>
       )}

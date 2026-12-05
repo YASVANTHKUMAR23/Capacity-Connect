@@ -4,6 +4,7 @@ import {
   BadRequestException,
   ForbiddenException,
   ConflictException,
+  Optional,
 } from '@nestjs/common';
 import { createHash } from 'crypto';
 import { createReadStream, promises as fsPromises } from 'fs';
@@ -11,6 +12,7 @@ import { join } from 'path';
 import { PrismaService } from '../../database/prisma.service';
 import { R2StorageService } from '../../storage/r2-storage.service';
 import { EventsService } from '../events/events.service';
+import { EmailService } from '../email/email.service';
 import { RedisService } from '../redis/redis.service';
 import {
   AssessmentStatus,
@@ -36,6 +38,7 @@ export class TrainerService {
     private readonly r2Storage: R2StorageService,
     private readonly redis: RedisService,
     private readonly events: EventsService,
+    @Optional() private readonly emailService?: EmailService,
   ) {}
 
   // Resolve trainer's courses or all courses if trainer has no specific courses yet
@@ -210,6 +213,10 @@ export class TrainerService {
     const reviews = Array.isArray(c.reviews) ? c.reviews : [];
     const enrolled = eligibleEnrollments.length;
     const completed = eligibleEnrollments.filter((e: any) => e.status === 'COMPLETED').length;
+    const inProgress = eligibleEnrollments.filter(
+      (e: any) => e.status !== 'COMPLETED' && (Number(e.completionPercentage) || 0) > 0,
+    ).length;
+    const notStarted = Math.max(0, enrolled - completed - inProgress);
     const completionRate = enrolled > 0 ? Math.round((completed / enrolled) * 100) : 0;
     const avgProgress =
       enrolled > 0
@@ -235,6 +242,7 @@ export class TrainerService {
       completed,
       completionRate,
       avgProgress,
+      enrollmentDistribution: { completed, inProgress, notStarted },
       rating: avgRating,
       ratingCount,
       status: this.mapPrismaStatusToFrontend(c.status),
@@ -376,91 +384,7 @@ export class TrainerService {
       orderBy: { createdAt: 'asc' },
     });
 
-    return courses.map((c) => {
-      const enrolled = c.enrollments.length;
-      const completed = c.enrollments.filter((e) => e.status === 'COMPLETED').length;
-      const completionRate = enrolled > 0 ? Math.round((completed / enrolled) * 100) : 0;
-      const avgRating =
-        c.reviews.length > 0
-          ? Number((c.reviews.reduce((s, r) => s + r.rating, 0) / c.reviews.length).toFixed(1))
-          : 0;
-
-      return {
-        id: c.id,
-        code: c.code,
-        title: c.title,
-        category: c.category?.name || 'General Meteorology',
-        enrolled,
-        completed,
-        completionRate,
-        rating: avgRating,
-        status:
-          c.status === CourseStatus.ACTIVE
-            ? 'Active'
-            : c.status === CourseStatus.INACTIVE
-            ? 'Inactive'
-            : c.status === CourseStatus.ARCHIVED
-            ? 'Archived'
-            : 'Draft',
-        lastUpdated: c.updatedAt.toISOString().split('T')[0],
-        description: c.description || '',
-        thumbnailUrl: c.imageUrl || null,
-        imageUrl: c.imageUrl || null,
-        level: c.level || 'Intermediate',
-        duration: c.duration || '4 Weeks',
-        modulesCount: c.modules.length,
-        modules: c.modules.map((m) => ({
-          id: m.id,
-          title: m.title,
-          description: m.description || '',
-          duration: `${m.durationMinutes || 120} mins`,
-          status: 'Published',
-          lessons: m.lessons.map((l) => {
-            let parsedMeta: any = null;
-            if (l.description && l.description.startsWith('{')) {
-              try { parsedMeta = JSON.parse(l.description); } catch (e) {}
-            }
-            return {
-              id: l.id,
-              title: l.title,
-              type: l.contentType ? l.contentType.toLowerCase() : 'video',
-              duration: `${l.durationMinutes || 30} mins`,
-              completedCount: completed,
-              contentBody: parsedMeta ? parsedMeta.text : l.description || '',
-              contentHeading: parsedMeta?.heading || l.title,
-              blocks: parsedMeta?.blocks,
-              keyTakeaways: parsedMeta?.takeaways,
-              takeawaysItems: parsedMeta?.takeawaysItems,
-              takeawayCards: parsedMeta?.takeawayCards,
-              quizConfig: parsedMeta?.quizConfig,
-              resources: (() => {
-                const dbMats = courseMaterials.filter(
-                  (mat) =>
-                    mat.courseId === c.id &&
-                    mat.moduleId === m.id &&
-                    (!mat.topicTitle || mat.topicTitle === l.title || l.sequenceNumber === 1),
-                );
-                return dbMats.map((mat) => {
-                  const fmt = (mat.fileFormat || 'pdf').toLowerCase();
-                  return {
-                    id: mat.id,
-                    name: mat.fileName || mat.title,
-                    type: fmt.includes('ppt') ? 'ppt' : fmt.includes('xls') ? 'xls' : fmt.includes('mp4') || fmt.includes('video') ? 'mp4' : fmt.includes('doc') ? 'doc' : 'pdf',
-                    size: mat.fileSize || '0 KB',
-                    url: mat.fileUrl,
-                  };
-                });
-              })(),
-              videoUrl: parsedMeta?.videoUrl || l.contentUrl,
-              presentationUrl: parsedMeta?.presentationUrl || l.contentUrl,
-              presentationFileName: parsedMeta?.presentationFileName,
-              documentUrl: parsedMeta?.documentUrl || l.contentUrl,
-              documentFileName: parsedMeta?.documentFileName,
-            };
-          }),
-        })),
-      };
-    });
+    return courses.map((c) => this.formatCourseResponse(c, courseMaterials));
   }
 
   async createCourse(trainerId: string, data: any, _role?: string) {
@@ -2152,79 +2076,172 @@ export class TrainerService {
 
   async getTrainees(trainerId: string) {
     const courseIds = await this.getTrainerCourseIds(trainerId);
+    if (courseIds.length === 0) return [];
 
     const trainees = await this.prisma.user.findMany({
       where: {
         role: Role.TRAINEE,
         enrollments: {
-          some: { courseId: { in: courseIds } },
+          some: { courseId: { in: courseIds }, status: { not: 'DROPPED' } },
         },
       },
       include: {
         profile: { include: { division: true } },
         traineeProfile: true,
         enrollments: {
-          where: { courseId: { in: courseIds } },
-          include: { course: true },
+          where: { courseId: { in: courseIds }, status: { not: 'DROPPED' } },
+          include: {
+            course: {
+              include: {
+                modules: { select: { id: true } },
+              },
+            },
+          },
         },
         assessmentAttempts: {
+          where: { assessment: { courseId: { in: courseIds } } },
           include: { assessment: true },
         },
       },
     });
 
-    if (courseIds.length === 0) return [];
-    let targetTrainees = trainees;
-    if (false && targetTrainees.length === 0) {
-      targetTrainees = await this.prisma.user.findMany({
-        where: { role: Role.TRAINEE },
-        include: {
-          profile: { include: { division: true } },
-          traineeProfile: true,
-          enrollments: { include: { course: true } },
-          assessmentAttempts: { include: { assessment: true } },
-        },
-        take: 50,
-      });
-    }
-
-    return targetTrainees.map((t) => {
+    return trainees.map((t) => {
       const activeEnrollment = t.enrollments[0];
       const courseTitle = activeEnrollment?.course?.title || null;
-      const progress = activeEnrollment?.completionPercentage || 0;
+      const progress = Math.min(100, Math.max(0, activeEnrollment?.completionPercentage || 0));
       const status =
-        progress >= 100
+        progress >= 100 || activeEnrollment?.status === 'COMPLETED'
           ? 'Completed'
           : progress < 40 && activeEnrollment?.status === 'IN_PROGRESS'
-          ? 'At-Risk'
+          ? 'Needs Attention'
           : 'On Track';
 
-      const scores = t.assessmentAttempts.map((a) => a.score).filter((s) => s != null);
+      const scores = t.assessmentAttempts.map((a) => a.score).filter((s): s is number => s != null);
       const avgScore = scores.length > 0 ? Math.round(scores.reduce((a, b) => a + b, 0) / scores.length) : null;
+      const totalModules = activeEnrollment?.course?.modules?.length ?? 0;
 
       return {
         id: t.id,
         name: t.fullName,
+        initials:
+          (t.fullName || 'TR')
+            .split(/\s+/)
+            .filter(Boolean)
+            .slice(0, 2)
+            .map((w) => w[0]?.toUpperCase() || '')
+            .join('') || 'TR',
+        avatarBg: 'bg-blue-100 text-blue-700',
         avatar: t.profile?.avatarUrl || null,
         email: t.email,
         phone: t.profile?.phone || null,
         division: t.profile?.division?.name || null,
         station: t.traineeProfile?.stationOffice || null,
         course: courseTitle,
-        batch: 'Batch 2026-A',
+        enrolledCourseId: activeEnrollment?.courseId || null,
+        enrolledCourseTitle: courseTitle,
+        enrollments: t.enrollments.map((e) => ({
+          courseId: e.courseId,
+          courseTitle: e.course?.title || null,
+          status: e.status,
+          progress: Math.min(100, Math.max(0, e.completionPercentage || 0)),
+          enrolledDate: e.enrolledAt.toISOString().split('T')[0],
+        })),
         enrolledDate: activeEnrollment ? activeEnrollment.enrolledAt.toISOString().split('T')[0] : null,
         progress,
+        courseProgress: progress,
         quizAverage: avgScore,
-        attendanceRate: 94,
+        avgScore,
         status,
         lastActive: t.lastLoginAt ? t.lastLoginAt.toISOString().split('T')[0] : null,
-        modulesCompleted: Math.round((progress / 100) * 4),
-        totalModules: 4,
+        totalModules,
         assessmentsCompleted: t.assessmentAttempts.length,
-        totalAssessments: 4,
-        notes: `Operational meteorologist assigned to ${t.profile?.division?.name || 'IMD Division'}.`,
+        attemptsCount: t.assessmentAttempts.length,
+        attempts: t.assessmentAttempts.map((a) => ({
+          assessmentTitle: a.assessment?.title || 'Assessment',
+          date: a.submittedAt ? a.submittedAt.toISOString().split('T')[0] : null,
+          score: a.score,
+          status: a.passed ? 'Passed' : 'Failed',
+        })),
       };
     });
+  }
+
+  async getTraineeNotes(trainerId: string, traineeId: string) {
+    const courseIds = await this.getTrainerCourseIds(trainerId);
+    const enrollment = await this.prisma.courseEnrollment.findFirst({
+      where: {
+        courseId: { in: courseIds },
+        userId: traineeId,
+        status: { not: 'DROPPED' },
+      },
+      select: { id: true },
+    });
+    if (!enrollment) {
+      throw new ForbiddenException('You are not authorized to view intervention notes for this trainee.');
+    }
+
+    const notes = await (this.prisma as any).interventionNote.findMany({
+      where: { trainerId, traineeId },
+      include: {
+        trainer: { select: { fullName: true } },
+        course: { select: { id: true, title: true } },
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+
+    return notes.map((n: any) => ({
+      id: n.id,
+      note: n.note,
+      courseId: n.courseId,
+      courseTitle: n.course?.title || null,
+      author: n.trainer?.fullName || 'Trainer',
+      date: n.createdAt.toISOString().split('T')[0],
+      createdAt: n.createdAt.toISOString(),
+    }));
+  }
+
+  async addTraineeNote(trainerId: string, traineeId: string, note: string, courseId?: string) {
+    if (!note || !note.trim()) {
+      throw new BadRequestException('Intervention note content is required.');
+    }
+    const courseIds = await this.getTrainerCourseIds(trainerId);
+    if (courseId && !courseIds.includes(courseId)) {
+      throw new ForbiddenException('You are not authorized for the selected course.');
+    }
+    const enrollment = await this.prisma.courseEnrollment.findFirst({
+      where: {
+        courseId: courseId ? courseId : { in: courseIds },
+        userId: traineeId,
+        status: { not: 'DROPPED' },
+      },
+      select: { id: true },
+    });
+    if (!enrollment) {
+      throw new ForbiddenException('You are not authorized to add intervention notes for this trainee.');
+    }
+
+    const created = await (this.prisma as any).interventionNote.create({
+      data: {
+        trainerId,
+        traineeId,
+        courseId: courseId || null,
+        note: note.trim(),
+      },
+      include: {
+        trainer: { select: { fullName: true } },
+        course: { select: { id: true, title: true } },
+      },
+    });
+
+    return {
+      id: created.id,
+      note: created.note,
+      courseId: created.courseId,
+      courseTitle: created.course?.title || null,
+      author: created.trainer?.fullName || 'Trainer',
+      date: created.createdAt.toISOString().split('T')[0],
+      createdAt: created.createdAt.toISOString(),
+    };
   }
 
   async sendReminder(
@@ -2269,6 +2286,21 @@ export class TrainerService {
     return {
       success: true,
       sentToCount: data.traineeIds.length,
+      emailSentCount: await (async () => {
+        if (!data.channels.email || !this.emailService) return 0;
+        const recipients = await this.prisma.user.findMany({
+          where: { id: { in: data.traineeIds } },
+          select: { email: true },
+        });
+        let sent = 0;
+        for (const r of recipients) {
+          if (r.email) {
+            const res = await this.emailService.sendReminderEmail(r.email, data.subject, data.message);
+            if (res.sent) sent++;
+          }
+        }
+        return sent;
+      })(),
       channels: data.channels,
     };
   }
