@@ -20,6 +20,8 @@ import {
   X,
   Layers,
   Sparkles,
+  RefreshCw,
+  Archive,
 } from 'lucide-react';
 import { useTrainerData } from '../../context/TrainerDataContext';
 import { TrainerCourse, TrainerCourseModule } from '../../types';
@@ -50,6 +52,13 @@ export const TrainerCoursesPage: React.FC<TrainerCoursesPageProps> = ({ showToas
   const [filterTab, setFilterTab] = useState<'All' | 'Active' | 'Draft' | 'Inactive' | 'Archived'>('All');
   const [searchQuery, setSearchQuery] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('All');
+  const [levelFilter, setLevelFilter] = useState<'All' | 'Beginner' | 'Intermediate' | 'Advanced'>('All');
+  const [sortBy, setSortBy] = useState<'updated' | 'title' | 'enrolled' | 'completion'>('updated');
+  const [isRefreshing, setIsRefreshing] = useState(false);
+  const [isSavingModule, setIsSavingModule] = useState(false);
+  const [isUpdatingStatus, setIsUpdatingStatus] = useState(false);
+  const [confirmArchiveCourse, setConfirmArchiveCourse] = useState<TrainerCourse | null>(null);
+  const [brokenThumbIds, setBrokenThumbIds] = useState<Record<string, boolean>>({});
 
   // Add module modal state (t17-add-module-popup)
   const [isAddModuleOpen, setIsAddModuleOpen] = useState(false);
@@ -64,30 +73,66 @@ export const TrainerCoursesPage: React.FC<TrainerCoursesPageProps> = ({ showToas
   const [newLessonDuration, setNewLessonDuration] = useState('30 mins');
   const [requirePrerequisite, setRequirePrerequisite] = useState(true);
 
-  // Create course form state (t05-create-course)
-  const [newCourseTitle, setNewCourseTitle] = useState('');
-  const [newCourseCode, setNewCourseCode] = useState('');
-  const [newCourseCategory, setNewCourseCategory] = useState('Tropical Meteorology');
-  const [newCourseLevel, setNewCourseLevel] = useState<'Beginner' | 'Intermediate' | 'Advanced'>('Intermediate');
-  const [newCourseDuration, setNewCourseDuration] = useState('4 Weeks (28 hrs)');
-  const [newCourseDesc, setNewCourseDesc] = useState('');
-  const [newCourseStatus, setNewCourseStatus] = useState<'Active' | 'Draft'>('Draft');
+  // Filtered & sorted courses
+  const filteredCourses = courses
+    .filter((c) => {
+      if (filterTab !== 'All' && c.status !== filterTab) return false;
+      if (categoryFilter !== 'All' && c.category !== categoryFilter) return false;
+      if (levelFilter !== 'All' && String(c.level).toLowerCase() !== levelFilter.toLowerCase()) return false;
+      if (searchQuery.trim()) {
+        const q = searchQuery.trim().toLowerCase();
+        return (
+          c.title.toLowerCase().includes(q) ||
+          c.code.toLowerCase().includes(q) ||
+          c.category.toLowerCase().includes(q) ||
+          (c.description || '').toLowerCase().includes(q)
+        );
+      }
+      return true;
+    })
+    .sort((a, b) => {
+      if (sortBy === 'title') return a.title.localeCompare(b.title);
+      if (sortBy === 'enrolled') return (b.enrolled || 0) - (a.enrolled || 0);
+      if (sortBy === 'completion') return (b.completionRate || 0) - (a.completionRate || 0);
+      return String(b.lastUpdated || '').localeCompare(String(a.lastUpdated || ''));
+    });
 
-  // Filtered courses
-  const filteredCourses = courses.filter((c) => {
-    if (filterTab !== 'All' && c.status !== filterTab) return false;
-    if (categoryFilter !== 'All' && c.category !== categoryFilter) return false;
-    if (searchQuery.trim()) {
-      const q = searchQuery.toLowerCase();
-      return (
-        c.title.toLowerCase().includes(q) ||
-        c.code.toLowerCase().includes(q) ||
-        c.category.toLowerCase().includes(q) ||
-        (c.description || '').toLowerCase().includes(q)
-      );
+  const hasActiveFilters =
+    filterTab !== 'All' || categoryFilter !== 'All' || levelFilter !== 'All' || searchQuery.trim().length > 0;
+
+  const handleClearFilters = () => {
+    setFilterTab('All');
+    setCategoryFilter('All');
+    setLevelFilter('All');
+    setSearchQuery('');
+  };
+
+  const handleRefreshCourses = async () => {
+    if (isRefreshing) return;
+    setIsRefreshing(true);
+    try {
+      await refreshAllData();
+    } finally {
+      setIsRefreshing(false);
     }
-    return true;
-  });
+  };
+
+  const handleCourseStatusChange = async (
+    course: TrainerCourse,
+    nextStatus: 'Active' | 'Draft' | 'Inactive' | 'Archived',
+  ) => {
+    if (isUpdatingStatus) return;
+    setIsUpdatingStatus(true);
+    try {
+      await updateCourse(course.id, { status: nextStatus });
+      showToast(`Course "${course.title}" updated to ${nextStatus}.`);
+      setConfirmArchiveCourse(null);
+    } catch (err: any) {
+      showToast(err?.message || 'Failed to update course status.');
+    } finally {
+      setIsUpdatingStatus(false);
+    }
+  };
 
   const selectedCourse = courses.find((c) => c.id === selectedCourseId) || courses[0];
 
@@ -95,34 +140,6 @@ export const TrainerCoursesPage: React.FC<TrainerCoursesPageProps> = ({ showToas
     setSelectedCourseId(courseId);
     setViewState('detail');
     window.scrollTo({ top: 0, behavior: 'smooth' });
-  };
-
-  const handleCreateCourseSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!newCourseTitle.trim()) return;
-
-    try {
-      await addCourse({
-        title: newCourseTitle.trim(),
-        code: newCourseCode.trim() || `MET-${Math.floor(100 + Math.random() * 900)}`,
-        category: newCourseCategory,
-        enrolled: 0,
-        completed: 0,
-        rating: 0,
-        status: newCourseStatus,
-        lastUpdated: 'Just now',
-        description: newCourseDesc.trim(),
-        level: newCourseLevel,
-        duration: newCourseDuration,
-        modulesCount: 0,
-        modules: [],
-      });
-
-      showToast(`Course "${newCourseTitle}" created successfully.`);
-      setViewState('list');
-    } catch (err: any) {
-      showToast(err?.message || 'Failed to create course.');
-    }
   };
 
   const handleAddLessonToDraft = () => {
@@ -139,25 +156,29 @@ export const TrainerCoursesPage: React.FC<TrainerCoursesPageProps> = ({ showToas
     setNewLessonTitle('');
   };
 
-  const handleSaveModule = (e: React.FormEvent) => {
+  const handleSaveModule = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!moduleTitle.trim()) return;
+    if (!moduleTitle.trim() || !selectedCourse || isSavingModule) return;
 
-    if (selectedCourse) {
-      addModuleToCourse(selectedCourse.id, {
-        title: moduleTitle,
-        description: moduleDesc,
+    setIsSavingModule(true);
+    try {
+      await addModuleToCourse(selectedCourse.id, {
+        title: moduleTitle.trim(),
+        description: moduleDesc.trim(),
         duration: moduleDuration,
         status: 'Published',
         lessons: lessonsDraft,
       });
-      showToast(`Module "${moduleTitle}" added to ${selectedCourse.title}.`);
+      showToast(`Module "${moduleTitle.trim()}" added to ${selectedCourse.title}.`);
+      setIsAddModuleOpen(false);
+      setModuleTitle('');
+      setModuleDesc('');
+      setLessonsDraft([]);
+    } catch (err: any) {
+      showToast(err?.message || 'Failed to add module.');
+    } finally {
+      setIsSavingModule(false);
     }
-
-    setIsAddModuleOpen(false);
-    setModuleTitle('');
-    setModuleDesc('');
-    setLessonsDraft([{ id: 'l-1', title: 'Operational Guidelines & Case Study', type: 'video', duration: '45 mins' }]);
   };
 
   if (isLoading && viewState === 'list') {
@@ -179,17 +200,29 @@ export const TrainerCoursesPage: React.FC<TrainerCoursesPageProps> = ({ showToas
                 Manage your teaching curriculums, modules, and enrolled trainee batches.
               </p>
             </div>
-            <button
-              type="button"
-              onClick={() => {
-                setCourseToEdit(null);
-                setViewState('create');
-              }}
-              className="px-4 py-2.5 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs sm:text-sm font-semibold transition-colors shadow-xs flex items-center justify-center gap-2 cursor-pointer self-start sm:self-auto"
-            >
-              <Plus className="w-4 h-4" />
-              <span>Create course</span>
-            </button>
+            <div className="flex items-center gap-2 self-start sm:self-auto">
+              <button
+                type="button"
+                onClick={handleRefreshCourses}
+                disabled={isRefreshing}
+                className="px-3 py-2.5 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 rounded-xl text-xs font-semibold transition-colors shadow-2xs flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                title="Refresh courses"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
+                <span className="hidden sm:inline">{isRefreshing ? 'Refreshing...' : 'Refresh'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setCourseToEdit(null);
+                  setViewState('create');
+                }}
+                className="px-4 py-2.5 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs sm:text-sm font-semibold transition-colors shadow-xs flex items-center justify-center gap-2 cursor-pointer"
+              >
+                <Plus className="w-4 h-4" />
+                <span>Create course</span>
+              </button>
+            </div>
           </div>
 
           {/* Error Banner */}
@@ -253,23 +286,98 @@ export const TrainerCoursesPage: React.FC<TrainerCoursesPageProps> = ({ showToas
                 />
               </div>
 
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <select
                   value={categoryFilter}
                   onChange={(e) => setCategoryFilter(e.target.value)}
+                  aria-label="Filter by category"
                   className="px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-700 focus:outline-hidden focus:border-blue-600 cursor-pointer"
                 >
                   <option value="All">All Categories</option>
-                  <option value="Tropical Meteorology">Tropical Meteorology</option>
-                  <option value="Observational Meteorology">Observational Meteorology</option>
-                  <option value="Synoptic Meteorology">Synoptic Meteorology</option>
-                  <option value="Remote Sensing">Remote Sensing</option>
+                  {Array.from(new Set(courses.map((c) => c.category).filter(Boolean)))
+                    .sort()
+                    .map((cat) => (
+                      <option key={cat} value={cat}>
+                        {cat}
+                      </option>
+                    ))}
                 </select>
+                <select
+                  value={levelFilter}
+                  onChange={(e) => setLevelFilter(e.target.value as any)}
+                  aria-label="Filter by level"
+                  className="px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-700 focus:outline-hidden focus:border-blue-600 cursor-pointer"
+                >
+                  <option value="All">All Levels</option>
+                  <option value="Beginner">Beginner</option>
+                  <option value="Intermediate">Intermediate</option>
+                  <option value="Advanced">Advanced</option>
+                </select>
+                <select
+                  value={sortBy}
+                  onChange={(e) => setSortBy(e.target.value as any)}
+                  aria-label="Sort courses"
+                  className="px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-700 focus:outline-hidden focus:border-blue-600 cursor-pointer"
+                >
+                  <option value="updated">Sort: Recently Updated</option>
+                  <option value="title">Sort: Title (A–Z)</option>
+                  <option value="enrolled">Sort: Most Enrolled</option>
+                  <option value="completion">Sort: Highest Completion</option>
+                </select>
+                {hasActiveFilters && (
+                  <button
+                    type="button"
+                    onClick={handleClearFilters}
+                    className="px-3 py-2 text-xs font-semibold text-slate-600 hover:text-slate-900 bg-slate-100 hover:bg-slate-200 rounded-xl transition-colors cursor-pointer"
+                  >
+                    Clear filters
+                  </button>
+                )}
               </div>
             </div>
           </div>
 
           {/* Courses Grid / Cards (Responsive for mobile & tablet) */}
+          {filteredCourses.length === 0 ? (
+            <div className="bg-white rounded-2xl border border-slate-200/90 p-10 text-center space-y-3">
+              <div className="w-12 h-12 rounded-2xl bg-slate-100 text-slate-400 flex items-center justify-center mx-auto">
+                <BookOpen className="w-6 h-6" />
+              </div>
+              {courses.length === 0 ? (
+                <>
+                  <h3 className="text-sm sm:text-base font-bold text-slate-900">No courses yet</h3>
+                  <p className="text-xs text-slate-500 max-w-md mx-auto">
+                    Create your first course to start building modules, lessons, and assessments for trainees.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCourseToEdit(null);
+                      setViewState('create');
+                    }}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-semibold transition-colors cursor-pointer"
+                  >
+                    <Plus className="w-4 h-4" />
+                    <span>Create course</span>
+                  </button>
+                </>
+              ) : (
+                <>
+                  <h3 className="text-sm sm:text-base font-bold text-slate-900">No matching courses</h3>
+                  <p className="text-xs text-slate-500 max-w-md mx-auto">
+                    No courses match your current search or filter criteria.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={handleClearFilters}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-semibold transition-colors cursor-pointer"
+                  >
+                    <span>Clear filters</span>
+                  </button>
+                </>
+              )}
+            </div>
+          ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             {filteredCourses.map((course) => (
               <div
@@ -279,10 +387,11 @@ export const TrainerCoursesPage: React.FC<TrainerCoursesPageProps> = ({ showToas
                 <div>
                   {/* Course Thumbnail (16:9) */}
                   <div className="mb-3.5 aspect-video w-full rounded-xl overflow-hidden bg-slate-100 border border-slate-200/70 flex items-center justify-center">
-                    {(course.thumbnailUrl || (course as any).imageUrl) ? (
+                    {(course.thumbnailUrl || (course as any).imageUrl) && !brokenThumbIds[course.id] ? (
                       <img
                         src={course.thumbnailUrl || (course as any).imageUrl}
                         alt={course.title}
+                        onError={() => setBrokenThumbIds((prev) => ({ ...prev, [course.id]: true }))}
                         className="w-full h-full object-cover"
                       />
                     ) : (
@@ -294,7 +403,7 @@ export const TrainerCoursesPage: React.FC<TrainerCoursesPageProps> = ({ showToas
                   </div>
                   <div className="flex items-start justify-between gap-3">
                     <div>
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-1.5">
                         <span className="text-[11px] font-mono font-semibold px-2 py-0.5 rounded bg-slate-100 text-slate-700">
                           {course.code}
                         </span>
@@ -309,6 +418,16 @@ export const TrainerCoursesPage: React.FC<TrainerCoursesPageProps> = ({ showToas
                         >
                           {course.status}
                         </span>
+                        {course.category && (
+                          <span className="text-[10px] font-medium px-2 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-100">
+                            {course.category}
+                          </span>
+                        )}
+                        {course.level && (
+                          <span className="text-[10px] font-medium px-2 py-0.5 rounded bg-slate-100 text-slate-600">
+                            {course.level}
+                          </span>
+                        )}
                       </div>
                       <h3 className="text-sm sm:text-base font-bold text-slate-900 mt-2 group-hover:text-blue-600 transition-colors">
                         {course.title}
@@ -326,8 +445,13 @@ export const TrainerCoursesPage: React.FC<TrainerCoursesPageProps> = ({ showToas
                       <span className="text-base font-bold text-slate-900 tabular-nums">{course.enrolled ?? 0}</span>
                     </div>
                     <div className="p-3 rounded-xl bg-slate-50/90 border border-slate-100">
-                      <span className="text-[11px] font-medium text-slate-500 block mb-0.5">Completion</span>
-                      <span className="text-base font-bold text-slate-900 tabular-nums">{course.completionRate ?? 0}%</span>
+                      <span className="text-[11px] font-medium text-slate-500 block mb-0.5">Completed</span>
+                      <span className="text-base font-bold text-slate-900 tabular-nums">
+                        {course.completed ?? 0}
+                        <span className="text-[11px] font-medium text-slate-500 ml-1">
+                          ({course.completionRate ?? 0}%)
+                        </span>
+                      </span>
                     </div>
                     <div className="p-3 rounded-xl bg-slate-50/90 border border-slate-100">
                       <span className="text-[11px] font-medium text-slate-500 block mb-0.5">Rating</span>
@@ -380,6 +504,7 @@ export const TrainerCoursesPage: React.FC<TrainerCoursesPageProps> = ({ showToas
               </div>
             ))}
           </div>
+          )}
         </div>
       )}
 
@@ -396,7 +521,39 @@ export const TrainerCoursesPage: React.FC<TrainerCoursesPageProps> = ({ showToas
               <ArrowLeft className="w-3.5 h-3.5" />
               <span>Back to My Courses</span>
             </button>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              {selectedCourse.status !== 'Active' && (
+                <button
+                  type="button"
+                  disabled={isUpdatingStatus}
+                  onClick={() => handleCourseStatusChange(selectedCourse, 'Active')}
+                  className="px-3 py-1.5 text-xs font-semibold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-xl transition-colors cursor-pointer flex items-center gap-1 disabled:opacity-50"
+                >
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                  <span>{isUpdatingStatus ? 'Updating...' : 'Publish'}</span>
+                </button>
+              )}
+              {selectedCourse.status !== 'Draft' && (
+                <button
+                  type="button"
+                  disabled={isUpdatingStatus}
+                  onClick={() => handleCourseStatusChange(selectedCourse, 'Draft')}
+                  className="px-3 py-1.5 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-xl transition-colors cursor-pointer disabled:opacity-50"
+                >
+                  <span>Move to Draft</span>
+                </button>
+              )}
+              {selectedCourse.status !== 'Archived' && (
+                <button
+                  type="button"
+                  disabled={isUpdatingStatus}
+                  onClick={() => setConfirmArchiveCourse(selectedCourse)}
+                  className="px-3 py-1.5 text-xs font-semibold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 rounded-xl transition-colors cursor-pointer flex items-center gap-1 disabled:opacity-50"
+                >
+                  <Archive className="w-3.5 h-3.5" />
+                  <span>Archive</span>
+                </button>
+              )}
               {(selectedCourse.status === 'Draft' || selectedCourse.completionRate < 100) && (
                 <button
                   type="button"
@@ -816,12 +973,43 @@ export const TrainerCoursesPage: React.FC<TrainerCoursesPageProps> = ({ showToas
                 </button>
                 <button
                   type="submit"
-                  className="px-4 py-2 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-xl shadow-xs transition-colors cursor-pointer"
+                  disabled={isSavingModule}
+                  className="px-4 py-2 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-xl shadow-xs transition-colors cursor-pointer disabled:opacity-60"
                 >
-                  Save Module
+                  {isSavingModule ? 'Saving...' : 'Save Module'}
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Archive Confirmation Modal */}
+      {confirmArchiveCourse && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4">
+          <div className="bg-white w-full max-w-md rounded-2xl p-6 shadow-xl border border-slate-200 space-y-4">
+            <h3 className="text-base font-bold text-slate-900">Archive course?</h3>
+            <p className="text-xs text-slate-600 leading-relaxed">
+              Archiving <span className="font-semibold text-slate-900">{confirmArchiveCourse.title}</span> removes it from active catalog enrollment while preserving existing trainee progress and records.
+            </p>
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <button
+                type="button"
+                disabled={isUpdatingStatus}
+                onClick={() => setConfirmArchiveCourse(null)}
+                className="px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 rounded-xl transition-colors cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={isUpdatingStatus}
+                onClick={() => handleCourseStatusChange(confirmArchiveCourse, 'Archived')}
+                className="px-4 py-2 text-xs font-semibold text-white bg-rose-600 hover:bg-rose-700 rounded-xl transition-colors cursor-pointer disabled:opacity-60"
+              >
+                {isUpdatingStatus ? 'Archiving...' : 'Confirm Archive'}
+              </button>
+            </div>
           </div>
         </div>
       )}
