@@ -260,24 +260,40 @@ export const TrainerCreateCourseWizard: React.FC<TrainerCreateCourseWizardProps>
     setTags((prev) => prev.filter((t) => t !== tagToRemove));
   };
 
-  // Switch active lesson
+  // Switch active lesson (flushes current lesson editor state before switching)
   const handleSelectLesson = (moduleId: string, lesson: LessonItem) => {
+    if (activeModuleId && activeLessonId && (activeModuleId !== moduleId || activeLessonId !== lesson.id)) {
+      setModules((prev) =>
+        prev.map((m) =>
+          m.id === activeModuleId
+            ? {
+                ...m,
+                lessons: m.lessons.map((l) =>
+                  l.id === activeLessonId
+                    ? {
+                        ...l,
+                        title: lessonTitle,
+                        type: lessonType,
+                        contentHeading: lessonHeading,
+                        contentBody: lessonBody,
+                        keyTakeaways: lessonTakeaways,
+                        resources: lessonResources,
+                      }
+                    : l
+                ),
+              }
+            : m
+        )
+      );
+    }
     setActiveModuleId(moduleId);
     setActiveLessonId(lesson.id);
-    setLessonTitle(lesson.title);
-    setLessonType(lesson.type);
-    setLessonHeading(lesson.contentHeading || lesson.title);
-    setLessonBody(
-      lesson.contentBody ||
-        'Comprehensive operational curriculum lesson notes and meteorological principles.'
-    );
-    setLessonTakeaways(
-      lesson.keyTakeaways || [
-        'Understand synoptic context and radar/satellite integration.',
-        'Follow IMD standard operational procedure.',
-      ]
-    );
-    setLessonResources(lesson.resources || []);
+    setLessonTitle(lesson.title || '');
+    setLessonType(lesson.type || 'text');
+    setLessonHeading(lesson.contentHeading || '');
+    setLessonBody(lesson.contentBody || '');
+    setLessonTakeaways(Array.isArray(lesson.keyTakeaways) ? lesson.keyTakeaways : []);
+    setLessonResources(Array.isArray(lesson.resources) ? lesson.resources : []);
   };
 
   // Toggle Module expansion
@@ -288,65 +304,27 @@ export const TrainerCreateCourseWizard: React.FC<TrainerCreateCourseWizardProps>
     );
   };
 
-  // Add Module - Automatically creates first lesson and expands/selects it
+  // Add Module - Starts with empty lesson list (no fabricated sample lessons)
   const handleCreateModule = () => {
     if (!newModuleTitle.trim()) return;
     const modIdx = modules.length + 1;
-    const newLessonId = `l-${Date.now()}-1`;
     const newModId = `mod-${Date.now()}`;
-    const newLessonTitle = `${newModuleTitle.trim()} - Fundamentals`;
-
-    const initialLesson: LessonItem = {
-      id: newLessonId,
-      num: `${modIdx}.1`,
-      title: newLessonTitle,
-      type: 'text',
-      duration: '30 mins',
-      contentHeading: newLessonTitle,
-      contentBody:
-        'Comprehensive operational lesson notes, meteorological guidance, and synoptic references.',
-      keyTakeaways: ['Core operational takeaway for this module.'],
-      takeawaysItems: [
-        {
-          id: `tk-${Date.now()}`,
-          heading: 'Core Objective',
-          content: 'Understand synoptic foundation and operational validation.',
-        },
-      ],
-      blocks: [
-        {
-          id: `blk-${Date.now()}-1`,
-          type: 'h1',
-          content: newLessonTitle,
-        },
-        {
-          id: `blk-${Date.now()}-2`,
-          type: 'paragraph',
-          content:
-            'Comprehensive operational lesson notes, meteorological guidance, and synoptic references.',
-        },
-      ],
-      resources: [],
-    };
 
     const newMod: ModuleItem = {
       id: newModId,
       code: `M${modIdx}`,
       title: newModuleTitle.trim(),
-      lessonsCount: 1,
+      lessonsCount: 0,
       isExpanded: true,
-      lessons: [initialLesson],
+      lessons: [],
     };
 
     setModules((prev) => [...prev, newMod]);
     setModulesCount((prev) => prev + 1);
-    setEstimatedLessons((prev) => prev + 1);
     setNewModuleTitle('');
     setIsAddingModule(false);
-
-    // Automatically expand and select the newly created lesson
-    handleSelectLesson(newModId, initialLesson);
-    showToast(`Created Module M${modIdx} with Lesson ${modIdx}.1`);
+    setActiveModuleId(newModId);
+    showToast(`Created Module M${modIdx}`);
   };
 
   // Add Resource
@@ -422,57 +400,25 @@ export const TrainerCreateCourseWizard: React.FC<TrainerCreateCourseWizardProps>
     showToast('Module deleted.');
   };
 
-  // Add Lesson to Module
+  // Add Blank Lesson to Module
   const handleAddLessonToModule = (modId: string, e: React.MouseEvent) => {
     e.stopPropagation();
     const mod = modules.find((m) => m.id === modId);
     if (!mod) return;
     const lessonIdx = mod.lessons.length + 1;
-    const newLessonTitle = `Lesson ${lessonIdx}: New Topic`;
     const newLesId = `l-${Date.now()}`;
     const newLes: LessonItem = {
       id: newLesId,
       num: `${mod.code.replace('M', '')}.${lessonIdx}`,
-      title: newLessonTitle,
+      title: '',
       type: 'text',
       duration: '30 mins',
-      contentHeading: newLessonTitle,
-      contentBody: 'Enter comprehensive operational lesson notes here.',
-      keyTakeaways: ['Key operational meteorology takeaway.'],
-      takeawaysItems: [
-        {
-          id: `tk-${Date.now()}`,
-          heading: 'Core Objective',
-          content: 'Understand synoptic foundation and operational validation.',
-        },
-      ],
-      blocks: [
-        {
-          id: `blk-${Date.now()}-1`,
-          type: 'h1',
-          content: newLessonTitle,
-        },
-        {
-          id: `blk-${Date.now()}-2`,
-          type: 'paragraph',
-          content: 'Enter comprehensive operational lesson notes here.',
-        },
-      ],
-      takeawayCards: [
-        {
-          id: `tk-card-${Date.now()}`,
-          heading: 'Key Takeaways',
-          blocks: [
-            {
-              id: `tk-blk-${Date.now()}-1`,
-              type: 'bullet',
-              content: 'Key operational meteorology takeaway.',
-              indent: 0,
-              align: 'left',
-            },
-          ],
-        },
-      ],
+      contentHeading: '',
+      contentBody: '',
+      keyTakeaways: [],
+      takeawaysItems: [],
+      blocks: [],
+      takeawayCards: [],
       resources: [],
     };
 
@@ -579,12 +525,12 @@ export const TrainerCreateCourseWizard: React.FC<TrainerCreateCourseWizardProps>
       language: courseLanguage,
       learningObjectives,
       tags,
-      imageUrl: thumbnailUrl || null,
+      imageUrl: thumbnailUrl || undefined,
       category: courseCategory,
-      enrolled: initialCourse?.enrolled || 0,
-      completed: initialCourse?.completed || 0,
-      completionRate: initialCourse?.completionRate || (targetStatus === 'Active' ? 100 : 45),
-      rating: initialCourse?.rating || 5.0,
+      enrolled: initialCourse?.enrolled ?? 0,
+      completed: initialCourse?.completed ?? 0,
+      completionRate: initialCourse?.completionRate ?? 0,
+      rating: initialCourse?.rating ?? 0,
       status: targetStatus,
       lastUpdated: 'Just now',
       description: shortDescription,
@@ -593,29 +539,46 @@ export const TrainerCreateCourseWizard: React.FC<TrainerCreateCourseWizardProps>
       modulesCount: modules.length,
       modules: modules.map((m) => ({
         id: m.id,
-        title: `${m.code}: ${m.title}`,
-        description: `Comprehensive operational curriculum module covering ${m.title}.`,
+        title: m.title,
+        description: '',
         duration: '4 hrs',
         status: targetStatus === 'Active' ? 'Published' : 'Draft',
-        lessons: m.lessons.map((l) => ({
-          id: l.id,
-          title: l.title,
-          type: (l.type === 'presentation' ? 'presentation' : l.type === 'quiz' ? 'quiz' : l.type === 'video' ? 'video' : 'document') as any,
-          duration: l.duration,
-          contentHeading: l.contentHeading || l.title,
-          contentBody: l.contentBody || '',
-          blocks: l.blocks || [],
-          keyTakeaways: l.keyTakeaways || [],
-          takeawaysItems: l.takeawaysItems || [],
-          takeawayCards: l.takeawayCards || [],
-          quizConfig: l.quizConfig,
-          resources: l.resources || [],
-          videoUrl: l.videoUrl,
-          presentationUrl: l.presentationUrl,
-          presentationFileName: l.presentationFileName,
-          documentUrl: l.documentUrl,
-          documentFileName: l.documentFileName,
-        })),
+        lessons: m.lessons.map((l) => {
+          const isCurrent = m.id === activeModuleId && l.id === activeLessonId;
+          const effTitle = isCurrent ? lessonTitle : l.title;
+          const effType = isCurrent ? lessonType : l.type;
+          const effHeading = isCurrent ? lessonHeading : l.contentHeading;
+          const effBody = isCurrent ? lessonBody : l.contentBody;
+          const effTakeaways = isCurrent ? lessonTakeaways : l.keyTakeaways;
+          const effResources = isCurrent ? lessonResources : l.resources;
+          return {
+            id: l.id,
+            title: effTitle,
+            type: (effType === 'presentation'
+              ? 'presentation'
+              : effType === 'quiz'
+              ? 'quiz'
+              : effType === 'video'
+              ? 'video'
+              : effType === 'text'
+              ? 'text'
+              : 'document') as any,
+            duration: l.duration,
+            contentHeading: effHeading || effTitle,
+            contentBody: effBody || '',
+            blocks: l.blocks || [],
+            keyTakeaways: effTakeaways || [],
+            takeawaysItems: l.takeawaysItems || [],
+            takeawayCards: l.takeawayCards || [],
+            quizConfig: l.quizConfig,
+            resources: effResources || [],
+            videoUrl: l.videoUrl,
+            presentationUrl: l.presentationUrl,
+            presentationFileName: l.presentationFileName,
+            documentUrl: l.documentUrl,
+            documentFileName: l.documentFileName,
+          };
+        }),
       })),
     };
   };

@@ -48,6 +48,7 @@ export const TrainerTraineesPage: React.FC<TrainerTraineesPageProps> = ({ showTo
   const pageSize = 10;
   const [isSavingNote, setIsSavingNote] = useState(false);
   const [isLoadingNotes, setIsLoadingNotes] = useState(false);
+  const [noteCourseId, setNoteCourseId] = useState('');
 
   // Individual reminder modal state
   const [reminderTargetTrainee, setReminderTargetTrainee] = useState<any | null>(null);
@@ -76,7 +77,16 @@ export const TrainerTraineesPage: React.FC<TrainerTraineesPageProps> = ({ showTo
     let cancelled = false;
     if (viewState !== 'detail' || !activeTrainee?.id) {
       setInterventionNotes([]);
+      setNoteCourseId('');
       return;
+    }
+    const availableEnrollments = activeTrainee.enrollments || [];
+    if (courseFilter !== 'All' && availableEnrollments.some((e) => e.courseId === courseFilter)) {
+      setNoteCourseId(courseFilter);
+    } else if (availableEnrollments.length === 1) {
+      setNoteCourseId(availableEnrollments[0].courseId);
+    } else {
+      setNoteCourseId('');
     }
     setIsLoadingNotes(true);
     trainerApi
@@ -143,13 +153,36 @@ export const TrainerTraineesPage: React.FC<TrainerTraineesPageProps> = ({ showTo
     e.preventDefault();
     if (!reminderTargetTrainee || isSendingReminder) return;
 
+    if (!channelEmail && !channelInApp) {
+      showToast('Select at least one delivery channel (Email or Portal alert).');
+      return;
+    }
+
     setIsSendingReminder(true);
     try {
-      await sendReminder([reminderTargetTrainee.id], reminderSubject, reminderMessage, {
+      const res = await sendReminder([reminderTargetTrainee.id], reminderSubject, reminderMessage, {
         email: channelEmail,
         inApp: channelInApp,
       });
-      showToast(`Dispatched reminder to ${reminderTargetTrainee.name}.`);
+      if (res.status === 'SENT') {
+        showToast(`Reminder sent successfully to ${reminderTargetTrainee.name}.`);
+      } else if (res.status === 'PARTIAL') {
+        const details = [
+          res.channels.email.attempted ? `Email: ${res.channels.email.message}` : null,
+          res.channels.inApp.attempted ? `In-App: ${res.channels.inApp.message}` : null,
+        ]
+          .filter(Boolean)
+          .join(' | ');
+        showToast(`Reminder partially delivered (${details}).`);
+      } else {
+        const details = [
+          res.channels.email.attempted ? `Email: ${res.channels.email.message}` : null,
+          res.channels.inApp.attempted ? `In-App: ${res.channels.inApp.message}` : null,
+        ]
+          .filter(Boolean)
+          .join(' | ');
+        showToast(`Reminder could not be delivered (${details}).`);
+      }
       setIsReminderModalOpen(false);
       setReminderTargetTrainee(null);
     } catch (err: any) {
@@ -159,46 +192,25 @@ export const TrainerTraineesPage: React.FC<TrainerTraineesPageProps> = ({ showTo
     }
   };
 
-  const handleExportCsv = () => {
+  const handleExportCsv = async () => {
     try {
-      const escapeCsv = (val: unknown) => {
-        const str = String(val ?? '');
-        const safe = /^[=+\-@\t\r]/.test(str) ? `'${str}` : str;
-        return `"${safe.replace(/"/g, '""')}"`;
-      };
-      const headers = [
-        'Trainee Name',
-        'Email',
-        'Division',
-        'Enrolled Course',
-        'Course Progress (%)',
-        'Average Score',
-        'Last Active',
-        'Status',
-      ];
-      const rows = filteredTrainees.map((t) => [
-        t.name,
-        t.email,
-        t.division || 'Not provided',
-        t.enrolledCourseTitle || 'No active enrollment',
-        t.courseProgress ?? 0,
-        t.avgScore !== undefined && t.avgScore !== null ? t.avgScore : 'No attempts',
-        t.lastActive || 'N/A',
-        t.status,
-      ]);
-      const csvContent = [headers, ...rows].map((r) => r.map(escapeCsv).join(',')).join('\r\n');
-      const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+      const blob = await trainerApi.exportTraineesCsv({
+        search: searchQuery,
+        courseId: courseFilter,
+        status: filterTab,
+        division: divisionFilter,
+      });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `trainees-roster-${new Date().toISOString().split('T')[0]}.csv`;
+      a.download = `trainees-enrollments-${new Date().toISOString().split('T')[0]}.csv`;
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
       URL.revokeObjectURL(url);
-      showToast(`Exported ${filteredTrainees.length} trainee record(s) to CSV.`);
-    } catch {
-      showToast('Failed to export trainee roster CSV.');
+      showToast(`Exported matching trainee enrollment records to CSV.`);
+    } catch (err: any) {
+      showToast(err?.message || 'Failed to export trainee roster CSV.');
     }
   };
 
@@ -206,12 +218,18 @@ export const TrainerTraineesPage: React.FC<TrainerTraineesPageProps> = ({ showTo
     e.preventDefault();
     if (!trainerNoteText.trim() || !activeTrainee?.id || isSavingNote) return;
 
+    const targetCourseId = noteCourseId;
+    if (!targetCourseId) {
+      showToast('Please select a course enrollment for this intervention note.');
+      return;
+    }
+
     setIsSavingNote(true);
     try {
       const saved = await trainerApi.addTraineeNote(
         activeTrainee.id,
         trainerNoteText.trim(),
-        courseFilter !== 'All' ? courseFilter : activeTrainee.enrolledCourseId || undefined,
+        targetCourseId,
       );
       setInterventionNotes((prev) => [saved, ...prev]);
       showToast('Intervention note saved to trainee record.');
@@ -387,17 +405,23 @@ export const TrainerTraineesPage: React.FC<TrainerTraineesPageProps> = ({ showTo
                     </tr>
                   ) : (
                   paginatedTrainees.map((trainee) => {
+                    const allEnrollments = trainee.enrollments || [];
                     const matchedEnrollment =
                       courseFilter !== 'All'
-                        ? trainee.enrollments?.find((e) => e.courseId === courseFilter)
-                        : trainee.enrollments?.[0];
-                    const displayedCourseTitle =
-                      matchedEnrollment?.courseTitle || trainee.enrolledCourseTitle || 'No active enrollment';
+                        ? allEnrollments.find((e) => e.courseId === courseFilter)
+                        : null;
+                    const displayedCourseTitle = matchedEnrollment
+                      ? matchedEnrollment.courseTitle || 'Course'
+                      : allEnrollments.length > 0
+                      ? allEnrollments.map((e) => e.courseTitle || 'Course').join(', ')
+                      : trainee.enrolledCourseTitle || 'No active enrollment';
                     const extraCoursesCount =
-                      courseFilter === 'All' && (trainee.enrollments?.length || 0) > 1
-                        ? (trainee.enrollments?.length || 1) - 1
-                        : 0;
-                    const displayedProgress = matchedEnrollment ? matchedEnrollment.progress : trainee.courseProgress ?? 0;
+                      courseFilter === 'All' && allEnrollments.length > 1 ? allEnrollments.length : 0;
+                    const displayedProgress = matchedEnrollment
+                      ? matchedEnrollment.progress
+                      : allEnrollments.length > 0
+                      ? Math.round(allEnrollments.reduce((sum, e) => sum + e.progress, 0) / allEnrollments.length)
+                      : trainee.courseProgress ?? 0;
                     const normalizedStatus = normalizeStatus(trainee.status);
                     return (
                       <tr
@@ -428,7 +452,7 @@ export const TrainerTraineesPage: React.FC<TrainerTraineesPageProps> = ({ showTo
                             </span>
                             {extraCoursesCount > 0 && (
                               <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 shrink-0">
-                                +{extraCoursesCount}
+                                {extraCoursesCount} courses
                               </span>
                             )}
                           </div>
@@ -751,6 +775,19 @@ export const TrainerTraineesPage: React.FC<TrainerTraineesPageProps> = ({ showTo
                 <h3 className="text-sm font-bold text-slate-900">Trainer Intervention Log</h3>
 
                 <form onSubmit={handleAddInterventionNote} className="space-y-2">
+                  <select
+                    value={noteCourseId}
+                    onChange={(e) => setNoteCourseId(e.target.value)}
+                    aria-label="Select course for intervention note"
+                    className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl text-slate-900 focus:outline-hidden focus:border-blue-600 cursor-pointer"
+                  >
+                    <option value="">Select course enrollment...</option>
+                    {(activeTrainee.enrollments || []).map((enr) => (
+                      <option key={enr.courseId} value={enr.courseId}>
+                        {enr.courseTitle || 'Course'}
+                      </option>
+                    ))}
+                  </select>
                   <textarea
                     rows={3}
                     value={trainerNoteText}

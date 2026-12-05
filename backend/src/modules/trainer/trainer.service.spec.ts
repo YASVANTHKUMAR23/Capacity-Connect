@@ -57,6 +57,7 @@ describe('TrainerService - Courses', () => {
       courseEnrollment: {
         findFirst: jest.fn(),
         findMany: jest.fn(),
+        count: jest.fn(),
       },
       user: {
         findMany: jest.fn(),
@@ -291,5 +292,90 @@ describe('TrainerService - Courses', () => {
       inProgress: 1,
       notStarted: 1,
     });
+  });
+
+  it('paginates enrollments via getTraineesPaginated with total and totalPages', async () => {
+    prisma.courseTrainer.findMany.mockResolvedValue([{ courseId: 'c1' }]);
+    prisma.course.findMany.mockResolvedValue([]);
+    prisma.courseEnrollment.findMany.mockResolvedValue([
+      {
+        id: 'enr-1',
+        courseId: 'c1',
+        status: 'IN_PROGRESS',
+        completionPercentage: 65,
+        enrolledAt: new Date('2026-11-15T00:00:00Z'),
+        course: { id: 'c1', title: 'Course 1' },
+        user: {
+          id: 't1',
+          fullName: 'Asha Rao',
+          email: 'asha@imd.gov.in',
+          lastLoginAt: null,
+          profile: { division: { name: 'RMC Pune' } },
+          assessmentAttempts: [],
+        },
+      },
+    ]);
+    prisma.courseEnrollment.count.mockResolvedValue(12);
+
+    const res = await service.getTraineesPaginated('trainer-1', { page: 2, limit: 5 });
+    expect(res.total).toBe(12);
+    expect(res.page).toBe(2);
+    expect(res.limit).toBe(5);
+    expect(res.totalPages).toBe(3);
+    expect(res.data).toHaveLength(1);
+    expect(res.data[0].enrollment.progress).toBe(65);
+    expect(res.data[0].enrollment.avgScore).toBeNull();
+  });
+
+  it('exports full filtered CSV with formula-injection protection', async () => {
+    prisma.courseTrainer.findMany.mockResolvedValue([{ courseId: 'c1' }]);
+    prisma.course.findMany.mockResolvedValue([]);
+    prisma.courseEnrollment.findMany.mockResolvedValue([
+      {
+        id: 'enr-1',
+        courseId: 'c1',
+        status: 'IN_PROGRESS',
+        completionPercentage: 40,
+        enrolledAt: new Date('2026-11-01T00:00:00Z'),
+        course: { id: 'c1', title: '=CMD("calc")' },
+        user: {
+          id: 't1',
+          fullName: '+Malicious',
+          email: 't1@imd.gov.in',
+          profile: null,
+          assessmentAttempts: [],
+        },
+      },
+    ]);
+
+    const csv = await service.exportTraineesCsv('trainer-1', {});
+    expect(csv).toContain("'+Malicious");
+    expect(csv).toContain("'=CMD(\"\"calc\"\")");
+    expect(csv).toContain('No attempts');
+  });
+
+  it('returns PARTIAL status when in-app notification succeeds but email fails/not configured', async () => {
+    prisma.courseTrainer.findMany.mockResolvedValue([{ courseId: 'c1' }]);
+    prisma.course.findMany.mockResolvedValue([]);
+    prisma.courseEnrollment.findMany.mockResolvedValue([{ userId: 't1' }]);
+    prisma.notification.create.mockResolvedValue({ id: 'notif-1' });
+    prisma.notificationRecipient.createMany.mockResolvedValue({ count: 1 });
+    prisma.user.findMany.mockResolvedValue([{ email: 't1@imd.gov.in' }]);
+
+    const emailFailService = new TrainerService(prisma, r2Storage, redis, events, {
+      sendReminderEmail: jest.fn().mockResolvedValue({ sent: false, providerConfigured: false }),
+    } as any);
+
+    const res = await emailFailService.sendReminder('trainer-1', {
+      traineeIds: ['t1'],
+      subject: 'Reminder',
+      message: 'Body',
+      channels: { email: true, inApp: true },
+    });
+
+    expect(res.success).toBe(true);
+    expect(res.status).toBe('PARTIAL');
+    expect(res.channels.inApp.delivered).toBe(true);
+    expect(res.channels.email.delivered).toBe(false);
   });
 });

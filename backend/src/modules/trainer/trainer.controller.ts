@@ -295,8 +295,49 @@ export class TrainerController {
 
   // 4. Trainees
   @Get('trainees')
-  async getTrainees(@CurrentUser('userId') trainerId: string) {
+  async getTrainees(
+    @CurrentUser('userId') trainerId: string,
+    @Query('page') page?: string,
+    @Query('limit') limit?: string,
+    @Query('search') search?: string,
+    @Query('courseId') courseId?: string,
+    @Query('status') status?: string,
+    @Query('division') division?: string,
+  ) {
+    if (page !== undefined || limit !== undefined) {
+      return {
+        success: true,
+        data: await this.trainerService.getTraineesPaginated(trainerId, {
+          page: page ? parseInt(page, 10) : 1,
+          limit: limit ? parseInt(limit, 10) : 10,
+          search,
+          courseId,
+          status,
+          division,
+        }),
+      };
+    }
     return { success: true, data: await this.trainerService.getTrainees(trainerId) };
+  }
+
+  @Get('trainees/export')
+  async exportTraineesCsv(
+    @CurrentUser('userId') trainerId: string,
+    @Res() res: Response,
+    @Query('search') search?: string,
+    @Query('courseId') courseId?: string,
+    @Query('status') status?: string,
+    @Query('division') division?: string,
+  ) {
+    const csv = await this.trainerService.exportTraineesCsv(trainerId, {
+      search,
+      courseId,
+      status,
+      division,
+    });
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', 'attachment; filename="trainees-enrollments.csv"');
+    res.send(csv);
   }
 
   @Get('trainees/:id')
@@ -314,10 +355,11 @@ export class TrainerController {
   async getTraineeNotes(
     @CurrentUser('userId') trainerId: string,
     @Param('id') traineeId: string,
+    @Query('courseId') courseId?: string,
   ) {
     return {
       success: true,
-      data: await this.trainerService.getTraineeNotes(trainerId, traineeId),
+      data: await this.trainerService.getTraineeNotes(trainerId, traineeId, courseId),
     };
   }
 

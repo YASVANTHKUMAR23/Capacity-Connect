@@ -2166,11 +2166,227 @@ export class TrainerService {
     });
   }
 
-  async getTraineeNotes(trainerId: string, traineeId: string) {
+  private buildEnrollmentWhereClause(
+    courseIds: string[],
+    query?: { search?: string; courseId?: string; status?: string; division?: string },
+  ) {
+    const scopedCourseIds =
+      query?.courseId && query.courseId !== 'All'
+        ? courseIds.includes(query.courseId)
+          ? [query.courseId]
+          : []
+        : courseIds;
+
+    const where: any = {
+      courseId: { in: scopedCourseIds },
+      status: { not: 'DROPPED' },
+      user: { role: Role.TRAINEE },
+    };
+
+    if (query?.search?.trim()) {
+      const q = query.search.trim();
+      where.user = {
+        ...where.user,
+        OR: [
+          { fullName: { contains: q, mode: 'insensitive' } },
+          { email: { contains: q, mode: 'insensitive' } },
+        ],
+      };
+    }
+
+    if (query?.division && query.division !== 'All') {
+      where.user = {
+        ...where.user,
+        profile: { division: { name: query.division } },
+      };
+    }
+
+    if (query?.status && query.status !== 'All') {
+      const s = query.status.toLowerCase();
+      if (s === 'completed') {
+        where.OR = [{ status: 'COMPLETED' }, { completionPercentage: { gte: 100 } }];
+      } else if (s === 'needs attention' || s === 'at-risk') {
+        where.status = 'IN_PROGRESS';
+        where.completionPercentage = { lt: 40 };
+      } else if (s === 'on track') {
+        where.status = { in: ['ENROLLED', 'IN_PROGRESS'] };
+        where.completionPercentage = { gte: 40, lt: 100 };
+      }
+    }
+
+    return { where, scopedCourseIds };
+  }
+
+  async getTraineesPaginated(
+    trainerId: string,
+    query: { page?: number; limit?: number; search?: string; courseId?: string; status?: string; division?: string },
+  ) {
     const courseIds = await this.getTrainerCourseIds(trainerId);
+    const page = Math.max(1, Number(query.page) || 1);
+    const limit = Math.min(100, Math.max(1, Number(query.limit) || 10));
+    const skip = (page - 1) * limit;
+
+    if (courseIds.length === 0) {
+      return { data: [], total: 0, page, limit, totalPages: 0 };
+    }
+
+    const { where, scopedCourseIds } = this.buildEnrollmentWhereClause(courseIds, query);
+    if (scopedCourseIds.length === 0) {
+      return { data: [], total: 0, page, limit, totalPages: 0 };
+    }
+
+    const [enrollments, total] = await Promise.all([
+      this.prisma.courseEnrollment.findMany({
+        where,
+        skip,
+        take: limit,
+        orderBy: [{ enrolledAt: 'desc' }, { id: 'asc' }],
+        include: {
+          course: { select: { id: true, title: true } },
+          user: {
+            include: {
+              profile: { include: { division: true } },
+              traineeProfile: true,
+              assessmentAttempts: {
+                where: { assessment: { courseId: { in: scopedCourseIds } } },
+                include: { assessment: { select: { id: true, title: true, courseId: true } } },
+              },
+            },
+          },
+        },
+      }),
+      this.prisma.courseEnrollment.count({ where }),
+    ]);
+
+    const data = enrollments.map((e: any) => {
+      const t = e.user;
+      const courseAttempts = (t.assessmentAttempts || []).filter((a: any) => a.assessment?.courseId === e.courseId);
+      const scores = courseAttempts.map((a: any) => a.score).filter((s: any): s is number => s != null);
+      const avgScore = scores.length > 0 ? Math.round(scores.reduce((a: number, b: number) => a + b, 0) / scores.length) : null;
+      const progress = Math.min(100, Math.max(0, e.completionPercentage || 0));
+      const computedStatus =
+        progress >= 100 || e.status === 'COMPLETED'
+          ? 'Completed'
+          : progress < 40 && e.status === 'IN_PROGRESS'
+          ? 'Needs Attention'
+          : 'On Track';
+
+      return {
+        id: e.id,
+        trainee: {
+          id: t.id,
+          name: t.fullName,
+          email: t.email,
+          division: t.profile?.division?.name || null,
+          lastActive: t.lastLoginAt ? t.lastLoginAt.toISOString().split('T')[0] : null,
+        },
+        enrollment: {
+          id: e.id,
+          courseId: e.courseId,
+          courseTitle: e.course?.title || null,
+          enrolledAt: e.enrolledAt.toISOString().split('T')[0],
+          status: computedStatus,
+          rawStatus: e.status,
+          progress,
+          avgScore,
+          attemptsCount: courseAttempts.length,
+        },
+      };
+    });
+
+    return {
+      data,
+      total,
+      page,
+      limit,
+      totalPages: Math.ceil(total / limit),
+    };
+  }
+
+  async exportTraineesCsv(
+    trainerId: string,
+    query: { search?: string; courseId?: string; status?: string; division?: string },
+  ): Promise<string> {
+    const courseIds = await this.getTrainerCourseIds(trainerId);
+    const escapeCsv = (val: unknown) => {
+      const str = String(val ?? '');
+      const safe = /^[=+\-@\t\r]/.test(str) ? `'${str}` : str;
+      return `"${safe.replace(/"/g, '""')}"`;
+    };
+    const headers = [
+      'Trainee ID',
+      'Trainee Name',
+      'Email',
+      'Division',
+      'Course ID',
+      'Course Title',
+      'Enrollment Date',
+      'Enrollment Status',
+      'Course Progress (%)',
+      'Completion Status',
+      'Course Assessment Score',
+    ];
+
+    if (courseIds.length === 0) {
+      return headers.map(escapeCsv).join(',') + '\r\n';
+    }
+
+    const { where, scopedCourseIds } = this.buildEnrollmentWhereClause(courseIds, query);
+    if (scopedCourseIds.length === 0) {
+      return headers.map(escapeCsv).join(',') + '\r\n';
+    }
+
+    const enrollments = await this.prisma.courseEnrollment.findMany({
+      where,
+      orderBy: [{ enrolledAt: 'desc' }, { id: 'asc' }],
+      include: {
+        course: { select: { id: true, title: true } },
+        user: {
+          include: {
+            profile: { include: { division: true } },
+            assessmentAttempts: {
+              where: { assessment: { courseId: { in: scopedCourseIds } } },
+              include: { assessment: { select: { courseId: true } } },
+            },
+          },
+        },
+      },
+    });
+
+    const rows = enrollments.map((e: any) => {
+      const t = e.user;
+      const courseAttempts = (t.assessmentAttempts || []).filter((a: any) => a.assessment?.courseId === e.courseId);
+      const scores = courseAttempts.map((a: any) => a.score).filter((s: any): s is number => s != null);
+      const avgScore = scores.length > 0 ? Math.round(scores.reduce((a: number, b: number) => a + b, 0) / scores.length) : 'No attempts';
+      const progress = Math.min(100, Math.max(0, e.completionPercentage || 0));
+      const completionStatus = progress >= 100 || e.status === 'COMPLETED' ? 'Completed' : 'In Progress';
+
+      return [
+        t.id,
+        t.fullName,
+        t.email,
+        t.profile?.division?.name || 'Not provided',
+        e.courseId,
+        e.course?.title || 'Course',
+        e.enrolledAt.toISOString().split('T')[0],
+        e.status,
+        progress,
+        completionStatus,
+        avgScore,
+      ];
+    });
+
+    return [headers, ...rows].map((r) => r.map(escapeCsv).join(',')).join('\r\n');
+  }
+
+  async getTraineeNotes(trainerId: string, traineeId: string, courseId?: string) {
+    const courseIds = await this.getTrainerCourseIds(trainerId);
+    if (courseId && !courseIds.includes(courseId)) {
+      throw new ForbiddenException('You are not authorized to access notes for this course.');
+    }
     const enrollment = await this.prisma.courseEnrollment.findFirst({
       where: {
-        courseId: { in: courseIds },
+        courseId: courseId ? courseId : { in: courseIds },
         userId: traineeId,
         status: { not: 'DROPPED' },
       },
@@ -2181,7 +2397,11 @@ export class TrainerService {
     }
 
     const notes = await (this.prisma as any).interventionNote.findMany({
-      where: { trainerId, traineeId },
+      where: {
+        trainerId,
+        traineeId,
+        ...(courseId ? { courseId } : {}),
+      },
       include: {
         trainer: { select: { fullName: true } },
         course: { select: { id: true, title: true } },
@@ -2214,7 +2434,7 @@ export class TrainerService {
         userId: traineeId,
         status: { not: 'DROPPED' },
       },
-      select: { id: true },
+      select: { id: true, courseId: true },
     });
     if (!enrollment) {
       throw new ForbiddenException('You are not authorized to add intervention notes for this trainee.');
@@ -2224,7 +2444,7 @@ export class TrainerService {
       data: {
         trainerId,
         traineeId,
-        courseId: courseId || null,
+        courseId: courseId || enrollment.courseId,
         note: note.trim(),
       },
       include: {
@@ -2265,43 +2485,97 @@ export class TrainerService {
       throw new ForbiddenException('You are not authorized to send reminders to one or more selected trainees.');
     }
 
+    let inAppDelivered = false;
+    let inAppMessage = 'Not requested';
     if (data.channels.inApp) {
-      const notification = await this.prisma.notification.create({
-        data: {
-          title: data.subject,
-          message: data.message,
-          type: 'info',
-        },
-      });
-
-      await this.prisma.notificationRecipient.createMany({
-        data: data.traineeIds.map((userId) => ({
-          notificationId: notification.id,
-          userId,
-          isRead: false,
-        })),
-      });
+      try {
+        const notification = await this.prisma.notification.create({
+          data: {
+            title: data.subject,
+            message: data.message,
+            type: 'info',
+          },
+        });
+        await this.prisma.notificationRecipient.createMany({
+          data: data.traineeIds.map((userId) => ({
+            notificationId: notification.id,
+            userId,
+            isRead: false,
+          })),
+        });
+        inAppDelivered = true;
+        inAppMessage = 'Notification created';
+      } catch (err: any) {
+        inAppDelivered = false;
+        inAppMessage = err?.message || 'In-app notification failed';
+      }
     }
 
-    return {
-      success: true,
-      sentToCount: data.traineeIds.length,
-      emailSentCount: await (async () => {
-        if (!data.channels.email || !this.emailService) return 0;
+    let emailSentCount = 0;
+    let emailDelivered = false;
+    let emailMessage = 'Not requested';
+    if (data.channels.email) {
+      if (!this.emailService) {
+        emailMessage = 'Email service not configured';
+      } else {
         const recipients = await this.prisma.user.findMany({
           where: { id: { in: data.traineeIds } },
           select: { email: true },
         });
-        let sent = 0;
+        let providerConfigured = false;
         for (const r of recipients) {
           if (r.email) {
             const res = await this.emailService.sendReminderEmail(r.email, data.subject, data.message);
-            if (res.sent) sent++;
+            if (res.providerConfigured) providerConfigured = true;
+            if (res.sent) emailSentCount++;
           }
         }
-        return sent;
-      })(),
-      channels: data.channels,
+        if (!providerConfigured) {
+          emailDelivered = false;
+          emailMessage = 'SMTP provider not configured';
+        } else if (emailSentCount === data.traineeIds.length) {
+          emailDelivered = true;
+          emailMessage = 'Email delivered';
+        } else if (emailSentCount > 0) {
+          emailDelivered = true;
+          emailMessage = `Delivered to ${emailSentCount}/${data.traineeIds.length} recipients`;
+        } else {
+          emailDelivered = false;
+          emailMessage = 'Email delivery failed';
+        }
+      }
+    }
+
+    const attemptedChannels = [data.channels.email, data.channels.inApp].filter(Boolean).length;
+    const deliveredChannels = [
+      data.channels.email && emailDelivered,
+      data.channels.inApp && inAppDelivered,
+    ].filter(Boolean).length;
+
+    const status =
+      attemptedChannels === 0 || deliveredChannels === 0
+        ? 'FAILED'
+        : deliveredChannels === attemptedChannels
+        ? 'SENT'
+        : 'PARTIAL';
+
+    return {
+      success: deliveredChannels > 0,
+      status,
+      sentToCount: data.traineeIds.length,
+      emailSentCount,
+      channels: {
+        email: {
+          attempted: Boolean(data.channels.email),
+          delivered: emailDelivered,
+          message: emailMessage,
+        },
+        inApp: {
+          attempted: Boolean(data.channels.inApp),
+          delivered: inAppDelivered,
+          message: inAppMessage,
+        },
+      },
     };
   }
 

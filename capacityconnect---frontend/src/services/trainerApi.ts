@@ -14,6 +14,57 @@ import {
 import { TrainerMonthlyTrend } from '../context/UnifiedDataContext';
 import { TrainerProfileData } from '../context/TrainerDataContext';
 
+export interface ReminderDeliveryResult {
+  success: boolean;
+  status: 'SENT' | 'PARTIAL' | 'FAILED';
+  sentToCount: number;
+  emailSentCount?: number;
+  channels: {
+    email: { attempted: boolean; delivered: boolean; message: string };
+    inApp: { attempted: boolean; delivered: boolean; message: string };
+  };
+}
+
+export interface InterventionNoteItem {
+  id: string;
+  note: string;
+  courseId?: string | null;
+  courseTitle?: string | null;
+  author: string;
+  date: string;
+  createdAt: string;
+}
+
+export interface PaginatedTraineesRow {
+  id: string;
+  trainee: {
+    id: string;
+    name: string;
+    email: string;
+    division: string | null;
+    lastActive: string | null;
+  };
+  enrollment: {
+    id: string;
+    courseId: string;
+    courseTitle: string | null;
+    enrolledAt: string;
+    status: string;
+    rawStatus: string;
+    progress: number;
+    avgScore: number | null;
+    attemptsCount: number;
+  };
+}
+
+export interface PaginatedTraineesResponse {
+  data: PaginatedTraineesRow[];
+  total: number;
+  page: number;
+  limit: number;
+  totalPages: number;
+}
+
 export interface TrainerDashboardMetricsResponse {
   totalCourses: number;
   totalEnrolled: number;
@@ -199,29 +250,62 @@ export const trainerApi = {
     return res.data || [];
   },
 
-  async getTraineeNotes(traineeId: string): Promise<
-    { id: string; note: string; courseId?: string | null; courseTitle?: string | null; author: string; date: string; createdAt: string }[]
-  > {
-    const res = await authFetch<
-      { id: string; note: string; courseId?: string | null; courseTitle?: string | null; author: string; date: string; createdAt: string }[]
-    >(`/trainer/trainees/${traineeId}/notes`);
+  async getTraineesPaginated(params: {
+    page: number;
+    limit: number;
+    search?: string;
+    courseId?: string;
+    status?: string;
+    division?: string;
+  }): Promise<PaginatedTraineesResponse> {
+    const qs = new URLSearchParams();
+    qs.set('page', String(params.page));
+    qs.set('limit', String(params.limit));
+    if (params.search?.trim()) qs.set('search', params.search.trim());
+    if (params.courseId && params.courseId !== 'All') qs.set('courseId', params.courseId);
+    if (params.status && params.status !== 'All') qs.set('status', params.status);
+    if (params.division && params.division !== 'All') qs.set('division', params.division);
+    const res = await authFetch<PaginatedTraineesResponse>(`/trainer/trainees?${qs.toString()}`);
+    return res.data!;
+  },
+
+  async exportTraineesCsv(params: {
+    search?: string;
+    courseId?: string;
+    status?: string;
+    division?: string;
+  }): Promise<Blob> {
+    const baseUrl =
+      (import.meta as any).env?.VITE_API_URL || 'http://localhost:5000/api/v1';
+    const qs = new URLSearchParams();
+    if (params.search?.trim()) qs.set('search', params.search.trim());
+    if (params.courseId && params.courseId !== 'All') qs.set('courseId', params.courseId);
+    if (params.status && params.status !== 'All') qs.set('status', params.status);
+    if (params.division && params.division !== 'All') qs.set('division', params.division);
+    const token = getAccessToken();
+    const res = await fetch(`${baseUrl}/trainer/trainees/export?${qs.toString()}`, {
+      method: 'GET',
+      credentials: 'include',
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+    if (!res.ok) {
+      throw new Error('Failed to export trainee enrollments CSV.');
+    }
+    return await res.blob();
+  },
+
+  async getTraineeNotes(traineeId: string, courseId?: string): Promise<InterventionNoteItem[]> {
+    const qs = courseId ? `?courseId=${encodeURIComponent(courseId)}` : '';
+    const res = await authFetch<InterventionNoteItem[]>(`/trainer/trainees/${traineeId}/notes${qs}`);
     return res.data || [];
   },
 
   async addTraineeNote(
     traineeId: string,
     note: string,
-    courseId?: string,
-  ): Promise<{ id: string; note: string; courseId?: string | null; courseTitle?: string | null; author: string; date: string; createdAt: string }> {
-    const res = await authFetch<{
-      id: string;
-      note: string;
-      courseId?: string | null;
-      courseTitle?: string | null;
-      author: string;
-      date: string;
-      createdAt: string;
-    }>(`/trainer/trainees/${traineeId}/notes`, {
+    courseId: string,
+  ): Promise<InterventionNoteItem> {
+    const res = await authFetch<InterventionNoteItem>(`/trainer/trainees/${traineeId}/notes`, {
       method: 'POST',
       body: JSON.stringify({ note, courseId }),
     });
@@ -233,8 +317,8 @@ export const trainerApi = {
     subject: string,
     message: string,
     channels: { email: boolean; inApp: boolean },
-  ): Promise<{ success: boolean; sentToCount: number; emailSentCount?: number }> {
-    const res = await authFetch<{ success: boolean; sentToCount: number; emailSentCount?: number }>('/trainer/trainees/remind', {
+  ): Promise<ReminderDeliveryResult> {
+    const res = await authFetch<ReminderDeliveryResult>('/trainer/trainees/remind', {
       method: 'POST',
       body: JSON.stringify({ traineeIds, subject, message, channels }),
     });

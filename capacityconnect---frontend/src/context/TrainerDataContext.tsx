@@ -1,6 +1,6 @@
 import { subscribeToRealtimeEvents } from '../services/realtimeClient';
 import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
-import { trainerApi, TrainerDashboardMetricsResponse } from '../services/trainerApi';
+import { trainerApi, TrainerDashboardMetricsResponse, ReminderDeliveryResult } from '../services/trainerApi';
 import { getAccessToken } from '../services/authApi';
 import { useUnifiedData, TrainerMonthlyTrend } from './UnifiedDataContext';
 import {
@@ -75,7 +75,7 @@ interface TrainerDataContextType {
     subject: string,
     message: string,
     channels: { email: boolean; inApp: boolean },
-  ) => Promise<void>;
+  ) => Promise<ReminderDeliveryResult>;
 
   // Library
   materials: TrainerMaterial[];
@@ -409,7 +409,7 @@ export const TrainerDataProvider: React.FC<{ children: React.ReactNode }> = ({ c
     channels: { email: boolean; inApp: boolean },
   ) => {
     try {
-      await trainerApi.sendReminder(traineeIds, subject, message, channels);
+      const result = await trainerApi.sendReminder(traineeIds, subject, message, channels);
       const notif: TrainerNotification = {
         id: `notif-${Date.now()}`,
         title: `Reminder Sent: ${subject}`,
@@ -419,6 +419,7 @@ export const TrainerDataProvider: React.FC<{ children: React.ReactNode }> = ({ c
         read: true,
       };
       setNotifications((prev) => [notif, ...prev]);
+      return result;
     } catch (err) {
       console.error('Failed to send reminder in DB:', err);
       throw err;
