@@ -230,6 +230,19 @@ export class TrainerController {
     };
   }
 
+  @Get('assessments/:id/export')
+  async exportAssessmentResultsCsv(
+    @CurrentUser('userId') trainerId: string,
+    @CurrentUser('role') role: string,
+    @Param('id') id: string,
+    @Res() res: Response,
+  ) {
+    const { csv, fileName } = await this.trainerService.exportAssessmentResultsCsv(trainerId, role, id);
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="${fileName}"`);
+    res.send(csv);
+  }
+
   @Post('assessments')
   async createAssessment(
     @CurrentUser('userId') trainerId: string,
@@ -417,10 +430,11 @@ export class TrainerController {
     }),
   )
   async stageFile(
-    @CurrentUser('id') trainerId: string,
+    @CurrentUser('userId') trainerId: string,
     @UploadedFile() file: Express.Multer.File,
   ) {
-    if (!file) throw new BadRequestException('No file provided');
+    if (!file || !file.buffer) throw new BadRequestException('No file buffer provided');
+    this.trainerService.validateFileSignature(file.buffer, file.originalname);
     const staged = await this.r2Storage.stageUpload(
       file.buffer,
       file.originalname,
@@ -440,17 +454,21 @@ export class TrainerController {
 
   @Get('storage/object')
   async getStorageObject(
+    @CurrentUser('userId') trainerId: string,
+    @CurrentUser('role') role: string,
     @Query('key') key: string,
+    @Query('materialId') materialId: string | undefined,
     @Res() res: any,
   ) {
     if (!key || key.includes('..')) {
       throw new BadRequestException('Invalid storage key');
     }
-    const signed = await this.r2Storage.getSignedDownloadUrl(key, 300);
+    const authorizedKey = await this.trainerService.verifyStorageObjectAccess(trainerId, role, key, materialId);
+    const signed = await this.r2Storage.getSignedDownloadUrl(authorizedKey, 300);
     if (signed) {
       return res.redirect(signed);
     }
-    const stream = await this.r2Storage.getObjectStream(key);
+    const stream = await this.r2Storage.getObjectStream(authorizedKey);
     if (!stream) {
       throw new BadRequestException('Object not found');
     }
@@ -562,10 +580,14 @@ export class TrainerController {
   }
 
   @Post('library/:id/view')
-  async recordLibraryView(@Param('id') id: string) {
+  async recordLibraryView(
+    @CurrentUser('userId') trainerId: string,
+    @CurrentUser('role') role: string,
+    @Param('id') id: string,
+  ) {
     return {
       success: true,
-      data: await this.trainerService.recordLibraryView(id),
+      data: await this.trainerService.recordLibraryView(trainerId, role, id),
     };
   }
 

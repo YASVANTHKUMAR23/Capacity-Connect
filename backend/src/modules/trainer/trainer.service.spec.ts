@@ -1,5 +1,5 @@
 import { BadRequestException, ConflictException, ForbiddenException } from '@nestjs/common';
-import { CourseLevel, CourseStatus } from '@prisma/client';
+import { AssessmentStatus, AssessmentType, CourseLevel, CourseStatus, QuestionType, Role } from '@prisma/client';
 import { TrainerService } from './trainer.service';
 
 describe('TrainerService - Courses', () => {
@@ -49,10 +49,27 @@ describe('TrainerService - Courses', () => {
         deleteMany: jest.fn(),
       },
       assessment: {
+        findUnique: jest.fn(),
         count: jest.fn(),
+        updateMany: jest.fn().mockResolvedValue({ count: 0 }),
+      },
+      assessmentAttempt: {
+        count: jest.fn(),
+        findUnique: jest.fn(),
+        update: jest.fn(),
+      },
+      assessmentAnswer: {
+        findMany: jest.fn(),
+        update: jest.fn(),
       },
       learningMaterial: {
+        findFirst: jest.fn(),
+        findUnique: jest.fn(),
         findMany: jest.fn(),
+        create: jest.fn(),
+        update: jest.fn(),
+        delete: jest.fn(),
+        count: jest.fn(),
       },
       courseEnrollment: {
         findFirst: jest.fn(),
@@ -72,12 +89,14 @@ describe('TrainerService - Courses', () => {
         findMany: jest.fn(),
         create: jest.fn(),
       },
-      $transaction: jest.fn((ops: any[]) => Promise.all(ops)),
+      $transaction: jest.fn((arg: any) => (typeof arg === 'function' ? arg(prisma) : Promise.all(arg))),
     };
 
     r2Storage = {
-      uploadBuffer: jest.fn(),
-      deleteObject: jest.fn(),
+      uploadBuffer: jest.fn().mockResolvedValue({ key: 'k', provider: 'NEON_OBJECT_STORAGE' }),
+      deleteObject: jest.fn().mockResolvedValue(undefined),
+      getObjectStream: jest.fn(),
+      sanitizeFilename: jest.fn((n: string) => n),
     };
     events = { emit: jest.fn() };
     redis = { cleanupByPrefix: jest.fn().mockResolvedValue(undefined) };
@@ -377,5 +396,219 @@ describe('TrainerService - Courses', () => {
     expect(res.status).toBe('PARTIAL');
     expect(res.channels.inApp.delivered).toBe(true);
     expect(res.channels.email.delivered).toBe(false);
+  });
+
+  it('denies Trainer A from downloading Trainer B private resource', async () => {
+    prisma.learningMaterial.findUnique.mockResolvedValue({
+      id: 'mat-1',
+      courseId: 'c-other',
+      uploaderId: 'trainer-b',
+      fileUrl: 'neon://library/c-other/file.pdf',
+    });
+    prisma.course.findUnique.mockResolvedValue({
+      id: 'c-other',
+      authorId: 'trainer-b',
+      trainers: [],
+    });
+
+    await expect(
+      service.getLibraryFileForDownload('trainer-a', Role.TRAINER, 'mat-1'),
+    ).rejects.toThrow(ForbiddenException);
+  });
+
+  it('denies Trainer A from previewing Trainer B staged upload', async () => {
+    await expect(
+      service.verifyStorageObjectAccess('trainer-a', Role.TRAINER, 'staging/trainer-b/secret.pdf'),
+    ).rejects.toThrow(ForbiddenException);
+
+    await expect(
+      service.verifyStorageObjectAccess('trainer-a', Role.TRAINER, 'staging/trainer-a/own.pdf'),
+    ).resolves.toBe('staging/trainer-a/own.pdf');
+  });
+
+  it('denies unauthorized recordLibraryView increment', async () => {
+    prisma.learningMaterial.findUnique.mockResolvedValue({
+      id: 'mat-private',
+      courseId: null,
+      uploaderId: 'trainer-b',
+    });
+
+    await expect(
+      service.recordLibraryView('trainer-a', Role.TRAINER, 'mat-private'),
+    ).rejects.toThrow(ForbiddenException);
+  });
+
+  it('cleans up uploaded storage object when uploadLibraryFile DB creation fails', async () => {
+    prisma.course.findUnique.mockResolvedValue({ id: 'c1', authorId: 'trainer-1', trainers: [] });
+    prisma.learningMaterial.findFirst.mockResolvedValue(null);
+    prisma.learningMaterial.create.mockRejectedValue(new Error('DB write error'));
+
+    const pdfBuffer = Buffer.from('%PDF-1.4 sample pdf');
+    await expect(
+      service.uploadLibraryFile(
+        'trainer-1',
+        Role.TRAINER,
+        {
+          originalname: 'guide.pdf',
+          mimetype: 'application/pdf',
+          size: pdfBuffer.length,
+          buffer: pdfBuffer,
+        } as any,
+        { courseId: 'c1', title: 'Guide' },
+      ),
+    ).rejects.toThrow('DB write error');
+
+    expect(r2Storage.deleteObject).toHaveBeenCalledTimes(1);
+  });
+
+  it('hashes file.buffer in replaceLibraryFile and cleans up new object if DB update fails', async () => {
+    prisma.learningMaterial.findUnique.mockResolvedValue({
+      id: 'mat-1',
+      courseId: 'c1',
+      collection: 'TRAINER_LIBRARY',
+      fileUrl: 'neon://materials/c1/old.pdf',
+    });
+    prisma.course.findUnique.mockResolvedValue({ id: 'c1', authorId: 'trainer-1', trainers: [] });
+    prisma.learningMaterial.findFirst.mockResolvedValue(null);
+    prisma.learningMaterial.update.mockRejectedValue(new Error('DB update failed'));
+
+    const pdfBuffer = Buffer.from('%PDF-1.4 replacement');
+    await expect(
+      service.replaceLibraryFile('trainer-1', Role.TRAINER, 'mat-1', {
+        originalname: 'new.pdf',
+        mimetype: 'application/pdf',
+        size: pdfBuffer.length,
+        buffer: pdfBuffer,
+      } as any),
+    ).rejects.toThrow('DB update failed');
+
+    expect(r2Storage.uploadBuffer).toHaveBeenCalledTimes(1);
+    expect(r2Storage.deleteObject).toHaveBeenCalledWith(expect.stringContaining('materials/c1/'));
+  });
+
+  it('rejects spoofed PDF extension when magic bytes do not match', () => {
+    expect(() =>
+      service.validateFileSignature(Buffer.from('NOT_A_PDF_SCRIPT'), 'malicious.pdf'),
+    ).toThrow(BadRequestException);
+  });
+
+  it('blocks question modification in updateAssessment when attempts already exist', async () => {
+    prisma.assessment.findUnique.mockResolvedValue({
+      id: 'asmt-1',
+      courseId: 'c1',
+      status: AssessmentStatus.DRAFT,
+      totalMarks: 10,
+      passMarks: 5,
+      course: { authorId: 'trainer-1', trainers: [] },
+    });
+    prisma.assessmentAttempt.count.mockResolvedValue(3);
+
+    await expect(
+      service.updateAssessment('trainer-1', Role.TRAINER, 'asmt-1', {
+        questions: [
+          {
+            prompt: 'New Q',
+            type: QuestionType.MCQ,
+            points: 10,
+            options: ['A', 'B'],
+            correctIndex: 0,
+          },
+        ],
+      } as any),
+    ).rejects.toThrow(BadRequestException);
+  });
+
+  it('sets PARTIALLY_GRADED and isCorrect=false for partial marks when subjective answers remain pending', async () => {
+    prisma.assessmentAttempt.findUnique.mockResolvedValue({
+      id: 'att-1',
+      assessmentId: 'asmt-1',
+      maxScore: 10,
+      assessment: {
+        id: 'asmt-1',
+        courseId: 'c1',
+        totalMarks: 10,
+        passMarks: 6,
+        course: { authorId: 'trainer-1', trainers: [] },
+        questions: [
+          { id: 'q1', type: QuestionType.SHORT_ANSWER, points: 5 },
+          { id: 'q2', type: QuestionType.DESCRIPTIVE, points: 5 },
+        ],
+      },
+      answers: [
+        { id: 'ans-1', questionId: 'q1', feedback: null, marksAwarded: 0 },
+        { id: 'ans-2', questionId: 'q2', feedback: null, marksAwarded: 0 },
+      ],
+    });
+    prisma.assessment.findUnique.mockResolvedValue({
+      id: 'asmt-1',
+      course: { authorId: 'trainer-1', trainers: [] },
+    });
+    prisma.assessmentAnswer.update.mockResolvedValue({});
+    prisma.assessmentAnswer.findMany.mockResolvedValue([
+      { id: 'ans-1', questionId: 'q1', marksAwarded: 2, feedback: 'Partial credit' },
+      { id: 'ans-2', questionId: 'q2', marksAwarded: 0, feedback: null },
+    ]);
+    prisma.assessmentAttempt.update.mockImplementation(({ data }: any) => Promise.resolve(data));
+
+    const updated = await service.gradeAttempt('trainer-1', Role.TRAINER, 'att-1', {
+      grades: [{ answerId: 'ans-1', marksAwarded: 2, feedback: 'Partial credit' }],
+    });
+
+    expect(prisma.assessmentAnswer.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: 'ans-1' },
+        data: expect.objectContaining({ marksAwarded: 2, isCorrect: false }),
+      }),
+    );
+    expect(updated.gradingStatus).toBe('PARTIALLY_GRADED');
+    expect(updated.score).toBe(2);
+  });
+
+  it('returns Not provided division, Not recorded time, and formula-safe CSV in assessment results/export', async () => {
+    prisma.assessment.findUnique.mockResolvedValue({
+      id: 'asmt-1',
+      title: 'Final Exam',
+      type: AssessmentType.FINAL,
+      status: AssessmentStatus.LIVE,
+      totalMarks: 10,
+      passMarks: 5,
+      timeLimitMinutes: 30,
+      maxAttempts: 1,
+      shuffleQuestions: false,
+      detectTabSwitching: false,
+      showAnswersAfterDeadline: false,
+      courseId: 'c1',
+      course: { id: 'c1', title: 'Synoptic', authorId: 'trainer-1', trainers: [], _count: { enrollments: 1 } },
+      module: null,
+      questions: [],
+      attempts: [
+        {
+          id: 'att-1',
+          attemptNumber: 1,
+          score: 8,
+          maxScore: 10,
+          percentage: 80,
+          passed: true,
+          timeTakenSec: null,
+          tabSwitchCount: 0,
+          gradingStatus: 'GRADED',
+          submittedAt: new Date('2026-12-05T10:00:00Z'),
+          user: { id: 'u1', fullName: '  =Evil, User', email: 'u1@imd.gov.in', profile: null },
+          answers: [],
+        },
+      ],
+      createdAt: new Date('2026-12-01T00:00:00Z'),
+      updatedAt: new Date('2026-12-05T00:00:00Z'),
+    });
+
+    const results = await service.getAssessmentResults('trainer-1', Role.TRAINER, 'asmt-1');
+    expect(results.submissions[0].division).toBe('Not provided');
+    expect(results.submissions[0].timeTakenMins).toBeNull();
+    expect(results.submissions[0].timeTakenLabel).toBe('Not recorded');
+
+    const { csv } = await service.exportAssessmentResultsCsv('trainer-1', Role.TRAINER, 'asmt-1');
+    expect(csv).toContain("\"'  =Evil, User\"");
+    expect(csv).toContain('Not provided');
+    expect(csv).toContain('Not recorded');
   });
 });

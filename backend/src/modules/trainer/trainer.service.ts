@@ -1367,6 +1367,43 @@ export class TrainerService {
     return results;
   }
 
+  async exportAssessmentResultsCsv(trainerId: string, role: string | undefined, id: string) {
+    const results = await this.getAssessmentResults(trainerId, role, id);
+    const headers = [
+      'Assessment Title',
+      'Course Title',
+      'Trainee Name',
+      'Email',
+      'Division',
+      'Attempt #',
+      'Score',
+      'Max Marks',
+      'Percentage (%)',
+      'Result',
+      'Time Taken',
+      'Grading Status',
+      'Submitted At',
+    ];
+    const rows = results.submissions.map((s: any) => [
+      results.assessment.title,
+      results.assessment.courseTitle || 'Course',
+      s.traineeName,
+      s.traineeEmail,
+      s.division || 'Not provided',
+      s.attemptNumber,
+      s.score,
+      s.maxScore,
+      s.percentage,
+      s.passed ? 'Passed' : 'Failed',
+      s.timeTakenLabel || 'Not recorded',
+      s.gradingStatus,
+      s.submittedAt,
+    ]);
+    const csv = [headers, ...rows].map((r) => r.map((v) => this.escapeCsvField(v)).join(',')).join('\r\n');
+    const safeSlug = String(results.assessment.title || 'assessment').replace(/[^a-z0-9]/gi, '_').toLowerCase();
+    return { csv, fileName: `${safeSlug}_results.csv` };
+  }
+
   async getAssessmentById(trainerId: string, role: string | undefined, id: string) {
     await this.syncDueAssessmentStatuses();
     await this.verifyAssessmentOwnership(id, trainerId, role);
@@ -1451,14 +1488,23 @@ export class TrainerService {
       band.count += 1;
     }
 
-    // Real hardest questions analytics computed from AssessmentAnswer rows
+    const subjectiveTypes = new Set<QuestionType>([QuestionType.SHORT_ANSWER, QuestionType.DESCRIPTIVE]);
+    const questionTypeMap = new Map(a.questions.map((q) => [q.id, q.type]));
+
+    // Real hardest questions analytics computed from evaluated AssessmentAnswer rows
     const hardestQuestions = a.questions
       .map((q, idx) => {
+        const isSubj = subjectiveTypes.has(q.type);
         const answersForQ = a.attempts.flatMap((att) =>
-          att.answers.filter((ans) => ans.questionId === q.id),
+          att.answers.filter((ans) => {
+            if (ans.questionId !== q.id) return false;
+            if (isSubj && ans.feedback === null && (ans.marksAwarded ?? 0) === 0) return false;
+            return true;
+          }),
         );
         const totalAns = answersForQ.length;
         const correctAns = answersForQ.filter((ans) => ans.isCorrect).length;
+        const partialAns = answersForQ.filter((ans) => !ans.isCorrect && (ans.marksAwarded ?? 0) > 0).length;
         const correctPct = totalAns > 0 ? Math.round((correctAns / totalAns) * 100) : 0;
         return {
           questionId: q.id,
@@ -1466,6 +1512,8 @@ export class TrainerService {
           prompt: q.prompt,
           topic: q.topic || 'General',
           totalResponses: totalAns,
+          correctCount: correctAns,
+          partialCount: partialAns,
           correctPct,
         };
       })
@@ -1479,6 +1527,17 @@ export class TrainerService {
         const sortedOpts = [...q.options].sort((x, y) => x.indexNum - y.indexNum);
         const selectedOpt = ans?.selectedId ? sortedOpts.find((o) => o.id === ans.selectedId) : null;
         const correctOpt = sortedOpts.find((o) => o.isCorrect);
+        const isSubj = subjectiveTypes.has(q.type);
+        const isEvaluated = !isSubj || ans?.feedback !== null || (ans?.marksAwarded ?? 0) > 0;
+        const evaluationStatus = !ans
+          ? 'UNANSWERED'
+          : !isEvaluated
+          ? 'NOT_EVALUATED'
+          : ans.isCorrect
+          ? 'CORRECT'
+          : (ans.marksAwarded ?? 0) > 0
+          ? 'PARTIALLY_CORRECT'
+          : 'INCORRECT';
 
         return {
           answerId: ans?.id || null,
@@ -1490,25 +1549,30 @@ export class TrainerService {
           chosen: selectedOpt ? selectedOpt.text : ans?.textAnswer || 'No response',
           correct: correctOpt ? correctOpt.text : q.correctAnswerText || 'Subjective / Rubric graded',
           isCorrect: ans?.isCorrect ?? false,
+          evaluationStatus,
           marksAwarded: ans?.marksAwarded ?? 0,
-          feedback: ans?.feedback || '',
+          feedback: ans?.feedback ?? null,
           explanation: q.explanation || '',
         };
       });
+
+      const recordedSecs = att.timeTakenSec != null && att.timeTakenSec > 0 ? att.timeTakenSec : null;
+      const timeTakenMins = recordedSecs !== null ? Math.max(1, Math.round(recordedSecs / 60)) : null;
 
       return {
         attemptId: att.id,
         traineeId: att.user.id,
         traineeName: att.user.fullName,
         traineeEmail: att.user.email,
-        division: att.user.profile?.division?.name || 'HQ New Delhi',
+        division: att.user.profile?.division?.name || 'Not provided',
         attemptNumber: att.attemptNumber,
         score: att.score,
         maxScore: att.maxScore,
         percentage: Math.round(att.percentage),
         passed: att.passed,
-        timeTakenMins: Math.max(1, Math.round((att.timeTakenSec || 60) / 60)),
-        timeTakenSec: att.timeTakenSec,
+        timeTakenMins,
+        timeTakenLabel: timeTakenMins !== null ? `${timeTakenMins} mins` : 'Not recorded',
+        timeTakenSec: att.timeTakenSec ?? null,
         tabSwitchCount: att.tabSwitchCount,
         gradingStatus: att.gradingStatus,
         submittedAt: att.submittedAt.toISOString(),
@@ -1759,6 +1823,17 @@ export class TrainerService {
       dataToUpdate.showAnswersAfterDeadline = updates.showAnswersAfterDeadline;
     }
 
+    if (normalizedQuestions !== null) {
+      const attemptCount = await this.prisma.assessmentAttempt.count({
+        where: { assessmentId: id },
+      });
+      if (attemptCount > 0) {
+        throw new BadRequestException(
+          'Cannot modify questions on an assessment that already has trainee attempts. Historical submissions and answers are preserved.',
+        );
+      }
+    }
+
     const updated = await this.prisma.$transaction(
       async (tx) => {
         if (normalizedQuestions !== null) {
@@ -1911,6 +1986,7 @@ export class TrainerService {
     const questionMap = new Map<string, (typeof attempt.assessment.questions)[number]>(
       attempt.assessment.questions.map((q) => [q.id, q]),
     );
+    const subjectiveTypes = new Set<QuestionType>([QuestionType.SHORT_ANSWER, QuestionType.DESCRIPTIVE]);
 
     const updatedAttempt = await this.prisma.$transaction(
       async (tx) => {
@@ -1924,12 +2000,13 @@ export class TrainerService {
           const question = questionMap.get(answer.questionId);
           const maxPts = question?.points || 10;
           const clampedMarks = Math.min(Math.max(0, grade.marksAwarded), maxPts);
+          const isFullyCorrect = clampedMarks >= maxPts && maxPts > 0;
           await tx.assessmentAnswer.update({
             where: { id: answer.id },
             data: {
               marksAwarded: clampedMarks,
-              isCorrect: clampedMarks > 0,
-              feedback: grade.feedback ?? answer.feedback,
+              isCorrect: isFullyCorrect,
+              feedback: grade.feedback ?? answer.feedback ?? '',
             },
           });
         }
@@ -1942,13 +2019,29 @@ export class TrainerService {
         const percentage = maxScore > 0 ? Number(((newScore / maxScore) * 100).toFixed(1)) : 0;
         const passed = newScore >= attempt.assessment.passMarks;
 
+        const subjectiveAnswers = refreshedAnswers.filter((ans) => {
+          const q = questionMap.get(ans.questionId);
+          return q && subjectiveTypes.has(q.type);
+        });
+        const evaluatedCount = subjectiveAnswers.filter(
+          (ans) => ans.feedback !== null || (ans.marksAwarded ?? 0) > 0,
+        ).length;
+        const pendingCount = Math.max(0, subjectiveAnswers.length - evaluatedCount);
+
+        const nextGradingStatus =
+          subjectiveAnswers.length === 0 || pendingCount === 0
+            ? 'GRADED'
+            : evaluatedCount === 0
+            ? 'PENDING'
+            : 'PARTIALLY_GRADED';
+
         return await tx.assessmentAttempt.update({
           where: { id: attemptId },
           data: {
             score: newScore,
             percentage,
             passed,
-            gradingStatus: 'GRADED',
+            gradingStatus: nextGradingStatus,
           },
         });
       },
@@ -2166,6 +2259,13 @@ export class TrainerService {
     });
   }
 
+  private escapeCsvField(val: unknown): string {
+    const str = val === null || val === undefined ? '' : String(val);
+    const trimmedStart = str.replace(/^[\s\u00A0]+/, '');
+    const safe = /^[=+\-@\t\r]/.test(trimmedStart) ? `'${str}` : str;
+    return `"${safe.replace(/"/g, '""')}"`;
+  }
+
   private buildEnrollmentWhereClause(
     courseIds: string[],
     query?: { search?: string; courseId?: string; status?: string; division?: string },
@@ -2308,11 +2408,7 @@ export class TrainerService {
     query: { search?: string; courseId?: string; status?: string; division?: string },
   ): Promise<string> {
     const courseIds = await this.getTrainerCourseIds(trainerId);
-    const escapeCsv = (val: unknown) => {
-      const str = String(val ?? '');
-      const safe = /^[=+\-@\t\r]/.test(str) ? `'${str}` : str;
-      return `"${safe.replace(/"/g, '""')}"`;
-    };
+    const escapeCsv = (val: unknown) => this.escapeCsvField(val);
     const headers = [
       'Trainee ID',
       'Trainee Name',
@@ -2606,15 +2702,103 @@ export class TrainerService {
   }
 
   private async cleanupUnreferencedFile(fileUrl: string) {
-    if (!fileUrl || !fileUrl.startsWith('/uploads/materials/')) return;
+    if (!fileUrl) return;
     const refs = await this.prisma.learningMaterial.count({
       where: { fileUrl },
     });
-    if (refs === 0) {
+    if (refs > 0) return;
+
+    if (fileUrl.startsWith('neon://')) {
+      const key = fileUrl.replace('neon://', '');
+      await this.r2Storage.deleteObject(key).catch(() => {});
+      return;
+    }
+
+    if (fileUrl.startsWith('/uploads/materials/')) {
       const filename = fileUrl.replace('/uploads/materials/', '');
       const fullPath = join(process.cwd(), 'uploads', 'materials', filename);
       await this.safeUnlink(fullPath);
     }
+  }
+
+  validateFileSignature(buffer: Buffer, originalName: string) {
+    if (!buffer || buffer.length === 0) {
+      throw new BadRequestException('Uploaded file buffer is empty.');
+    }
+    const ext = (originalName.split('.').pop() || '').toLowerCase();
+    const head4 = buffer.subarray(0, 4);
+
+    if (ext === 'pdf' && buffer.subarray(0, 4).toString('ascii') !== '%PDF') {
+      throw new BadRequestException('Invalid PDF file signature.');
+    }
+    if (ext === 'png' && !(head4[0] === 0x89 && head4[1] === 0x50 && head4[2] === 0x4e && head4[3] === 0x47)) {
+      throw new BadRequestException('Invalid PNG file signature.');
+    }
+    if ((ext === 'jpg' || ext === 'jpeg') && !(head4[0] === 0xff && head4[1] === 0xd8 && head4[2] === 0xff)) {
+      throw new BadRequestException('Invalid JPEG file signature.');
+    }
+    if ((ext === 'zip' || ext === 'docx' || ext === 'pptx' || ext === 'xlsx') && !(head4[0] === 0x50 && head4[1] === 0x4b)) {
+      throw new BadRequestException(`Invalid ${ext.toUpperCase()} archive signature.`);
+    }
+    if (ext === 'webm' && !(head4[0] === 0x1a && head4[1] === 0x45 && head4[2] === 0xdf && head4[3] === 0xa3)) {
+      throw new BadRequestException('Invalid WebM video signature.');
+    }
+    if (ext === 'mp4' && buffer.length >= 8 && buffer.subarray(4, 8).toString('ascii') !== 'ftyp') {
+      throw new BadRequestException('Invalid MP4 video signature.');
+    }
+  }
+
+  async verifyMaterialAccess(materialId: string, userId: string, role?: string) {
+    const material = await this.prisma.learningMaterial.findUnique({ where: { id: materialId } });
+    if (!material) throw new NotFoundException(`Material ${materialId} not found`);
+
+    if (role === Role.ADMIN) return material;
+
+    if (material.courseId) {
+      if (role === Role.TRAINER) {
+        await this.verifyCourseAccess(material.courseId, userId, role);
+        return material;
+      }
+      const enrolled = await this.prisma.courseEnrollment.findUnique({
+        where: { courseId_userId: { courseId: material.courseId, userId } },
+      });
+      if (!enrolled || enrolled.status === 'DROPPED') {
+        throw new ForbiddenException('You must be enrolled in this course to access its materials.');
+      }
+      return material;
+    }
+
+    if (material.uploaderId !== userId) {
+      throw new ForbiddenException('You do not have permission to access this resource.');
+    }
+    return material;
+  }
+
+  async verifyStorageObjectAccess(userId: string, role: string | undefined, key: string, materialId?: string): Promise<string> {
+    if (key.startsWith('staging/')) {
+      if (role !== Role.ADMIN && !key.startsWith(`staging/${userId}/`)) {
+        throw new ForbiddenException('You do not have permission to access this staged upload.');
+      }
+      return key;
+    }
+
+    if (materialId) {
+      const mat = await this.verifyMaterialAccess(materialId, userId, role);
+      if (mat.fileUrl !== `neon://${key}`) {
+        throw new ForbiddenException('Storage key does not match the authorized resource.');
+      }
+      return key;
+    }
+
+    const material = await this.prisma.learningMaterial.findFirst({
+      where: { fileUrl: `neon://${key}` },
+      select: { id: true },
+    });
+    if (!material) {
+      throw new ForbiddenException('You are not authorized to access this storage object.');
+    }
+    await this.verifyMaterialAccess(material.id, userId, role);
+    return key;
   }
 
   private async verifyCourseAccess(courseId: string, userId: string, role?: string) {
@@ -2884,6 +3068,7 @@ export class TrainerService {
     const safeName = this.r2Storage.sanitizeFilename(file.originalname);
     const objectKey = `library/${courseId}/${Date.now()}-${safeName}`;
     if (file.buffer) {
+      this.validateFileSignature(file.buffer, file.originalname);
       await this.r2Storage.uploadBuffer(objectKey, file.buffer, file.mimetype || 'application/octet-stream');
     } else {
       throw new BadRequestException('File buffer missing; Neon Object Storage upload requires memory buffer.');
@@ -2922,6 +3107,7 @@ export class TrainerService {
 
       return this.formatLibraryItem(created);
     } catch (err: any) {
+      await this.r2Storage.deleteObject(objectKey).catch(() => {});
       if (err?.code === 'P2002') {
         await this.safeUnlink(file.path);
         throw new ConflictException(
@@ -2978,26 +3164,24 @@ export class TrainerService {
     return this.formatLibraryItem(updated);
   }
 
+  private readonly recentViewCache = new Map<string, number>();
+
   async replaceLibraryFile(
     trainerId: string,
     role: string | undefined,
     id: string,
     file: Express.Multer.File,
   ) {
-    const existing = await this.prisma.learningMaterial.findUnique({ where: { id } });
-    if (!existing) {
-      await this.safeUnlink(file.path);
-      throw new NotFoundException(`Material ${id} not found`);
+    const existing = await this.verifyMaterialAccess(id, trainerId, role);
+
+    if (!file || !file.buffer || file.buffer.length === 0) {
+      await this.safeUnlink(file?.path);
+      throw new BadRequestException('Uploaded replacement file buffer is missing or empty.');
     }
 
-    if (existing.courseId) {
-      await this.verifyCourseAccess(existing.courseId, trainerId, role);
-    } else if (role !== Role.ADMIN && existing.uploaderId !== trainerId) {
-      await this.safeUnlink(file.path);
-      throw new ForbiddenException('You do not have permission to replace this file.');
-    }
+    this.validateFileSignature(file.buffer, file.originalname);
+    const newHash = createHash('sha256').update(file.buffer).digest('hex');
 
-    const newHash = await this.computeFileSha256(file.path);
     if (existing.courseId) {
       const duplicate = await this.prisma.learningMaterial.findFirst({
         where: {
@@ -3019,51 +3203,45 @@ export class TrainerService {
     const ext = file.originalname.split('.').pop()?.toUpperCase() || 'FILE';
     const safeName = this.r2Storage.sanitizeFilename(file.originalname);
     const objectKey = `materials/${existing.courseId || 'library'}/${Date.now()}-${safeName}`;
-    const fileBuffer =
-      file.buffer || (file.path ? await (await import('fs/promises')).readFile(file.path) : null);
-    if (!fileBuffer) {
-      throw new BadRequestException('Uploaded replacement file is empty.');
-    }
+
     await this.r2Storage.uploadBuffer(
       objectKey,
-      fileBuffer,
+      file.buffer,
       file.mimetype || 'application/octet-stream',
     );
     await this.safeUnlink(file.path);
     const newFileUrl = `neon://${objectKey}`;
 
-    const updated = await this.prisma.learningMaterial.update({
-      where: { id },
-      data: {
-        fileUrl: newFileUrl,
-        fileHash: newHash,
-        fileName: file.originalname,
-        mimeType: file.mimetype,
-        fileFormat: ext,
-        fileSize: this.formatBytes(file.size),
-      },
-      include: {
-        course: { select: { id: true, title: true } },
-        module: { select: { id: true, title: true, sequenceNumber: true } },
-      },
-    });
+    try {
+      const updated = await this.prisma.learningMaterial.update({
+        where: { id },
+        data: {
+          fileUrl: newFileUrl,
+          fileHash: newHash,
+          fileName: file.originalname,
+          mimeType: file.mimetype,
+          fileFormat: ext,
+          fileSize: this.formatBytes(file.size || file.buffer.length),
+        },
+        include: {
+          course: { select: { id: true, title: true } },
+          module: { select: { id: true, title: true, sequenceNumber: true } },
+        },
+      });
 
-    if (oldFileUrl && oldFileUrl !== newFileUrl) {
-      await this.cleanupUnreferencedFile(oldFileUrl);
+      if (oldFileUrl && oldFileUrl !== newFileUrl) {
+        await this.cleanupUnreferencedFile(oldFileUrl);
+      }
+
+      return this.formatLibraryItem(updated);
+    } catch (err) {
+      await this.r2Storage.deleteObject(objectKey).catch(() => {});
+      throw err;
     }
-
-    return this.formatLibraryItem(updated);
   }
 
   async deleteLibraryItem(trainerId: string, role: string | undefined, id: string) {
-    const existing = await this.prisma.learningMaterial.findUnique({ where: { id } });
-    if (!existing) throw new NotFoundException(`Material ${id} not found`);
-
-    if (existing.courseId) {
-      await this.verifyCourseAccess(existing.courseId, trainerId, role);
-    } else if (role !== Role.ADMIN && existing.uploaderId !== trainerId) {
-      throw new ForbiddenException('You do not have permission to delete this resource.');
-    }
+    const existing = await this.verifyMaterialAccess(id, trainerId, role);
 
     await this.prisma.learningMaterial.delete({ where: { id } });
     await this.cleanupUnreferencedFile(existing.fileUrl);
@@ -3071,17 +3249,7 @@ export class TrainerService {
   }
 
   async getLibraryFileForDownload(userId: string, role: string | undefined, id: string) {
-    const material = await this.prisma.learningMaterial.findUnique({ where: { id } });
-    if (!material) throw new NotFoundException(`Material ${id} not found`);
-
-    if (material.courseId && role !== Role.ADMIN && role !== Role.TRAINER) {
-      const enrolled = await this.prisma.courseEnrollment.findUnique({
-        where: { courseId_userId: { courseId: material.courseId, userId } },
-      });
-      if (!enrolled) {
-        throw new ForbiddenException('You must be enrolled in this course to download its materials.');
-      }
-    }
+    const material = await this.verifyMaterialAccess(id, userId, role);
 
     await this.prisma.learningMaterial.update({
       where: { id },
@@ -3110,9 +3278,16 @@ export class TrainerService {
     };
   }
 
-  async recordLibraryView(id: string) {
-    const material = await this.prisma.learningMaterial.findUnique({ where: { id } });
-    if (!material) throw new NotFoundException(`Material ${id} not found`);
+  async recordLibraryView(userId: string, role: string | undefined, id: string) {
+    const material = await this.verifyMaterialAccess(id, userId, role);
+    const dedupeKey = `${userId}:${id}`;
+    const now = Date.now();
+    const lastViewed = this.recentViewCache.get(dedupeKey);
+    if (lastViewed && now - lastViewed < 30000) {
+      return { id: material.id, viewsCount: material.viewsCount };
+    }
+    this.recentViewCache.set(dedupeKey, now);
+
     return await this.prisma.learningMaterial.update({
       where: { id },
       data: { viewsCount: { increment: 1 } },

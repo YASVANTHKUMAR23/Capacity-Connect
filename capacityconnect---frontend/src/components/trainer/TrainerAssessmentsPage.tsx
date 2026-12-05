@@ -386,7 +386,7 @@ export const TrainerAssessmentsPage: React.FC<TrainerAssessmentsPageProps> = ({ 
   const filteredAssessments = useMemo(() => {
     return assessments.filter((a) => {
       if (filterTab !== 'All' && a.status !== filterTab) return false;
-      if (courseFilter !== 'All' && a.courseTitle !== courseFilter) return false;
+      if (courseFilter !== 'All' && a.courseId !== courseFilter) return false;
       if (typeFilter !== 'All' && a.type !== typeFilter) return false;
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase();
@@ -690,27 +690,33 @@ export const TrainerAssessmentsPage: React.FC<TrainerAssessmentsPageProps> = ({ 
     }
   };
 
-  // Export CSV from real submissions
+  // Export CSV from real submissions (with formula-injection neutralization)
   const handleExportResultsCsv = () => {
     if (!resultsData || resultsData.submissions.length === 0) {
       showToast('No trainee submissions available to export.');
       return;
     }
-    const headers = ['Trainee Name', 'Email', 'Division', 'Attempt #', 'Score', 'Max Marks', 'Percentage (%)', 'Result', 'Time Taken (mins)', 'Grading Status', 'Submitted At'];
-    const rows = resultsData.submissions.map((s) => [
-      `"${s.traineeName.replace(/"/g, '""')}"`,
-      `"${s.traineeEmail}"`,
-      `"${s.division.replace(/"/g, '""')}"`,
+    const escapeCsvField = (val: unknown) => {
+      const str = val === null || val === undefined ? '' : String(val);
+      const trimmedStart = str.replace(/^[\s\u00A0]+/, '');
+      const safe = /^[=+\-@\t\r]/.test(trimmedStart) ? `'${str}` : str;
+      return `"${safe.replace(/"/g, '""')}"`;
+    };
+    const headers = ['Trainee Name', 'Email', 'Division', 'Attempt #', 'Score', 'Max Marks', 'Percentage (%)', 'Result', 'Time Taken', 'Grading Status', 'Submitted At'];
+    const rows = resultsData.submissions.map((s: any) => [
+      s.traineeName,
+      s.traineeEmail,
+      s.division || 'Not provided',
       s.attemptNumber,
       s.score,
       s.maxScore,
       s.percentage,
       s.passed ? 'Passed' : 'Failed',
-      s.timeTakenMins,
+      s.timeTakenLabel || (s.timeTakenMins != null ? `${s.timeTakenMins} mins` : 'Not recorded'),
       s.gradingStatus,
-      `"${formatReadableDate(s.submittedAt)}"`,
+      formatReadableDate(s.submittedAt),
     ]);
-    const csv = [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
+    const csv = [headers, ...rows].map((r) => r.map(escapeCsvField).join(',')).join('\r\n');
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
@@ -878,7 +884,7 @@ export const TrainerAssessmentsPage: React.FC<TrainerAssessmentsPageProps> = ({ 
               >
                 <option value="All">All Courses</option>
                 {courses.map((c) => (
-                  <option key={c.id} value={c.title}>
+                  <option key={c.id} value={c.id}>
                     {c.title}
                   </option>
                 ))}
@@ -1302,7 +1308,7 @@ export const TrainerAssessmentsPage: React.FC<TrainerAssessmentsPageProps> = ({ 
                                 </td>
                                 <td className="py-3 px-4 text-slate-700">{sub.division}</td>
                                 <td className="py-3 px-4 font-mono text-[11px] tabular-nums">
-                                  {sub.timeTakenMins} min
+                                  {(sub as any).timeTakenLabel || (sub.timeTakenMins != null ? `${sub.timeTakenMins} min` : 'Not recorded')}
                                   {sub.tabSwitchCount > 0 && (
                                     <span className="block text-[10px] text-amber-600">
                                       {sub.tabSwitchCount} tab switch{sub.tabSwitchCount > 1 ? 'es' : ''}
@@ -1313,9 +1319,14 @@ export const TrainerAssessmentsPage: React.FC<TrainerAssessmentsPageProps> = ({ 
                                   <span className="font-bold text-slate-900 tabular-nums">
                                     {sub.score} / {sub.maxScore} ({sub.percentage}%)
                                   </span>
-                                  {sub.gradingStatus === 'PENDING_REVIEW' && (
+                                  {(sub.gradingStatus === 'PENDING_REVIEW' || sub.gradingStatus === 'PENDING') && (
                                     <span className="block text-[10px] text-amber-600 font-semibold">
                                       Needs manual review
+                                    </span>
+                                  )}
+                                  {sub.gradingStatus === 'PARTIALLY_GRADED' && (
+                                    <span className="block text-[10px] text-blue-600 font-semibold">
+                                      Partially graded
                                     </span>
                                   )}
                                 </td>
@@ -1336,7 +1347,9 @@ export const TrainerAssessmentsPage: React.FC<TrainerAssessmentsPageProps> = ({ 
                                     onClick={() => handleOpenSubmissionModal(sub)}
                                     className="px-2.5 py-1 text-xs font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 rounded-lg cursor-pointer"
                                   >
-                                    {sub.gradingStatus === 'PENDING_REVIEW' ? 'Grade & Review' : 'View answers'}
+                                    {sub.gradingStatus === 'PENDING_REVIEW' || sub.gradingStatus === 'PENDING' || sub.gradingStatus === 'PARTIALLY_GRADED'
+                                      ? 'Grade & Review'
+                                      : 'View answers'}
                                   </button>
                                 </td>
                               </tr>

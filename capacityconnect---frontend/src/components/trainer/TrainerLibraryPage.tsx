@@ -58,7 +58,9 @@ export const TrainerLibraryPage: React.FC<TrainerLibraryPageProps> = ({ showToas
     totalViews: 0,
     totalDownloads: 0,
   });
-  const [pagination, setPagination] = useState({ total: 0, page: 1, limit: 50, totalPages: 1 });
+  const [pageSize, setPageSize] = useState(20);
+  const [pagination, setPagination] = useState({ total: 0, page: 1, limit: 20, totalPages: 1 });
+  const [libraryError, setLibraryError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
 
   // Separate filters per tab
@@ -104,8 +106,10 @@ export const TrainerLibraryPage: React.FC<TrainerLibraryPageProps> = ({ showToas
   // Preview Modal
   const [previewItem, setPreviewItem] = useState<any | null>(null);
 
-  const fetchLibrary = useCallback(async (pageOverride?: number) => {
+  const fetchLibrary = useCallback(async (pageOverride?: number, limitOverride?: number) => {
     setIsLoading(true);
+    setLibraryError(null);
+    const targetLimit = limitOverride ?? pageSize;
     try {
       const data = await trainerApi.getLibrary({
         collection: activeCollection,
@@ -113,21 +117,23 @@ export const TrainerLibraryPage: React.FC<TrainerLibraryPageProps> = ({ showToas
         category: activeCollection === 'TRAINER_LIBRARY' ? selectedCategory : 'All',
         search: searchQuery,
         page: pageOverride ?? pagination.page,
-        limit: 50,
+        limit: targetLimit,
       });
       setItems(data.items || []);
       setPagination(data.pagination);
       if (data.analytics) setAnalytics(data.analytics);
     } catch (err: any) {
-      showToast(err?.message || 'Failed to load library records.');
+      const msg = err?.message || 'Failed to load library records.';
+      setLibraryError(msg);
+      showToast(msg);
     } finally {
       setIsLoading(false);
     }
-  }, [activeCollection, selectedCourseFilter, selectedCategory, searchQuery, pagination.page, showToast]);
+  }, [activeCollection, selectedCourseFilter, selectedCategory, searchQuery, pagination.page, pageSize, showToast]);
 
   useEffect(() => {
-    fetchLibrary(1);
-  }, [activeCollection, selectedCourseFilter, selectedCategory, searchQuery]);
+    fetchLibrary(1, pageSize);
+  }, [activeCollection, selectedCourseFilter, selectedCategory, searchQuery, pageSize]);
 
   useEffect(() => {
     if (!uploadCourseId && courses.length > 0) {
@@ -728,6 +734,60 @@ export const TrainerLibraryPage: React.FC<TrainerLibraryPageProps> = ({ showToas
               </div>
             );
           })}
+        </div>
+      )}
+
+      {libraryError && (
+        <div className="bg-red-50 border border-red-200 rounded-2xl p-4 flex items-center justify-between gap-4">
+          <p className="text-xs font-medium text-red-700">{libraryError}</p>
+          <button
+            type="button"
+            onClick={() => fetchLibrary(pagination.page)}
+            className="px-3 py-1.5 rounded-lg bg-red-600 text-white text-xs font-semibold hover:bg-red-700 transition-colors cursor-pointer shrink-0"
+          >
+            Retry
+          </button>
+        </div>
+      )}
+
+      {/* Server-side Pagination Controls */}
+      {pagination.total > 0 && (
+        <div className="bg-white p-4 rounded-2xl border border-slate-200/90 shadow-2xs flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-slate-600">
+          <div className="flex items-center gap-3">
+            <span>
+              Page <strong className="text-slate-900">{pagination.page}</strong> of{' '}
+              <strong className="text-slate-900">{Math.max(1, pagination.totalPages)}</strong> ·{' '}
+              <strong className="text-slate-900">{pagination.total}</strong> resource(s)
+            </span>
+            <select
+              value={pageSize}
+              onChange={(e) => setPageSize(Number(e.target.value))}
+              aria-label="Resources per page"
+              className="px-2.5 py-1 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-700 cursor-pointer"
+            >
+              <option value={10}>10 / page</option>
+              <option value={20}>20 / page</option>
+              <option value={50}>50 / page</option>
+            </select>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              disabled={isLoading || pagination.page <= 1}
+              onClick={() => fetchLibrary(pagination.page - 1)}
+              className="px-3 py-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 font-semibold disabled:opacity-50 cursor-pointer"
+            >
+              Previous
+            </button>
+            <button
+              type="button"
+              disabled={isLoading || pagination.page >= pagination.totalPages}
+              onClick={() => fetchLibrary(pagination.page + 1)}
+              className="px-3 py-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 font-semibold disabled:opacity-50 cursor-pointer"
+            >
+              Next
+            </button>
+          </div>
         </div>
       )}
 
