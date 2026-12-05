@@ -1,4 +1,5 @@
 import { AdminConfirmModal } from './AdminConfirmModal';
+import { AdminCourseReviewPage } from './AdminCourseReviewPage';
 import React, { useState } from 'react';
 import { Search, ChevronDown, ChevronLeft, ChevronRight, SlidersHorizontal, Plus, Trash2, Power, Loader2 } from 'lucide-react';
 import { useAdminData } from '../../context/AdminDataContext';
@@ -116,7 +117,7 @@ export const CoursesPage: React.FC<CoursesPageProps> = ({ showToast }) => {
 
   if (isLoading) {
     return (
-      <div className="space-y-4 sm:space-y-6 w-full max-w-full min-w-0">
+    <div className="space-y-4 sm:space-y-6 w-full max-w-full min-w-0">
         <div className="flex justify-between items-center">
           <div className="space-y-1.5">
             <div className="h-7 w-40 bg-slate-200/80 rounded-xl animate-pulse" />
@@ -128,6 +129,8 @@ export const CoursesPage: React.FC<CoursesPageProps> = ({ showToast }) => {
       </div>
     );
   }
+
+  if (selectedCourseId) { return <AdminCourseReviewPage courseId={selectedCourseId} onBack={() => setSelectedCourseId(null)} />; }
 
   return (
     <div className="space-y-4 sm:space-y-6 w-full max-w-full min-w-0">
@@ -244,7 +247,20 @@ export const CoursesPage: React.FC<CoursesPageProps> = ({ showToast }) => {
             </thead>
             <tbody className="divide-y divide-slate-100">
               {filteredCourses.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE).map((c) => (
-                <tr key={c.id} className="hover:bg-slate-50/50">
+                <tr
+                  key={c.id}
+                  onClick={() => setSelectedCourseId(c.id)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      setSelectedCourseId(c.id);
+                    }
+                  }}
+                  tabIndex={0}
+                  role="button"
+                  aria-label={`Review course ${c.title}`}
+                  className="hover:bg-slate-50 cursor-pointer transition-colors focus:outline-none focus:bg-blue-50/40"
+                >
                   <td className="py-4 px-5 sm:px-6 whitespace-nowrap">
                     <div className="flex items-center gap-3">
                       <div
@@ -289,7 +305,10 @@ export const CoursesPage: React.FC<CoursesPageProps> = ({ showToast }) => {
                           <button
                             type="button"
                             disabled={isBusy}
-                            onClick={() => handleToggleStatus(c.id, c.status)}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleToggleStatus(c.id, c.status);
+                            }}
                             className={`inline-flex items-center gap-1.5 font-semibold text-xs px-2.5 py-1 rounded-full cursor-pointer transition-colors ${
                               isUpdating
                                 ? 'opacity-80 cursor-wait bg-slate-100 text-slate-500'
@@ -313,7 +332,10 @@ export const CoursesPage: React.FC<CoursesPageProps> = ({ showToast }) => {
                           <button
                             type="button"
                             disabled={isBusy}
-                            onClick={() => handleDeleteCourse(c.id, c.title)}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleDeleteCourse(c.id, c.title);
+                            }}
                             className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
                               isDeleting
                                 ? 'bg-rose-50 text-rose-500 cursor-wait'

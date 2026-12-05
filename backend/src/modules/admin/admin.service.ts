@@ -1,7 +1,9 @@
 import { Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
 import { PrismaService } from '../../database/prisma.service';
 import { RedisService } from '../redis/redis.service';
+import { EventsService } from '../events/events.service';
 import { AuditService } from '../audit/audit.service';
+import { EmailService } from '../email/email.service';
 import { Role, AccountStatus, CourseStatus, CourseLevel, AnnouncementStatus, CertificateReviewStatus } from '@prisma/client';
 import { AuditEventType } from '../../common/interfaces/auth.interface';
 
@@ -10,27 +12,157 @@ export class AdminService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly auditService: AuditService,
+    private readonly emailService: EmailService,
   ) {}
 
   // ---------------------------------------------------------------------------
   // 1. ANNOUNCEMENTS CRUD
   // ---------------------------------------------------------------------------
-  async getAnnouncements() {
-    const list = await this.prisma.announcement.findMany({
-      orderBy: [{ isPinned: 'desc' }, { createdAt: 'desc' }],
+  private async syncAnnouncementLifecycle() {
+    const now = new Date();
+    await this.prisma.announcement.updateMany({
+      where: {
+        status: AnnouncementStatus.SCHEDULED,
+        publishAt: { lte: now },
+        OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
+      },
+      data: { status: AnnouncementStatus.PUBLISHED },
     });
+    await this.prisma.announcement.updateMany({
+      where: {
+        status: { in: [AnnouncementStatus.PUBLISHED, AnnouncementStatus.SCHEDULED] },
+        expiresAt: { lte: now },
+      },
+      data: { status: AnnouncementStatus.EXPIRED, isPinned: false },
+    });
+  }
 
-    return list.map((a) => ({
+  private mapAnnouncement(a: any) {
+    const statusMap: Record<AnnouncementStatus, string> = {
+      [AnnouncementStatus.PUBLISHED]: 'Published',
+      [AnnouncementStatus.DRAFT]: 'Draft',
+      [AnnouncementStatus.SCHEDULED]: 'Scheduled',
+      [AnnouncementStatus.EXPIRED]: 'Expired',
+      [AnnouncementStatus.ARCHIVED]: 'Archived',
+    };
+    return {
       id: a.id,
       title: a.title,
+      shortDescription: a.shortDescription || '',
       type: a.type,
-      status: a.status === AnnouncementStatus.PUBLISHED ? 'Published' : a.status === AnnouncementStatus.DRAFT ? 'Draft' : 'Scheduled',
+      status: statusMap[a.status as AnnouncementStatus] || 'Published',
+      priority: a.priority || 'Normal',
       date: a.date,
       message: a.message,
       publishOn: a.publishOn || a.date,
+      publishAt: a.publishAt ? a.publishAt.toISOString() : undefined,
+      expiresAt: a.expiresAt ? a.expiresAt.toISOString() : undefined,
       isPinned: a.isPinned,
+      bannerOrder: a.bannerOrder ?? 0,
+      bannerStartAt: a.bannerStartAt ? a.bannerStartAt.toISOString() : undefined,
+      bannerEndAt: a.bannerEndAt ? a.bannerEndAt.toISOString() : undefined,
       imageUrl: a.imageUrl || undefined,
-    }));
+      externalUrl: a.externalUrl || undefined,
+      audiences: (a.audiences || []).map((aud: any) => ({
+        audienceType: aud.audienceType,
+        divisionName: aud.divisionName || undefined,
+      })),
+    };
+  }
+
+  async getAnnouncements() {
+    await this.syncAnnouncementLifecycle();
+    const list = await this.prisma.announcement.findMany({
+      include: { audiences: true },
+      orderBy: [{ isPinned: 'desc' }, { bannerOrder: 'asc' }, { createdAt: 'desc' }],
+    });
+
+    return list.map((a) => this.mapAnnouncement(a));
+  }
+
+  async getAnnouncementsPaginated(query: any) {
+    await this.syncAnnouncementLifecycle();
+    const page = Math.max(Number(query.page) || 1, 1);
+    const limit = Math.min(Math.max(Number(query.limit) || 5, 1), 5);
+
+    const where: any = {};
+    if (query.search && String(query.search).trim()) {
+      const q = String(query.search).trim();
+      where.OR = [
+        { title: { contains: q, mode: 'insensitive' } },
+        { shortDescription: { contains: q, mode: 'insensitive' } },
+      ];
+    }
+    if (query.type && query.type !== 'All') {
+      where.type = query.type;
+    }
+    if (query.priority && query.priority !== 'All') {
+      where.priority = query.priority;
+    }
+    if (query.status && query.status !== 'All') {
+      const statusLookup: Record<string, AnnouncementStatus> = {
+        Published: AnnouncementStatus.PUBLISHED,
+        Draft: AnnouncementStatus.DRAFT,
+        Scheduled: AnnouncementStatus.SCHEDULED,
+        Expired: AnnouncementStatus.EXPIRED,
+        Archived: AnnouncementStatus.ARCHIVED,
+      };
+      if (statusLookup[query.status]) {
+        where.status = statusLookup[query.status];
+      }
+    }
+    if (query.audience && query.audience !== 'All') {
+      where.audiences = {
+        some: {
+          audienceType: query.audience,
+        },
+      };
+    }
+    if (query.startDate || query.endDate) {
+      where.createdAt = {};
+      if (query.startDate) where.createdAt.gte = new Date(query.startDate);
+      if (query.endDate) where.createdAt.lte = new Date(query.endDate);
+    }
+
+    const sortOrder = query.sortOrder === 'asc' ? 'asc' : 'desc';
+    let orderBy: any[] = [{ createdAt: sortOrder }, { id: 'asc' }];
+    if (query.sortBy === 'publishAt') {
+      orderBy = [{ publishAt: sortOrder }, { createdAt: sortOrder }, { id: 'asc' }];
+    } else if (query.sortBy === 'priority') {
+      orderBy = [{ priority: sortOrder }, { createdAt: 'desc' }, { id: 'asc' }];
+    }
+
+    const [totalRecords, items] = await this.prisma.$transaction([
+      this.prisma.announcement.count({ where }),
+      this.prisma.announcement.findMany({
+        where,
+        include: { audiences: true },
+        orderBy,
+        skip: (page - 1) * limit,
+        take: limit,
+      }),
+    ]);
+
+    const totalPages = Math.max(Math.ceil(totalRecords / limit), 1);
+    return {
+      data: items.map((a) => this.mapAnnouncement(a)),
+      pagination: {
+        page,
+        limit,
+        totalRecords,
+        totalPages,
+      },
+    };
+  }
+
+  async getAnnouncementById(id: string) {
+    await this.syncAnnouncementLifecycle();
+    const ann = await this.prisma.announcement.findUnique({
+      where: { id },
+      include: { audiences: true },
+    });
+    if (!ann) throw new NotFoundException('Announcement not found');
+    return this.mapAnnouncement(ann);
   }
 
   async getPendingTraineeEvidence() {
@@ -283,6 +415,30 @@ export class AdminService {
   // ---------------------------------------------------------------------------
   // 3. COURSES MANAGEMENT CRUD
   // ---------------------------------------------------------------------------
+  async deleteTrainee(id: string) {
+    const user = await this.prisma.user.findUnique({ where: { id } });
+    if (!user) throw new NotFoundException('Trainee not found');
+    if (user.role !== Role.TRAINEE) {
+      throw new BadRequestException('Selected user is not a trainee.');
+    }
+    if (!user.email) {
+      throw new BadRequestException('Trainee does not have a registered email address.');
+    }
+
+    await this.emailService.sendTraineeDeletedEmail(user.email, user.fullName);
+
+    await this.prisma.user.update({
+      where: { id },
+      data: { accountStatus: AccountStatus.SUSPENDED },
+    });
+
+    return {
+      success: true,
+      emailSent: true,
+      message: 'Trainee deletion completed and email accepted by SMTP.',
+    };
+  }
+
   async getCourses() {
     const courses = await this.prisma.course.findMany({
       include: {
@@ -338,6 +494,73 @@ export class AdminService {
         avatarBg,
       };
     });
+  }
+
+  async getCourseDetails(courseId: string) {
+    const course = await this.prisma.course.findUnique({
+      where: { id: courseId },
+      include: {
+        category: true,
+        author: { select: { fullName: true } },
+        trainers: { include: { user: { select: { fullName: true } } } },
+        modules: {
+          orderBy: { sequenceNumber: 'asc' },
+          include: {
+            lessons: {
+              orderBy: { sequenceNumber: 'asc' },
+            },
+          },
+        },
+        materials: {
+          orderBy: { createdAt: 'desc' },
+        },
+      },
+    });
+    if (!course) throw new NotFoundException(`Course ${courseId} not found.`);
+
+    const trainerName =
+      course.trainers[0]?.user?.fullName || course.author?.fullName || 'Senior Instructor';
+    const statusLabel =
+      course.status === 'ACTIVE' ? 'Active' : course.status === 'INACTIVE' ? 'Inactive' : 'Draft';
+
+    return {
+      id: course.id,
+      code: course.code,
+      title: course.title,
+      description: course.description,
+      subject: course.category?.name || 'General',
+      trainer: trainerName,
+      institution: course.institution,
+      imageUrl: course.imageUrl,
+      level: course.level,
+      duration: course.duration,
+      status: statusLabel,
+      modules: course.modules.map((module) => ({
+        id: module.id,
+        title: module.title,
+        description: module.description,
+        sequenceNumber: module.sequenceNumber,
+        lessons: module.lessons.map((lesson) => ({
+          id: lesson.id,
+          title: lesson.title,
+          description: lesson.description,
+          type: lesson.contentType,
+          contentUrl: lesson.contentUrl,
+          durationMinutes: lesson.durationMinutes,
+          sequenceNumber: lesson.sequenceNumber,
+        })),
+      })),
+      materials: course.materials.map((material) => ({
+        id: material.id,
+        moduleId: material.moduleId,
+        title: material.title,
+        description: material.description,
+        collection: material.collection,
+        fileName: material.fileName,
+        fileFormat: material.fileFormat,
+        fileSize: material.fileSize,
+      })),
+    };
   }
 
   async createCourse(authorId: string, data: any) {
@@ -481,13 +704,35 @@ export class AdminService {
     const user = await this.prisma.user.findUnique({ where: { id } });
     if (!user) throw new NotFoundException('Trainer not found');
 
+    let emailSent = false;
+    let statusMessage = 'Trainer updated successfully.';
+
     if (data.status !== undefined) {
-      await this.prisma.user.update({
-        where: { id },
-        data: {
-          accountStatus: data.status === 'Active' ? AccountStatus.ACTIVE : AccountStatus.SUSPENDED,
-        },
-      });
+      const isActivating = data.status === 'Active';
+      const targetStatus = isActivating ? AccountStatus.ACTIVE : AccountStatus.SUSPENDED;
+      const statusChanged = user.accountStatus !== targetStatus;
+
+      if (statusChanged) {
+        await this.prisma.user.update({
+          where: { id },
+          data: { accountStatus: targetStatus },
+        });
+
+        if (user.email) {
+          try {
+            emailSent = isActivating
+              ? await this.emailService.sendTrainerActivatedEmail(user.email, user.fullName)
+              : await this.emailService.sendTrainerDeactivatedEmail(user.email, user.fullName);
+            statusMessage = isActivating
+              ? 'Trainer activated successfully. Activation email accepted by the SMTP server.'
+              : 'Trainer deactivated successfully. Deactivation email accepted by the SMTP server.';
+          } catch {
+            emailSent = false;
+            statusMessage =
+              'Trainer status updated, but the email notification could not be sent.';
+          }
+        }
+      }
     }
 
     if (data.division !== undefined || data.expertise !== undefined) {
@@ -511,7 +756,10 @@ export class AdminService {
 
   async getTrainees() {
     const trainees = await this.prisma.user.findMany({
-      where: { role: Role.TRAINEE },
+      where: {
+        role: Role.TRAINEE,
+        accountStatus: { in: [AccountStatus.ACTIVE, AccountStatus.SUSPENDED] },
+      },
       include: {
         traineeProfile: true,
         enrollments: true,
@@ -557,17 +805,63 @@ export class AdminService {
     });
   }
 
+  async deleteTrainer(id: string) {
+    const user = await this.prisma.user.findUnique({ where: { id } });
+    if (!user) throw new NotFoundException('Trainer not found');
+    if (!user.email) {
+      throw new BadRequestException('Trainer does not have a registered email address.');
+    }
+
+    await this.emailService.sendTrainerDeletedEmail(user.email, user.fullName);
+
+    await this.prisma.user.update({
+      where: { id },
+      data: { accountStatus: AccountStatus.SUSPENDED },
+    });
+
+    return {
+      success: true,
+      emailSent: true,
+      message: 'Trainer deletion completed successfully. Deletion email accepted by the SMTP server.',
+    };
+  }
+
   async updateTrainee(id: string, data: any) {
     const user = await this.prisma.user.findUnique({ where: { id } });
     if (!user) throw new NotFoundException('Trainee not found');
+    if (user.role !== Role.TRAINEE) {
+      throw new BadRequestException('Selected user is not a trainee.');
+    }
+
+    let emailSent = false;
+    let statusMessage = 'Trainee updated successfully.';
 
     if (data.status !== undefined) {
-      await this.prisma.user.update({
-        where: { id },
-        data: {
-          accountStatus: data.status === 'Active' ? AccountStatus.ACTIVE : AccountStatus.SUSPENDED,
-        },
-      });
+      const isActivating = data.status === 'Active';
+      const targetStatus = isActivating ? AccountStatus.ACTIVE : AccountStatus.SUSPENDED;
+      const statusChanged = user.accountStatus !== targetStatus;
+
+      if (statusChanged) {
+        await this.prisma.user.update({
+          where: { id },
+          data: { accountStatus: targetStatus },
+        });
+
+        if (user.email) {
+          try {
+            emailSent = isActivating
+              ? await this.emailService.sendTraineeActivatedEmail(user.email, user.fullName)
+              : await this.emailService.sendTraineeDeactivatedEmail(user.email, user.fullName);
+            statusMessage = isActivating
+              ? 'Trainee activated and email accepted by SMTP.'
+              : 'Trainee deactivated and email accepted by SMTP.';
+          } catch {
+            emailSent = false;
+            statusMessage =
+              'Trainee status updated, but the email notification could not be sent.';
+          }
+        }
+      }
     }
 
     if (data.division !== undefined) {

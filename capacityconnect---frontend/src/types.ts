@@ -323,16 +323,30 @@ export interface UserDirectoryItem {
   initials: string;
 }
 
+export interface AnnouncementAudienceItem {
+  audienceType: 'EVERYONE' | 'TRAINERS' | 'TRAINEES' | 'ADMINS' | 'DIVISION';
+  divisionName?: string;
+}
+
 export interface AnnouncementItem {
   id: string;
   title: string;
+  shortDescription?: string;
   type: 'Announcement' | 'New content' | 'Achievement' | 'Notification';
-  status: 'Published' | 'Scheduled' | 'Draft';
+  status: 'Published' | 'Scheduled' | 'Draft' | 'Expired' | 'Archived';
+  priority?: 'Normal' | 'Important' | 'Urgent';
   date: string;
   message: string;
   publishOn: string;
+  publishAt?: string;
+  expiresAt?: string;
   isPinned: boolean;
+  bannerOrder?: number;
+  bannerStartAt?: string;
+  bannerEndAt?: string;
   imageUrl?: string;
+  externalUrl?: string;
+  audiences?: AnnouncementAudienceItem[];
 }
 
 export interface RejectedUserRecord {

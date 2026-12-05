@@ -1,3 +1,4 @@
+import { subscribeToRealtimeEvents } from '../services/realtimeClient';
 import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
 import { adminApi, DashboardMetricsResponse } from '../services/adminApi';
 import { getAccessToken } from '../services/authApi';
@@ -32,8 +33,10 @@ interface AdminDataContextType {
 
   trainers: TrainerItem[];
   updateTrainer: (id: string, updates: Partial<TrainerItem>) => Promise<void>;
+  deleteTrainer: (id: string) => Promise<void>;
   trainees: TraineeItem[];
   updateTrainee: (id: string, updates: Partial<TraineeItem>) => Promise<void>;
+  deleteTrainee: (id: string) => Promise<void>;
   courses: CourseItem[];
   createCourse: (data: Partial<CourseItem>) => Promise<void>;
   updateCourse: (id: string, updates: Partial<CourseItem>) => Promise<void>;
@@ -266,7 +269,7 @@ export const AdminDataProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     window.addEventListener('cc_auth_logout', handleLogoutOrExpired);
     window.addEventListener('cc_session_expired', handleLogoutOrExpired);
 
-    return () => {
+  return () => {
       window.removeEventListener('cc_auth_login', handleLogin);
       window.removeEventListener('cc_auth_logout', handleLogoutOrExpired);
       window.removeEventListener('cc_session_expired', handleLogoutOrExpired);
@@ -370,6 +373,16 @@ export const AdminDataProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   };
 
   // 3. Courses CRUD
+  const deleteTrainee = async (id: string) => {
+    try {
+      await adminApi.deleteTrainee(id);
+      setTrainees((prev) => prev.map((t) => (t.id === id ? { ...t, status: 'Inactive' } : t)));
+    } catch (err) {
+      console.error('Failed to delete trainee:', err);
+      throw err;
+    }
+  };
+
   const createCourse = async (data: Partial<CourseItem>) => {
     try {
       const created = await adminApi.createCourse(data);
@@ -406,6 +419,16 @@ export const AdminDataProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       setTrainers((prev) => prev.map((t) => (t.id === id ? { ...t, ...updated } : t)));
     } catch (err) {
       console.error('Failed to update trainer:', err);
+      throw err;
+    }
+  };
+
+  const deleteTrainer = async (id: string) => {
+    try {
+      await adminApi.deleteTrainer(id);
+      setTrainers((prev) => prev.map((t) => (t.id === id ? { ...t, status: 'Inactive' } : t)));
+    } catch (err) {
+      console.error('Failed to delete trainer:', err);
       throw err;
     }
   };
@@ -471,6 +494,15 @@ export const AdminDataProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     }
   };
 
+  useEffect(() => {
+    const unsub = subscribeToRealtimeEvents((ev) => {
+      if (ev.type?.startsWith('course.') || ev.type?.startsWith('announcement.') || ev.type?.startsWith('material.')) {
+        void refreshAllData();
+      }
+    });
+    return () => unsub();
+  }, [refreshAllData]);
+
   return (
     <AdminDataContext.Provider
       value={{
@@ -492,8 +524,10 @@ export const AdminDataProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
         trainers,
         updateTrainer,
+        deleteTrainer,
         trainees,
         updateTrainee,
+        deleteTrainee,
         courses,
         createCourse,
         updateCourse,

@@ -1,3 +1,4 @@
+import { subscribeToRealtimeEvents } from '../services/realtimeClient';
 import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
 import { trainerApi, TrainerDashboardMetricsResponse } from '../services/trainerApi';
 import { getAccessToken } from '../services/authApi';
@@ -282,7 +283,7 @@ export const TrainerDataProvider: React.FC<{ children: React.ReactNode }> = ({ c
     window.addEventListener('cc_auth_logout', handleLogout);
     window.addEventListener('cc_session_expired', handleLogout);
 
-    return () => {
+  return () => {
       window.removeEventListener('cc_auth_login', handleLogin);
       window.removeEventListener('cc_auth_logout', handleLogout);
       window.removeEventListener('cc_session_expired', handleLogout);
@@ -576,6 +577,15 @@ export const TrainerDataProvider: React.FC<{ children: React.ReactNode }> = ({ c
       setChatMessages((prev) => [...prev, botMsg]);
     }, 400);
   };
+
+  useEffect(() => {
+    const unsub = subscribeToRealtimeEvents((ev) => {
+      if (ev.type?.startsWith('course.') || ev.type?.startsWith('announcement.') || ev.type?.startsWith('material.')) {
+        void refreshTrainerData();
+      }
+    });
+    return () => unsub();
+  }, [refreshTrainerData]);
 
   return (
     <TrainerDataContext.Provider

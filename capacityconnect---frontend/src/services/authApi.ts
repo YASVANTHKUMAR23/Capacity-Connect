@@ -42,6 +42,39 @@ export interface ApiResponse<T = any> {
 
 import i18n from '../i18n';
 
+export async function refreshAccessToken(): Promise<string | null> {
+  if (!activeRefreshTokenPromise) {
+    activeRefreshTokenPromise = (async () => {
+      try {
+        const refreshRes = await fetch(`${API_BASE_URL}/auth/refresh`, {
+          method: 'POST',
+          credentials: 'include',
+          headers: { 'Content-Type': 'application/json' },
+        });
+        if (refreshRes.ok) {
+          const refreshData = await refreshRes.json();
+          if (refreshData.accessToken) {
+            setAccessToken(refreshData.accessToken);
+            return refreshData.accessToken;
+          }
+        }
+        setAccessToken(null);
+        if (typeof window !== 'undefined') {
+          localStorage.removeItem('cc_active_screen');
+          window.dispatchEvent(new Event('cc_session_expired'));
+        }
+        return null;
+      } catch {
+        setAccessToken(null);
+        return null;
+      } finally {
+        activeRefreshTokenPromise = null;
+      }
+    })();
+  }
+  return activeRefreshTokenPromise;
+}
+
 export async function authFetch<T = any>(endpoint: string, options: RequestInit = {}): Promise<ApiResponse<T>> {
   const headers = new Headers(options.headers || {});
   if (!headers.has('Content-Type') && !(options.body instanceof FormData)) {

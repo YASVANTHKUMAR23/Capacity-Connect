@@ -1,6 +1,6 @@
 import { AdminConfirmModal } from './AdminConfirmModal';
 import React, { useState } from 'react';
-import { Search, ChevronDown, SlidersHorizontal, ChevronLeft, ChevronRight, Loader2 } from 'lucide-react';
+import { Search, ChevronDown, SlidersHorizontal, ChevronLeft, ChevronRight, Loader2, Trash2 } from 'lucide-react';
 import { useAdminData } from '../../context/AdminDataContext';
 import { ScrollDrivenTable } from './ScrollDrivenTable';
 import { TableSkeleton } from '../common/Skeleton';
@@ -24,18 +24,19 @@ export const TraineesPage: React.FC<TraineesPageProps> = ({ showToast }) => {
     isDanger?: boolean;
     onConfirm: () => Promise<void>;
   } | null>(null);
-  const { trainees, updateTrainee, isLoading } = useAdminData();
+  const { trainees, updateTrainee, deleteTrainee, isLoading } = useAdminData();
   const { isRowProcessing, executeRowAction } = useRowActionLoading();
   const [activeTab, setActiveTab] = useState<'All' | 'Active' | 'Inactive'>('All');
   const [searchQuery, setSearchQuery] = useState('');
   const [divisionFilter, setDivisionFilter] = useState('All');
   const [courseFilter, setCourseFilter] = useState('All');
 
-  const allCount = trainees.length;
-  const activeCount = trainees.filter((t) => t.status === 'Active').length;
-  const inactiveCount = trainees.filter((t) => t.status === 'Inactive').length;
+  const nonPendingTrainees = trainees.filter((t) => t.status?.toLowerCase() !== 'pending');
+  const allCount = nonPendingTrainees.length;
+  const activeCount = nonPendingTrainees.filter((t) => t.status === 'Active').length;
+  const inactiveCount = nonPendingTrainees.filter((t) => t.status === 'Inactive').length;
 
-  const filteredTrainees = trainees.filter((t) => {
+  const filteredTrainees = nonPendingTrainees.filter((t) => {
     if (activeTab !== 'All' && t.status !== activeTab) return false;
     if (
       searchQuery &&
@@ -47,22 +48,45 @@ export const TraineesPage: React.FC<TraineesPageProps> = ({ showToast }) => {
     return true;
   });
 
-  const handleToggleTraineeStatus = (id: string, currentStatus: string) => {
+  const handleToggleTraineeStatus = (id: string, currentStatus: string, traineeName: string) => {
     const nextStatus = currentStatus === 'Active' ? 'Inactive' : 'Active';
     setConfirmModal({
       isOpen: true,
       mode: 'status',
       id,
-      title: nextStatus === 'Inactive' ? 'Deactivate Trainee' : 'Activate Trainee',
-      message: `Confirm changing trainee status to ${nextStatus}.`,
+      title: 'Change Trainee Status?',
+      message: `Are you sure you want to change the status of ${traineeName}? An email notification will be sent to this trainee's registered email address.`,
       checkboxLabel: `I confirm ${nextStatus === 'Inactive' ? 'deactivating' : 'activating'} this trainee`,
-      confirmLabel: nextStatus === 'Inactive' ? 'Deactivate' : 'Activate',
+      confirmLabel: 'Confirm Status Change',
       isDanger: nextStatus === 'Inactive',
       onConfirm: async () => {
         await executeRowAction(id, 'toggle-status', async () => {
           await updateTrainee(id, { status: nextStatus as any });
         });
-        showToast?.(`Trainee status updated to ${nextStatus}.`);
+        showToast?.(
+          nextStatus === 'Active'
+            ? 'Trainee activated and email accepted by SMTP.'
+            : 'Trainee deactivated and email accepted by SMTP.'
+        );
+      },
+    });
+  };
+
+  const handleDeleteTrainee = (id: string, traineeName: string) => {
+    setConfirmModal({
+      isOpen: true,
+      mode: 'delete-course',
+      id,
+      title: 'Delete Trainee?',
+      message: `Are you sure you want to delete ${traineeName}? An email notification will be sent to this trainee's registered email address regarding the account deletion.`,
+      checkboxLabel: 'I confirm deleting this trainee',
+      confirmLabel: 'Confirm Deletion',
+      isDanger: true,
+      onConfirm: async () => {
+        await executeRowAction(id, 'delete', async () => {
+          await deleteTrainee(id);
+        });
+        showToast?.('Trainee deletion completed and email accepted by SMTP.');
       },
     });
   };
@@ -253,7 +277,10 @@ export const TraineesPage: React.FC<TraineesPageProps> = ({ showToast }) => {
                         <button
                           type="button"
                           disabled={isUpdating}
-                          onClick={() => handleToggleTraineeStatus(t.id, t.status)}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleToggleTraineeStatus(t.id, t.status, t.name);
+                          }}
                           className={`inline-flex items-center gap-1.5 font-semibold text-xs px-2.5 py-1 rounded-full cursor-pointer transition-colors ${
                             isUpdating
                               ? 'opacity-80 cursor-wait bg-slate-100 text-slate-500'

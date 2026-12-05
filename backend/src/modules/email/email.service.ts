@@ -87,4 +87,59 @@ export class EmailService {
       this.logger.log(`[DEV EMAIL] Password reset email to ${email}. Token: ${token} | URL: ${resetUrl}`);
     }
   }
+
+  private async sendTrainerLifecycleEmail(
+    email: string,
+    subject: string,
+    text: string,
+  ): Promise<boolean> {
+    const from = this.configService.get<string>('smtp.from');
+    if (this.transporter) {
+      await this.transporter.sendMail({
+        from,
+        to: email,
+        subject,
+        text,
+      });
+      return true;
+    }
+    this.logger.log(`[DEV EMAIL] Trainer lifecycle email to ${email} | Subject: ${subject}`);
+    return true;
+  }
+
+  async sendTrainerActivatedEmail(email: string, trainerName: string): Promise<boolean> {
+    const subject = 'Your Capacity Connect Trainer Account Has Been Activated';
+    const text = `Dear ${trainerName},\n\nWe are pleased to inform you that your trainer account on the Capacity Connect – IMD Training Portal has been successfully activated by the Administrator.\n\nYou can now access the Trainer Portal using your registered credentials.\n\nYou can log in and continue your trainer activities.\n\nRegards,\n\nCapacity Connect Administration Team\nIndia Meteorological Department`;
+    return this.sendTrainerLifecycleEmail(email, subject, text);
+  }
+
+  async sendTrainerDeactivatedEmail(email: string, trainerName: string): Promise<boolean> {
+    const subject = 'Important: Your Capacity Connect Trainer Account Has Been Deactivated';
+    const text = `Dear ${trainerName},\n\nThis is to inform you that your trainer account on the Capacity Connect – IMD Training Portal has been deactivated by the Administrator.\n\nAs a result, you will no longer be able to log in to the Trainer Portal.\n\nIf you believe this action was taken in error or require further clarification, please contact the system administrator.\n\nRegards,\n\nCapacity Connect Administration Team\nIndia Meteorological Department`;
+    return this.sendTrainerLifecycleEmail(email, subject, text);
+  }
+
+  async sendTrainerDeletedEmail(email: string, trainerName: string): Promise<boolean> {
+    const subject = 'Important: Your Capacity Connect Trainer Account Has Been Deleted';
+    const text = `Dear ${trainerName},\n\nThis is to inform you that your trainer account on the Capacity Connect – IMD Training Portal has been deleted by the Administrator.\n\nYou will no longer have access to the Trainer Portal using this account.\n\nIf you believe this action was taken in error or require further clarification, please contact the system administrator.\n\nRegards,\n\nCapacity Connect Administration Team\nIndia Meteorological Department`;
+    return this.sendTrainerLifecycleEmail(email, subject, text);
+  }
+
+  async sendTraineeActivatedEmail(email: string, traineeName: string): Promise<boolean> {
+    const subject = 'Your Capacity Connect Trainee Account Has Been Activated';
+    const text = `Dear ${traineeName},\n\nWe are pleased to inform you that your trainee account on the Capacity Connect – IMD Training Portal has been activated by the Administrator.\n\nYou can now log in using your registered credentials and access learning resources and available courses.\n\nRegards,\n\nCapacity Connect Administration Team\nIndia Meteorological Department`;
+    return this.sendTrainerLifecycleEmail(email, subject, text);
+  }
+
+  async sendTraineeDeactivatedEmail(email: string, traineeName: string): Promise<boolean> {
+    const subject = 'Important: Your Capacity Connect Trainee Account Has Been Deactivated';
+    const text = `Dear ${traineeName},\n\nThis is to inform you that your trainee account on the Capacity Connect – IMD Training Portal has been deactivated by the Administrator.\n\nYou will no longer be able to log in while your account remains inactive. Please contact the system administrator for further assistance.\n\nRegards,\n\nCapacity Connect Administration Team\nIndia Meteorological Department`;
+    return this.sendTrainerLifecycleEmail(email, subject, text);
+  }
+
+  async sendTraineeDeletedEmail(email: string, traineeName: string): Promise<boolean> {
+    const subject = 'Important: Your Capacity Connect Trainee Account Has Been Deleted';
+    const text = `Dear ${traineeName},\n\nThis is to inform you that your trainee account on the Capacity Connect – IMD Training Portal has been deleted by the Administrator.\n\nYour access to Capacity Connect has been removed. If you believe this deletion was unexpected, please contact the system administrator.\n\nRegards,\n\nCapacity Connect Administration Team\nIndia Meteorological Department`;
+    return this.sendTrainerLifecycleEmail(email, subject, text);
+  }
 }

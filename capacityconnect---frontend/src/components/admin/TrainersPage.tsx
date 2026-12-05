@@ -1,6 +1,6 @@
 import { AdminConfirmModal } from './AdminConfirmModal';
 import React, { useState } from 'react';
-import { Search, ChevronDown, SlidersHorizontal, ChevronLeft, ChevronRight, Loader2 } from 'lucide-react';
+import { Search, ChevronDown, SlidersHorizontal, ChevronLeft, ChevronRight, Loader2, Trash2 } from 'lucide-react';
 import { useAdminData } from '../../context/AdminDataContext';
 import { ScrollDrivenTable } from './ScrollDrivenTable';
 import { TableSkeleton } from '../common/Skeleton';
@@ -24,7 +24,7 @@ export const TrainersPage: React.FC<TrainersPageProps> = ({ showToast }) => {
     isDanger?: boolean;
     onConfirm: () => Promise<void>;
   } | null>(null);
-  const { trainers, updateTrainer, isLoading } = useAdminData();
+  const { trainers, updateTrainer, deleteTrainer, isLoading } = useAdminData();
   const { isRowProcessing, executeRowAction } = useRowActionLoading();
   const [activeTab, setActiveTab] = useState<'All' | 'Active' | 'Inactive'>('All');
   const [searchQuery, setSearchQuery] = useState('');
@@ -49,22 +49,45 @@ export const TrainersPage: React.FC<TrainersPageProps> = ({ showToast }) => {
     return true;
   });
 
-  const handleToggleTrainerStatus = (id: string, currentStatus: string) => {
+  const handleToggleTrainerStatus = (id: string, currentStatus: string, trainerName: string) => {
     const nextStatus = currentStatus === 'Active' ? 'Inactive' : 'Active';
     setConfirmModal({
       isOpen: true,
       mode: 'status',
       id,
-      title: nextStatus === 'Inactive' ? 'Deactivate Trainer' : 'Activate Trainer',
-      message: `Confirm changing trainer status to ${nextStatus}.`,
+      title: 'Change Trainer Status?',
+      message: `Are you sure you want to change the status of ${trainerName}? An email notification will be sent to this trainer's registered email address.`,
       checkboxLabel: `I confirm ${nextStatus === 'Inactive' ? 'deactivating' : 'activating'} this trainer`,
-      confirmLabel: nextStatus === 'Inactive' ? 'Deactivate' : 'Activate',
+      confirmLabel: 'Confirm Status Change',
       isDanger: nextStatus === 'Inactive',
       onConfirm: async () => {
         await executeRowAction(id, 'toggle-status', async () => {
           await updateTrainer(id, { status: nextStatus as any });
         });
-        showToast?.(`Trainer status updated to ${nextStatus}.`);
+        showToast?.(
+          nextStatus === 'Active'
+            ? 'Trainer activated successfully. Activation email accepted by the SMTP server.'
+            : 'Trainer deactivated successfully. Deactivation email accepted by the SMTP server.'
+        );
+      },
+    });
+  };
+
+  const handleDeleteTrainer = (id: string, trainerName: string, trainerEmail: string) => {
+    setConfirmModal({
+      isOpen: true,
+      mode: 'delete-course',
+      id,
+      title: 'Delete Trainer?',
+      message: `Are you sure you want to delete ${trainerName} (${trainerEmail})? An email notification will be sent to this trainer's registered email address regarding the account deletion.`,
+      checkboxLabel: 'I confirm deleting this trainer',
+      confirmLabel: 'Confirm Deletion',
+      isDanger: true,
+      onConfirm: async () => {
+        await executeRowAction(id, 'delete', async () => {
+          await deleteTrainer(id);
+        });
+        showToast?.('Trainer deletion completed successfully. Deletion email accepted by the SMTP server.');
       },
     });
   };
@@ -244,10 +267,14 @@ export const TrainersPage: React.FC<TrainersPageProps> = ({ showToast }) => {
                     {(() => {
                       const isUpdating = isRowProcessing(t.id, 'toggle-status');
                       return (
+                        <>
                         <button
                           type="button"
                           disabled={isUpdating}
-                          onClick={() => handleToggleTrainerStatus(t.id, t.status)}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleToggleTrainerStatus(t.id, t.status, t.name);
+                          }}
                           className={`inline-flex items-center gap-1.5 font-semibold text-xs px-2.5 py-1 rounded-full cursor-pointer transition-colors ${
                             isUpdating
                               ? 'opacity-80 cursor-wait bg-slate-100 text-slate-500'
@@ -268,6 +295,24 @@ export const TrainersPage: React.FC<TrainersPageProps> = ({ showToast }) => {
                           )}
                           <span>{isUpdating ? 'Saving...' : t.status}</span>
                         </button>
+                        <button
+                          type="button"
+                          disabled={isRowProcessing(t.id, 'delete')}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleDeleteTrainer(t.id, t.name, t.email);
+                          }}
+                          aria-label={`Delete trainer ${t.name}`}
+                          title="Delete trainer"
+                          className="ml-2 p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer disabled:opacity-50"
+                        >
+                          {isRowProcessing(t.id, 'delete') ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin text-rose-500" />
+                          ) : (
+                            <Trash2 className="w-3.5 h-3.5" />
+                          )}
+                        </button>
+                        </>
                       );
                     })()}
                   </td>

@@ -104,7 +104,9 @@ enum MentorshipStatus {
 
 enum AnnouncementStatus {
   DRAFT
+  SCHEDULED
   PUBLISHED
+  EXPIRED
   ARCHIVED
 }
 
@@ -807,21 +809,42 @@ model FeedbackReply {
 // ----------------------------------------------------
 
 model Announcement {
-  id        String             @id @default(uuid()) @db.Uuid
-  authorId  String             @db.Uuid
-  title     String
-  message   String
-  type      String             @default("Announcement") // Announcement, Maintenance, Policy, New content, Achievement
-  status    AnnouncementStatus @default(PUBLISHED)
-  date      String             @default("Today")
-  publishOn String?            @default("Today")
-  isPinned  Boolean            @default(false)
-  imageUrl  String?
-  createdAt DateTime           @default(now()) @db.Timestamptz(6)
+  id               String                 @id @default(uuid()) @db.Uuid
+  authorId         String                 @db.Uuid
+  title            String
+  shortDescription String?
+  message          String
+  type             String                 @default("Announcement") // Announcement, Maintenance, Policy, New content, Achievement
+  status           AnnouncementStatus     @default(PUBLISHED)
+  priority         String                 @default("Normal") // Normal, Important, Urgent
+  date             String                 @default("Today")
+  publishOn        String?                @default("Today")
+  publishAt        DateTime?              @db.Timestamptz(6)
+  expiresAt        DateTime?              @db.Timestamptz(6)
+  isPinned         Boolean                @default(false)
+  bannerOrder      Int                    @default(0)
+  bannerStartAt    DateTime?              @db.Timestamptz(6)
+  bannerEndAt      DateTime?              @db.Timestamptz(6)
+  imageUrl         String?
+  externalUrl      String?
+  createdAt        DateTime               @default(now()) @db.Timestamptz(6)
+  updatedAt        DateTime               @default(now()) @updatedAt @db.Timestamptz(6)
 
-  author User @relation("AnnouncementAuthor", fields: [authorId], references: [id], onDelete: Cascade)
+  author    User                   @relation("AnnouncementAuthor", fields: [authorId], references: [id], onDelete: Cascade)
+  audiences AnnouncementAudience[]
 
   @@map("announcements")
+}
+
+model AnnouncementAudience {
+  id             String       @id @default(uuid()) @db.Uuid
+  announcementId String       @db.Uuid
+  audienceType   String       // EVERYONE, TRAINERS, TRAINEES, ADMINS, DIVISION
+  divisionName   String?
+  announcement   Announcement @relation(fields: [announcementId], references: [id], onDelete: Cascade)
+
+  @@index([announcementId])
+  @@map("announcement_audiences")
 }
 
 model Notification {

@@ -10,6 +10,8 @@ import { createReadStream, promises as fsPromises } from 'fs';
 import { join } from 'path';
 import { PrismaService } from '../../database/prisma.service';
 import { R2StorageService } from '../../storage/r2-storage.service';
+import { EventsService } from '../events/events.service';
+import { RedisService } from '../redis/redis.service';
 import {
   AssessmentStatus,
   AssessmentType,
@@ -32,6 +34,8 @@ export class TrainerService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly r2Storage: R2StorageService,
+    private readonly redis: RedisService,
+    private readonly events: EventsService,
   ) {}
 
   // Resolve trainer's courses or all courses if trainer has no specific courses yet
@@ -355,6 +359,13 @@ export class TrainerService {
       },
     });
 
+    await this.redis.cleanupByPrefix('cc:v1:gen:trainee:').catch(() => {});
+    this.events.emit({
+      type: 'course.published',
+      entityId: course.id,
+      courseId: course.id,
+      targetRoles: ['ADMIN', 'TRAINER', 'TRAINEE'],
+    });
     return {
       id: course.id,
       code: course.code,
@@ -583,6 +594,13 @@ export class TrainerService {
       },
     });
 
+    await this.redis.cleanupByPrefix('cc:v1:gen:trainee:').catch(() => {});
+    this.events.emit({
+      type: 'course.updated',
+      entityId: updated.id,
+      courseId: updated.id,
+      targetRoles: ['ADMIN', 'TRAINER', 'TRAINEE'],
+    });
     return {
       id: updated.id,
       code: updated.code,

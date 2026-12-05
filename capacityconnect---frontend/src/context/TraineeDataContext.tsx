@@ -1,3 +1,4 @@
+import { subscribeToRealtimeEvents } from '../services/realtimeClient';
 import React, { createContext, useContext, useState, useCallback, useEffect } from 'react';
 import {
   TraineeCourseItem,
@@ -158,7 +159,7 @@ export const TraineeDataProvider: React.FC<{ children: React.ReactNode }> = ({ c
     window.addEventListener('cc_auth_logout', handleLogout);
     window.addEventListener('cc_session_expired', handleLogout);
 
-    return () => {
+  return () => {
       window.removeEventListener('cc_auth_login', handleLogin);
       window.removeEventListener('cc_auth_logout', handleLogout);
       window.removeEventListener('cc_session_expired', handleLogout);
@@ -282,6 +283,15 @@ export const TraineeDataProvider: React.FC<{ children: React.ReactNode }> = ({ c
   ) => {
     await traineeApi.submitCourseFeedback(courseId, rating, metrics, comment);
   };
+
+  useEffect(() => {
+    const unsub = subscribeToRealtimeEvents((ev) => {
+      if (ev.type?.startsWith('course.') || ev.type?.startsWith('announcement.') || ev.type?.startsWith('material.')) {
+        void refreshTraineeData();
+      }
+    });
+    return () => unsub();
+  }, [refreshTraineeData]);
 
   return (
     <TraineeDataContext.Provider

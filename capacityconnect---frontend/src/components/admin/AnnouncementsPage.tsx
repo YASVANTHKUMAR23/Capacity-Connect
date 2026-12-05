@@ -29,6 +29,7 @@ interface AnnouncementsPageProps {
 export const AnnouncementsPage: React.FC<AnnouncementsPageProps> = ({ showToast }) => {
   const {
     announcements,
+    divisions,
     addAnnouncement,
     updateAnnouncement,
     deleteAnnouncement,
@@ -38,7 +39,15 @@ export const AnnouncementsPage: React.FC<AnnouncementsPageProps> = ({ showToast 
   } = useAdminData();
   const { isRowProcessing, executeRowAction } = useRowActionLoading();
 
+  const PAGE_SIZE = 5;
+  const [currentPage, setCurrentPage] = useState(1);
   const [activeFilter, setActiveFilter] = useState('All');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [statusFilter, setStatusFilter] = useState('All');
+  const [priorityFilter, setPriorityFilter] = useState('All');
+  const [audienceFilter, setAudienceFilter] = useState('All');
+  const [sortBy, setSortBy] = useState<'newest' | 'oldest' | 'priority'>('newest');
+  const [showPreviewModal, setShowPreviewModal] = useState(false);
   const [openActionDropdownId, setOpenActionDropdownId] = useState<string | null>(null);
 
   // Find currently selected announcement or default to first
@@ -48,20 +57,38 @@ export const AnnouncementsPage: React.FC<AnnouncementsPageProps> = ({ showToast 
   // Form states for the right-hand editing panel
   const [formType, setFormType] = useState<AnnouncementItem['type']>(currentAnn?.type || 'Announcement');
   const [formTitle, setFormTitle] = useState(currentAnn?.title || '');
+  const [formShortDescription, setFormShortDescription] = useState(currentAnn?.shortDescription || '');
   const [formMessage, setFormMessage] = useState(currentAnn?.message || '');
+  const [formPriority, setFormPriority] = useState<'Normal' | 'Important' | 'Urgent'>(currentAnn?.priority || 'Normal');
   const [formPublishOn, setFormPublishOn] = useState(currentAnn?.publishOn || '25 Oct 2026, 09:00');
+  const [formExpiresAt, setFormExpiresAt] = useState(currentAnn?.expiresAt ? currentAnn.expiresAt.slice(0, 16) : '');
+  const [formExternalUrl, setFormExternalUrl] = useState(currentAnn?.externalUrl || '');
   const [formIsPinned, setFormIsPinned] = useState(currentAnn?.isPinned || false);
+  const [formBannerOrder, setFormBannerOrder] = useState<number>(currentAnn?.bannerOrder ?? 0);
   const [formImageUrl, setFormImageUrl] = useState<string>(currentAnn?.imageUrl || '');
+  const [formAudienceType, setFormAudienceType] = useState<'EVERYONE' | 'TRAINERS' | 'TRAINEES' | 'ADMINS' | 'DIVISION'>(
+    currentAnn?.audiences?.[0]?.audienceType || 'EVERYONE'
+  );
+  const [formDivisionName, setFormDivisionName] = useState<string>(
+    currentAnn?.audiences?.[0]?.divisionName || ''
+  );
 
   // Sync form when selected announcement changes
   const handleSelectAnnouncement = (item: AnnouncementItem) => {
     setSelectedAnnouncementId(item.id);
     setFormType(item.type);
     setFormTitle(item.title);
+    setFormShortDescription(item.shortDescription || '');
     setFormMessage(item.message);
+    setFormPriority(item.priority || 'Normal');
     setFormPublishOn(item.publishOn);
+    setFormExpiresAt(item.expiresAt ? item.expiresAt.slice(0, 16) : '');
+    setFormExternalUrl(item.externalUrl || '');
     setFormIsPinned(item.isPinned);
+    setFormBannerOrder(item.bannerOrder ?? 0);
     setFormImageUrl(item.imageUrl || '');
+    setFormAudienceType(item.audiences?.[0]?.audienceType || 'EVERYONE');
+    setFormDivisionName(item.audiences?.[0]?.divisionName || '');
   };
 
   const handleCreateNew = () => {
@@ -134,13 +161,44 @@ export const AnnouncementsPage: React.FC<AnnouncementsPageProps> = ({ showToast 
 
   // Filter list
   const filteredAnnouncements = announcements.filter((a) => {
-    if (activeFilter === 'All') return true;
-    if (activeFilter === 'Notifications') return a.type === 'Notification';
-    if (activeFilter === 'Announcements') return a.type === 'Announcement';
-    if (activeFilter === 'Achievements') return a.type === 'Achievement';
-    if (activeFilter === 'New content') return a.type === 'New content';
+    if (activeFilter === 'Notifications' && a.type !== 'Notification') return false;
+    if (activeFilter === 'Announcements' && a.type !== 'Announcement') return false;
+    if (activeFilter === 'Achievements' && a.type !== 'Achievement') return false;
+    if (activeFilter === 'New content' && a.type !== 'New content') return false;
+    if (statusFilter !== 'All' && a.status !== statusFilter) return false;
+    if (priorityFilter !== 'All' && (a.priority || 'Normal') !== priorityFilter) return false;
+    if (audienceFilter !== 'All') {
+      const hasAudience = (a.audiences || []).some((aud) => aud.audienceType === audienceFilter);
+      if (!hasAudience && !(audienceFilter === 'EVERYONE' && (!a.audiences || a.audiences.length === 0))) {
+        return false;
+      }
+    }
+    if (searchQuery.trim()) {
+      const q = searchQuery.toLowerCase();
+      const matchTitle = a.title.toLowerCase().includes(q);
+      const matchShort = (a.shortDescription || '').toLowerCase().includes(q);
+      if (!matchTitle && !matchShort) return false;
+    }
     return true;
   });
+
+  const priorityRank: Record<string, number> = { Urgent: 3, Important: 2, Normal: 1 };
+  const sortedAnnouncements = [...filteredAnnouncements].sort((a, b) => {
+    if (sortBy === 'priority') {
+      return (priorityRank[b.priority || 'Normal'] || 1) - (priorityRank[a.priority || 'Normal'] || 1);
+    }
+    if (sortBy === 'oldest') {
+      return a.id.localeCompare(b.id);
+    }
+    return 0;
+  });
+
+  const totalPages = Math.max(Math.ceil(sortedAnnouncements.length / PAGE_SIZE), 1);
+  const safePage = Math.min(currentPage, totalPages);
+  const paginatedAnnouncements = sortedAnnouncements.slice(
+    (safePage - 1) * PAGE_SIZE,
+    safePage * PAGE_SIZE
+  );
 
   if (isLoading) {
     return (
@@ -254,7 +312,7 @@ export const AnnouncementsPage: React.FC<AnnouncementsPageProps> = ({ showToast 
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {filteredAnnouncements.map((item) => {
+                {paginatedAnnouncements.map((item) => {
                   const isSelected = item.id === currentAnn?.id;
                   return (
                     <tr

@@ -1,6 +1,7 @@
 import {
   Controller,
   Get,
+  Query,
   Post,
   Patch,
   Delete,
@@ -76,8 +77,29 @@ export class AdminController {
 
   // 1. Announcements
   @Get('announcements')
-  async getAnnouncements() {
+  async getAnnouncements(@Query() query: any) {
+    const hasQuery =
+      query.page !== undefined ||
+      query.limit !== undefined ||
+      query.search !== undefined ||
+      query.type !== undefined ||
+      query.status !== undefined ||
+      query.audience !== undefined ||
+      query.priority !== undefined ||
+      query.startDate !== undefined ||
+      query.endDate !== undefined ||
+      query.sortBy !== undefined;
+
+    if (hasQuery) {
+      const result = await this.adminService.getAnnouncementsPaginated(query);
+      return { success: true, ...result };
+    }
     return { success: true, data: await this.adminService.getAnnouncements() };
+  }
+
+  @Get('announcements/:id')
+  async getAnnouncementById(@Param('id') id: string) {
+    return { success: true, data: await this.adminService.getAnnouncementById(id) };
   }
 
   @Post('announcements')
@@ -159,6 +181,11 @@ export class AdminController {
     return { success: true, data: await this.adminService.getCourses() };
   }
 
+  @Get('courses/:id')
+  async getCourseDetails(@Param('id') id: string) {
+    return { success: true, data: await this.adminService.getCourseDetails(id) };
+  }
+
   @Post('courses')
   async createCourse(@CurrentUser('userId') authorId: string, @Body() data: any) {
     return await this.adminService.createCourse(authorId, data);
@@ -185,6 +212,11 @@ export class AdminController {
     return await this.adminService.updateTrainer(id, data);
   }
 
+  @Delete('trainers/:id')
+  async deleteTrainer(@Param('id') id: string) {
+    return await this.adminService.deleteTrainer(id);
+  }
+
   @Get('trainees')
   async getTrainees() {
     return { success: true, data: await this.adminService.getTrainees() };
@@ -193,6 +225,11 @@ export class AdminController {
   @Patch('trainees/:id')
   async updateTrainee(@Param('id') id: string, @Body() data: any) {
     return await this.adminService.updateTrainee(id, data);
+  }
+
+  @Delete('trainees/:id')
+  async deleteTrainee(@Param('id') id: string) {
+    return await this.adminService.deleteTrainee(id);
   }
 
   // 5. Competencies

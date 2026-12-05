@@ -1,4 +1,43 @@
 import { authFetch } from './authApi';
+
+export interface AdminCourseDetails {
+  id: string;
+  code: string;
+  title: string;
+  description: string;
+  subject: string;
+  trainer: string;
+  institution: string;
+  imageUrl?: string | null;
+  level: string;
+  duration: string;
+  status: 'Active' | 'Inactive' | 'Draft';
+  modules: {
+    id: string;
+    title: string;
+    description?: string | null;
+    sequenceNumber: number;
+    lessons: {
+      id: string;
+      title: string;
+      description?: string | null;
+      type: string;
+      contentUrl?: string | null;
+      durationMinutes?: number | null;
+      sequenceNumber: number;
+    }[];
+  }[];
+  materials: {
+    id: string;
+    moduleId?: string | null;
+    title: string;
+    description?: string | null;
+    collection?: string | null;
+    fileName?: string | null;
+    fileFormat?: string | null;
+    fileSize?: string | null;
+  }[];
+}
 import {
   AnnouncementItem,
   CourseItem,
@@ -99,6 +138,12 @@ export const adminApi = {
     return res.data || [];
   },
 
+  async getCourseDetails(id: string): Promise<AdminCourseDetails> {
+    const res = await authFetch<AdminCourseDetails>(`/admin/courses/${id}`);
+    if (!res.data) throw new Error('Course details not found.');
+    return res.data;
+  },
+
   async createCourse(data: Partial<CourseItem>): Promise<any> {
     return authFetch('/admin/courses', {
       method: 'POST',
@@ -132,6 +177,12 @@ export const adminApi = {
     });
   },
 
+  async deleteTrainer(id: string): Promise<any> {
+    return authFetch(`/admin/trainers/${id}`, {
+      method: 'DELETE',
+    });
+  },
+
   async getTrainees(): Promise<TraineeItem[]> {
     const res = await authFetch<TraineeItem[]>('/admin/trainees');
     return res.data || [];
@@ -141,6 +192,12 @@ export const adminApi = {
     return authFetch(`/admin/trainees/${id}`, {
       method: 'PATCH',
       body: JSON.stringify(data),
+    });
+  },
+
+  async deleteTrainee(id: string): Promise<any> {
+    return authFetch(`/admin/trainees/${id}`, {
+      method: 'DELETE',
     });
   },
 
