@@ -10,11 +10,36 @@ export class SubmitAnswerItemDto {
   selectedOptionId?: string | null;
 
   @IsOptional()
+  @IsArray()
+  @IsUUID('4', { each: true })
+  selectedOptionIds?: string[] | null;
+
+  @IsOptional()
   @IsString()
   textAnswer?: string | null;
 }
 
+export class SaveAssessmentAnswersDto {
+  @IsOptional()
+  @IsUUID('4')
+  attemptId?: string;
+
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => SubmitAnswerItemDto)
+  answers: SubmitAnswerItemDto[];
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  tabSwitchCount?: number;
+}
+
 export class SubmitAssessmentDto {
+  @IsOptional()
+  @IsUUID('4')
+  attemptId?: string;
   @IsArray()
   @ValidateNested({ each: true })
   @Type(() => SubmitAnswerItemDto)

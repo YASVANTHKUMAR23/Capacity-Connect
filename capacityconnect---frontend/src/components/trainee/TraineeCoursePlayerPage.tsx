@@ -163,13 +163,57 @@ export const TraineeCoursePlayerPage: React.FC<TraineeCoursePlayerPageProps> = (
 
   // Notes state for this course/lesson
   const [userNotes, setUserNotes] = useState<string>('');
+  const [isSavingNotes, setIsSavingNotes] = useState(false);
+  const [isLoadingNotes, setIsLoadingNotes] = useState(false);
 
   // Discussion comments
-  const [comments, setComments] = useState<{ id: string; author: string; role: string; time: string; text: string }[]>([]);
+  const [comments, setComments] = useState<
+    { id: string; author: string; role: string; time: string; text: string; isOwner?: boolean }[]
+  >([]);
   const [newCommentText, setNewCommentText] = useState('');
+  const [isPostingComment, setIsPostingComment] = useState(false);
+  const [isLoadingComments, setIsLoadingComments] = useState(false);
 
   const currentModule = curriculum.modules[activeModuleIdx];
   const currentLesson = currentModule?.lessons[activeLessonIdx];
+
+  useEffect(() => {
+    let cancelled = false;
+    if (!currentLesson?.id) {
+      setUserNotes('');
+      setComments([]);
+      return;
+    }
+    setIsLoadingNotes(true);
+    setIsLoadingComments(true);
+    traineeApi
+      .getLessonNote(currentLesson.id)
+      .then((res) => {
+        if (!cancelled) setUserNotes(res.content || '');
+      })
+      .catch(() => {
+        if (!cancelled) setUserNotes('');
+      })
+      .finally(() => {
+        if (!cancelled) setIsLoadingNotes(false);
+      });
+
+    traineeApi
+      .getLessonDiscussions(currentLesson.id)
+      .then((list) => {
+        if (!cancelled) setComments(list);
+      })
+      .catch(() => {
+        if (!cancelled) setComments([]);
+      })
+      .finally(() => {
+        if (!cancelled) setIsLoadingComments(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [currentLesson?.id]);
 
   // Calculate overall course progress percentage
   const totalLessons = curriculum.modules.reduce((sum, m) => sum + m.lessons.length, 0);
@@ -270,19 +314,57 @@ export const TraineeCoursePlayerPage: React.FC<TraineeCoursePlayerPageProps> = (
     activeModuleIdx === curriculum.modules.length - 1 &&
     activeLessonIdx === currentModule.lessons.length - 1;
 
-  const handlePostComment = (e: React.FormEvent) => {
+  const handleSaveNotes = async () => {
+    if (!currentLesson?.id || isSavingNotes) return;
+    setIsSavingNotes(true);
+    try {
+      await traineeApi.saveLessonNote(currentLesson.id, userNotes);
+      showToast('Notes saved to your account.');
+    } catch (error: any) {
+      showToast(error?.message || 'Unable to save notes.');
+    } finally {
+      setIsSavingNotes(false);
+    }
+  };
+
+  const handleDeleteNotes = async () => {
+    if (!currentLesson?.id || isSavingNotes) return;
+    setIsSavingNotes(true);
+    try {
+      await traineeApi.deleteLessonNote(currentLesson.id);
+      setUserNotes('');
+      showToast('Lesson notes cleared.');
+    } catch (error: any) {
+      showToast(error?.message || 'Unable to delete notes.');
+    } finally {
+      setIsSavingNotes(false);
+    }
+  };
+
+  const handlePostComment = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newCommentText.trim()) return;
-    const newEntry = {
-      id: Date.now().toString(),
-      author: profile.name || 'Trainee',
-      role: profile.role || 'Trainee',
-      time: 'Just now',
-      text: newCommentText.trim(),
-    };
-    setComments((prev) => [newEntry, ...prev]);
-    setNewCommentText('');
-    showToast('Your question was posted to the course discussion.');
+    if (!newCommentText.trim() || !currentLesson?.id || isPostingComment) return;
+    setIsPostingComment(true);
+    try {
+      const created = await traineeApi.postLessonDiscussion(currentLesson.id, newCommentText.trim());
+      setComments((prev) => [created, ...prev]);
+      setNewCommentText('');
+      showToast('Your comment was posted to the lesson discussion.');
+    } catch (error: any) {
+      showToast(error?.message || 'Unable to post comment.');
+    } finally {
+      setIsPostingComment(false);
+    }
+  };
+
+  const handleDeleteComment = async (commentId: string) => {
+    try {
+      await traineeApi.deleteLessonDiscussion(commentId);
+      setComments((prev) => prev.filter((c) => c.id !== commentId));
+      showToast('Comment removed.');
+    } catch (error: any) {
+      showToast(error?.message || 'Unable to delete comment.');
+    }
   };
 
   return (
@@ -955,14 +1037,27 @@ export const TraineeCoursePlayerPage: React.FC<TraineeCoursePlayerPageProps> = (
                     className="w-full p-3 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 leading-relaxed focus:outline-hidden focus:ring-2 focus:ring-[#1f5eff]/30"
                   />
 
-                  <button
-                    type="button"
-                    onClick={() => showToast('Notes saved successfully.')}
-                    className="w-full py-2 bg-[#1f5eff] hover:bg-blue-600 text-white rounded-xl text-xs font-semibold cursor-pointer shadow-xs flex items-center justify-center gap-1.5"
-                  >
-                    <Save className="w-3.5 h-3.5" />
-                    <span>Save notes</span>
-                  </button>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={isSavingNotes || isLoadingNotes}
+                      onClick={() => void handleSaveNotes()}
+                      className="flex-1 py-2 bg-[#1f5eff] hover:bg-blue-600 disabled:opacity-60 text-white rounded-xl text-xs font-semibold cursor-pointer shadow-xs flex items-center justify-center gap-1.5"
+                    >
+                      <Save className="w-3.5 h-3.5" />
+                      <span>{isSavingNotes ? 'Saving...' : 'Save notes'}</span>
+                    </button>
+                    {userNotes && (
+                      <button
+                        type="button"
+                        disabled={isSavingNotes}
+                        onClick={() => void handleDeleteNotes()}
+                        className="px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-semibold cursor-pointer"
+                      >
+                        Clear
+                      </button>
+                    )}
+                  </div>
                 </div>
               )}
 
@@ -981,34 +1076,54 @@ export const TraineeCoursePlayerPage: React.FC<TraineeCoursePlayerPageProps> = (
                       rows={3}
                       value={newCommentText}
                       onChange={(e) => setNewCommentText(e.target.value)}
-                      placeholder="Ask Dr. Menon or peers a question..."
+                      placeholder="Ask your instructor or peers a question..."
                       className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 focus:outline-hidden focus:ring-2 focus:ring-[#1f5eff]/30"
                     />
                     <button
                       type="submit"
-                      className="w-full py-1.5 bg-[#1f5eff] hover:bg-blue-600 text-white rounded-xl text-xs font-semibold cursor-pointer flex items-center justify-center gap-1 shadow-xs"
+                      disabled={isPostingComment || !newCommentText.trim()}
+                      className="w-full py-1.5 bg-[#1f5eff] hover:bg-blue-600 disabled:opacity-60 text-white rounded-xl text-xs font-semibold cursor-pointer flex items-center justify-center gap-1 shadow-xs"
                     >
                       <Send className="w-3 h-3" />
-                      <span>Post comment</span>
+                      <span>{isPostingComment ? 'Posting...' : 'Post comment'}</span>
                     </button>
                   </form>
 
                   {/* Comment stream */}
                   <div className="space-y-2.5 pt-2 border-t border-slate-100 max-h-60 overflow-y-auto">
-                    {comments.map((c) => (
-                      <div key={c.id} className="p-2.5 rounded-xl bg-slate-50 border border-slate-100 text-xs">
-                        <div className="flex items-center justify-between">
-                          <span className="font-bold text-slate-900">{c.author}</span>
-                          <span className="text-[10px] text-slate-400">{c.time}</span>
+                    {isLoadingComments ? (
+                      <p className="text-[11px] text-slate-400 py-2">Loading discussion...</p>
+                    ) : comments.length === 0 ? (
+                      <p className="text-[11px] text-slate-400 py-2">No discussion comments yet. Start the conversation.</p>
+                    ) : (
+                      comments.map((c) => (
+                        <div key={c.id} className="p-2.5 rounded-xl bg-slate-50 border border-slate-100 text-xs">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-bold text-slate-900">{c.author}</span>
+                            <div className="flex items-center gap-2">
+                              <span className="text-[10px] text-slate-400">
+                                {new Date(c.time).toLocaleString()}
+                              </span>
+                              {c.isOwner && (
+                                <button
+                                  type="button"
+                                  onClick={() => void handleDeleteComment(c.id)}
+                                  className="text-[10px] text-rose-600 hover:underline cursor-pointer"
+                                >
+                                  Delete
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                          <span className="text-[10px] text-blue-700 font-medium block">
+                            {c.role}
+                          </span>
+                          <p className="text-slate-600 text-[11px] mt-1 leading-relaxed">
+                            {c.text}
+                          </p>
                         </div>
-                        <span className="text-[10px] text-blue-700 font-medium block">
-                          {c.role}
-                        </span>
-                        <p className="text-slate-600 text-[11px] mt-1 leading-relaxed">
-                          {c.text}
-                        </p>
-                      </div>
-                    ))}
+                      ))
+                    )}
                   </div>
                 </div>
               )}

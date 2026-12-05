@@ -39,10 +39,22 @@ export const TraineeLibraryPage: React.FC<TraineeLibraryPageProps> = ({
   const [isLoading, setIsLoading] = useState(true);
   const [activeTab, setActiveTab] = useState<'COURSE_BOOK' | 'TRAINER_LIBRARY'>('COURSE_BOOK');
   const [searchQuery, setSearchQuery] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
+  const [page, setPage] = useState(1);
+  const [totalPages, setTotalPages] = useState(1);
+  const [totalCourses, setTotalCourses] = useState(0);
   const [selectedCourseFilter, setSelectedCourseFilter] = useState('All');
   const [collapsedCourses, setCollapsedCourses] = useState<Record<string, boolean>>({});
   const [previewItem, setPreviewItem] = useState<any | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+
+  useEffect(() => {
+    const tmr = window.setTimeout(() => {
+      setPage(1);
+      setDebouncedSearch(searchQuery.trim());
+    }, 300);
+    return () => window.clearTimeout(tmr);
+  }, [searchQuery]);
 
   const loadLibrary = useCallback(async () => {
     if (!getAccessToken()) {
@@ -51,14 +63,20 @@ export const TraineeLibraryPage: React.FC<TraineeLibraryPageProps> = ({
     }
     setIsLoading(true);
     try {
-      const data = await traineeApi.getLibrary();
-      setCoursesLib(data);
+      const data = await traineeApi.getLibraryPaginated({
+        page,
+        limit: 10,
+        search: debouncedSearch || undefined,
+      });
+      setCoursesLib(Array.isArray(data?.items) ? data.items : []);
+      setTotalPages(Math.max(1, data?.totalPages || 1));
+      setTotalCourses(data?.total || 0);
     } catch (err: any) {
       showToast(err?.message || 'Failed to load library.');
     } finally {
       setIsLoading(false);
     }
-  }, [showToast]);
+  }, [page, debouncedSearch, showToast]);
 
   useEffect(() => {
     loadLibrary();
@@ -210,7 +228,17 @@ export const TraineeLibraryPage: React.FC<TraineeLibraryPageProps> = ({
 
       {/* Course Sections */}
       <div className="space-y-4">
-        {visibleCourses.map((c) => {
+        {visibleCourses.length === 0 ? (
+          <div className="bg-white rounded-2xl border border-[#e6e9f2] p-10 text-center space-y-2">
+            <p className="text-sm font-bold text-[#1c2333]">No library courses found</p>
+            <p className="text-xs text-[#5b6478]">
+              {debouncedSearch
+                ? 'Try adjusting your search keywords or course filter.'
+                : 'Enroll in a course from the Course Catalog to access its Course Book and Trainer Library.'}
+            </p>
+          </div>
+        ) : (
+          visibleCourses.map((c) => {
           const rawItems =
             activeTab === 'COURSE_BOOK' ? c.courseBookItems || [] : c.trainerLibraryItems || [];
           const filteredItems = rawItems.filter((it: any) => {
@@ -353,8 +381,37 @@ export const TraineeLibraryPage: React.FC<TraineeLibraryPageProps> = ({
               )}
             </div>
           );
-        })}
+        })
+        )}
       </div>
+
+      {/* Pagination Controls */}
+      {totalPages > 1 && (
+        <div className="flex items-center justify-between bg-white px-4 py-3 rounded-2xl border border-[#e6e9f2] text-xs">
+          <span className="text-[#5b6478]">
+            Page <strong className="text-[#1c2333]">{page}</strong> of{' '}
+            <strong className="text-[#1c2333]">{totalPages}</strong> · {totalCourses} courses
+          </span>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              disabled={page <= 1}
+              onClick={() => setPage((p) => Math.max(1, p - 1))}
+              className="px-3 py-1.5 rounded-xl border border-slate-200 hover:bg-slate-50 disabled:opacity-40 font-semibold text-slate-700 cursor-pointer"
+            >
+              Previous
+            </button>
+            <button
+              type="button"
+              disabled={page >= totalPages}
+              onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+              className="px-3 py-1.5 rounded-xl border border-slate-200 hover:bg-slate-50 disabled:opacity-40 font-semibold text-slate-700 cursor-pointer"
+            >
+              Next
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Preview Modal */}
       {previewItem && (

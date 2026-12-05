@@ -850,31 +850,16 @@ export const TrainerTraineesPage: React.FC<TrainerTraineesPageProps> = ({ showTo
             </div>
 
             <form onSubmit={handleSendReminderSubmit} className="mt-4 space-y-3.5">
-              {/* Recipient summary pill list */}
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1.5">Recipients</label>
-                <div className="flex flex-wrap gap-1.5 p-2 bg-slate-50 rounded-xl border border-slate-200/80 max-h-24 overflow-y-auto">
-                  {selectedTraineeIds.map((id) => {
-                    const t = trainees.find((item) => item.id === id);
-                    if (!t) return null;
-                    return (
-                      <span
-                        key={id}
-                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white border border-slate-200 text-[11px] font-medium text-slate-700"
-                      >
-                        <span>{t.name}</span>
-                        <button
-                          type="button"
-                          onClick={() => handleToggleSelectTrainee(id)}
-                          className="hover:text-rose-600 cursor-pointer"
-                        >
-                          <X className="w-3 h-3" />
-                        </button>
-                      </span>
-                    );
-                  })}
+              {/* Recipient summary */}
+              {reminderTargetTrainee && (
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1.5">Recipient</label>
+                  <div className="p-2.5 bg-slate-50 rounded-xl border border-slate-200/80 text-xs">
+                    <span className="font-semibold text-slate-800">{reminderTargetTrainee.name}</span>
+                    <span className="text-slate-500 ml-2">({reminderTargetTrainee.email})</span>
+                  </div>
                 </div>
-              </div>
+              )}
 
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">Subject</label>

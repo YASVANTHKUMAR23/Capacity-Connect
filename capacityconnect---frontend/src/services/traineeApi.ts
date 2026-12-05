@@ -9,6 +9,16 @@ import {
 
 export interface TraineeAttemptPaper {
   id: string;
+  attemptId?: string;
+  startedAt?: string;
+  expiresAt?: string;
+  remainingSeconds?: number;
+  savedAnswers?: {
+    questionId: string;
+    selectedOptionId?: string | null;
+    selectedOptionIds?: string[] | null;
+    textAnswer?: string | null;
+  }[];
   title: string;
   instructions: string;
   type: string;
@@ -59,7 +69,8 @@ export interface TraineeAssessmentResultDetail {
   passPercentage: number;
   correctCount: number;
   totalQuestions: number;
-  timeTakenMinutes: number;
+  timeTakenMinutes: number | null;
+  timeTakenLabel?: string;
   timeLimitMinutes: number;
   classAvgScore: number;
   gradingStatus: string;
@@ -102,6 +113,7 @@ export interface TraineeCourseDetails extends TraineeCourseItem {
   materials: {
     id: string;
     moduleId?: string | null;
+    lessonId?: string | null;
     title: string;
     description?: string | null;
     collection: 'COURSE_BOOK' | 'TRAINER_LIBRARY';
@@ -291,6 +303,68 @@ export const traineeApi = {
     return res.data;
   },
 
+  async getLessonNote(lessonId: string): Promise<{ id: string | null; content: string; updatedAt: string | null }> {
+    const res = await authFetch<{ id: string | null; content: string; updatedAt: string | null }>(
+      `/trainee/lessons/${encodeURIComponent(lessonId)}/note`,
+    );
+    return res.data || { id: null, content: '', updatedAt: null };
+  },
+
+  async saveLessonNote(lessonId: string, content: string): Promise<{ id: string; content: string; updatedAt: string }> {
+    const res = await authFetch<{ id: string; content: string; updatedAt: string }>(
+      `/trainee/lessons/${encodeURIComponent(lessonId)}/note`,
+      {
+        method: 'PUT',
+        body: JSON.stringify({ content }),
+      },
+    );
+    return res.data!;
+  },
+
+  async deleteLessonNote(lessonId: string): Promise<{ deleted: boolean }> {
+    const res = await authFetch<{ deleted: boolean }>(
+      `/trainee/lessons/${encodeURIComponent(lessonId)}/note`,
+      { method: 'DELETE' },
+    );
+    return res.data!;
+  },
+
+  async getLessonDiscussions(lessonId: string): Promise<
+    { id: string; userId: string; author: string; role: string; text: string; time: string; isOwner: boolean }[]
+  > {
+    const res = await authFetch<
+      { id: string; userId: string; author: string; role: string; text: string; time: string; isOwner: boolean }[]
+    >(`/trainee/lessons/${encodeURIComponent(lessonId)}/discussions`);
+    return res.data || [];
+  },
+
+  async postLessonDiscussion(
+    lessonId: string,
+    content: string,
+  ): Promise<{ id: string; userId: string; author: string; role: string; text: string; time: string; isOwner: boolean }> {
+    const res = await authFetch<{
+      id: string;
+      userId: string;
+      author: string;
+      role: string;
+      text: string;
+      time: string;
+      isOwner: boolean;
+    }>(`/trainee/lessons/${encodeURIComponent(lessonId)}/discussions`, {
+      method: 'POST',
+      body: JSON.stringify({ content }),
+    });
+    return res.data!;
+  },
+
+  async deleteLessonDiscussion(commentId: string): Promise<{ deleted: boolean; id: string }> {
+    const res = await authFetch<{ deleted: boolean; id: string }>(
+      `/trainee/lessons/discussions/${encodeURIComponent(commentId)}`,
+      { method: 'DELETE' },
+    );
+    return res.data!;
+  },
+
   async enrollCourse(courseId: string): Promise<any> {
     const res = await authFetch(`/trainee/courses/${courseId}/enroll`, {
       method: 'POST',
@@ -312,15 +386,57 @@ export const traineeApi = {
     return res.data || [];
   },
 
-  async getAssessmentForAttempt(assessmentId: string): Promise<TraineeAttemptPaper> {
-    const res = await authFetch<TraineeAttemptPaper>(`/trainee/assessments/${assessmentId}`);
+  async getAssessmentForAttempt(assessmentId: string): Promise<
+    TraineeAttemptPaper & {
+      attemptId?: string;
+      startedAt?: string;
+      expiresAt?: string | null;
+      remainingSeconds?: number;
+      savedAnswers?: {
+        questionId: string;
+        selectedOptionId?: string | null;
+        selectedOptionIds?: string[];
+        textAnswer?: string | null;
+      }[];
+    }
+  > {
+    const res = await authFetch<any>(`/trainee/assessments/${assessmentId}`);
+    return res.data!;
+  },
+
+  async saveAssessmentAnswers(
+    assessmentId: string,
+    payload: {
+      attemptId?: string;
+      answers: {
+        questionId: string;
+        selectedOptionId?: string | null;
+        selectedOptionIds?: string[] | null;
+        textAnswer?: string | null;
+      }[];
+      tabSwitchCount?: number;
+    },
+  ): Promise<{ saved: boolean; attemptId: string; savedAt: string }> {
+    const res = await authFetch<{ saved: boolean; attemptId: string; savedAt: string }>(
+      `/trainee/assessments/${assessmentId}/answers`,
+      {
+        method: 'PUT',
+        body: JSON.stringify(payload),
+      },
+    );
     return res.data!;
   },
 
   async submitAssessment(
     assessmentId: string,
     payload: {
-      answers: { questionId: string; selectedOptionId?: string | null; textAnswer?: string | null }[];
+      attemptId?: string;
+      answers: {
+        questionId: string;
+        selectedOptionId?: string | null;
+        selectedOptionIds?: string[] | null;
+        textAnswer?: string | null;
+      }[];
       timeTakenSec: number;
       tabSwitchCount?: number;
     },
@@ -338,6 +454,21 @@ export const traineeApi = {
   async getAssessmentResult(assessmentId: string): Promise<TraineeAssessmentResultDetail> {
     const res = await authFetch<TraineeAssessmentResultDetail>(
       `/trainee/assessments/${assessmentId}/results`,
+    );
+    return res.data!;
+  },
+
+  async getLibraryPaginated(params: {
+    page: number;
+    limit: number;
+    search?: string;
+  }): Promise<{ items: any[]; total: number; page: number; limit: number; totalPages: number }> {
+    const qs = new URLSearchParams();
+    qs.set('page', String(params.page));
+    qs.set('limit', String(params.limit));
+    if (params.search?.trim()) qs.set('search', params.search.trim());
+    const res = await authFetch<{ items: any[]; total: number; page: number; limit: number; totalPages: number }>(
+      `/trainee/library?${qs.toString()}`,
     );
     return res.data!;
   },

@@ -79,7 +79,7 @@ export const TraineeCourseDetailPage: React.FC<TraineeCourseDetailPageProps> = (
       const nextSaved = await toggleSaveCourse(course.id);
       showToast(nextSaved ? 'Course saved to your bookmarks.' : 'Removed from saved courses.');
     } catch (err: any) {
-      showToast(err?.message || 'Could not update bookmark.', 'error');
+      showToast(err?.message || 'Could not update bookmark.');
     }
   };
 

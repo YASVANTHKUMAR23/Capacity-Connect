@@ -53,8 +53,8 @@ export class TraineeService {
       role: user.role === Role.TRAINEE ? 'Trainee' : user.role === Role.TRAINER ? 'Trainer' : 'Admin',
       employeeId: user.profile?.employeeId || '',
       phone: user.profile?.phone || '',
-      qualifications: user.qualifications.map(({ degree, institution, year }) => ({ degree, institution, year })),
-      workExperience: user.workExperiences.map(({ role, organization, duration }) => ({ role, organization, duration })),
+      qualifications: user.qualifications.map(({ id, degree, institution, year }) => ({ id, degree, institution, year })),
+      workExperience: user.workExperiences.map(({ id, role, organization, duration }) => ({ id, role, organization, duration })),
       interests: user.traineeProfile?.interests || [],
       skills: user.skills.map((skill) => skill.name),
       evidences: user.evidences.map((evidence) => ({
@@ -339,11 +339,27 @@ export class TraineeService {
     if (input.name !== undefined && (typeof input.name !== 'string' || !input.name.trim())) {
       throw new BadRequestException('Name must be a non-empty string.');
     }
-    if (input.qualifications !== undefined && !Array.isArray(input.qualifications)) {
-      throw new BadRequestException('Qualifications must be a list.');
+    if (input.phone !== undefined && input.phone !== null && String(input.phone).trim() !== '') {
+      const phoneStr = String(input.phone).trim();
+      if (!/^[0-9+\-\s()]{7,20}$/.test(phoneStr)) {
+        throw new BadRequestException('Please provide a valid phone number.');
+      }
     }
-    if (input.workExperience !== undefined && !Array.isArray(input.workExperience)) {
-      throw new BadRequestException('Work experience must be a list.');
+    if (input.qualifications !== undefined) {
+      if (!Array.isArray(input.qualifications)) throw new BadRequestException('Qualifications must be a list.');
+      for (const q of input.qualifications) {
+        if (!String(q?.degree || '').trim() || !String(q?.institution || '').trim()) {
+          throw new BadRequestException('Each qualification requires both degree and institution.');
+        }
+      }
+    }
+    if (input.workExperience !== undefined) {
+      if (!Array.isArray(input.workExperience)) throw new BadRequestException('Work experience must be a list.');
+      for (const w of input.workExperience) {
+        if (!String(w?.role || '').trim() || !String(w?.organization || '').trim()) {
+          throw new BadRequestException('Each work experience entry requires both role and organization.');
+        }
+      }
     }
     if (input.skills !== undefined && !Array.isArray(input.skills)) {
       throw new BadRequestException('Skills must be a list.');
@@ -351,6 +367,7 @@ export class TraineeService {
     if (input.interests !== undefined && !Array.isArray(input.interests)) {
       throw new BadRequestException('Interests must be a list.');
     }
+
     await this.prisma.$transaction(async (tx) => {
       if (input.name !== undefined) {
         await tx.user.update({ where: { id: userId }, data: { fullName: input.name.trim() } });
@@ -360,14 +377,14 @@ export class TraineeService {
           where: { userId },
           create: {
             userId,
-            officeLocation: input.location ?? 'New Delhi',
+            officeLocation: input.location ?? 'Not provided',
             employeeId: input.employeeId ?? null,
-            phone: input.phone ?? null,
+            phone: input.phone ? String(input.phone).trim() : null,
           },
           update: {
             ...(input.location !== undefined ? { officeLocation: input.location } : {}),
             ...(input.employeeId !== undefined ? { employeeId: input.employeeId } : {}),
-            ...(input.phone !== undefined ? { phone: input.phone } : {}),
+            ...(input.phone !== undefined ? { phone: input.phone ? String(input.phone).trim() : null } : {}),
           },
         });
       }
@@ -388,26 +405,55 @@ export class TraineeService {
         });
       }
       if (input.qualifications !== undefined) {
-        await tx.userQualification.deleteMany({ where: { userId } });
-        if (input.qualifications.length) await tx.userQualification.createMany({
-          data: input.qualifications.map((q: any) => ({
-            userId, degree: String(q.degree || '').trim(), institution: String(q.institution || '').trim(), year: String(q.year || '').trim(),
-          })),
-        });
+        const existingQuals = await tx.userQualification.findMany({ where: { userId }, select: { id: true } });
+        const existingIds = new Set(existingQuals.map((q) => q.id));
+        const incomingIds = new Set(input.qualifications.map((q: any) => q.id).filter((id: any) => id && existingIds.has(id)));
+        const toDelete = existingQuals.filter((q) => !incomingIds.has(q.id)).map((q) => q.id);
+        if (toDelete.length > 0) {
+          await tx.userQualification.deleteMany({ where: { id: { in: toDelete }, userId } });
+        }
+        for (const q of input.qualifications) {
+          const payload = {
+            degree: String(q.degree || '').trim(),
+            institution: String(q.institution || '').trim(),
+            year: String(q.year || '').trim(),
+          };
+          if (q.id && existingIds.has(q.id)) {
+            await tx.userQualification.update({ where: { id: q.id }, data: payload });
+          } else {
+            await tx.userQualification.create({ data: { userId, ...payload } });
+          }
+        }
       }
       if (input.workExperience !== undefined) {
-        await tx.userWorkExperience.deleteMany({ where: { userId } });
-        if (input.workExperience.length) await tx.userWorkExperience.createMany({
-          data: input.workExperience.map((w: any) => ({
-            userId, role: String(w.role || '').trim(), organization: String(w.organization || '').trim(), duration: String(w.duration || '').trim(),
-          })),
-        });
+        const existingExp = await tx.userWorkExperience.findMany({ where: { userId }, select: { id: true } });
+        const existingIds = new Set(existingExp.map((w) => w.id));
+        const incomingIds = new Set(input.workExperience.map((w: any) => w.id).filter((id: any) => id && existingIds.has(id)));
+        const toDelete = existingExp.filter((w) => !incomingIds.has(w.id)).map((w) => w.id);
+        if (toDelete.length > 0) {
+          await tx.userWorkExperience.deleteMany({ where: { id: { in: toDelete }, userId } });
+        }
+        for (const w of input.workExperience) {
+          const payload = {
+            role: String(w.role || '').trim(),
+            organization: String(w.organization || '').trim(),
+            duration: String(w.duration || '').trim(),
+          };
+          if (w.id && existingIds.has(w.id)) {
+            await tx.userWorkExperience.update({ where: { id: w.id }, data: payload });
+          } else {
+            await tx.userWorkExperience.create({ data: { userId, ...payload } });
+          }
+        }
       }
       if (input.skills !== undefined) {
+        const normalizedSkills = Array.from(new Set(input.skills.map((s: any) => String(s).trim()).filter(Boolean)));
         await tx.userSkill.deleteMany({ where: { userId } });
-        if (input.skills.length) await tx.userSkill.createMany({
-          data: input.skills.map((name: string) => ({ userId, name: String(name).trim() })),
-        });
+        if (normalizedSkills.length) {
+          await tx.userSkill.createMany({
+            data: normalizedSkills.map((name: string) => ({ userId, name })),
+          });
+        }
       }
     });
     return this.getProfile(userId);
@@ -561,8 +607,30 @@ export class TraineeService {
     };
   }
 
+  private validateEvidenceFile(buffer: Buffer, originalName: string) {
+    if (!buffer || buffer.length === 0) throw new BadRequestException('Evidence file buffer is empty.');
+    if (buffer.length > 10 * 1024 * 1024) {
+      throw new BadRequestException('Evidence file exceeds the 10 MB size limit.');
+    }
+    const ext = (originalName.split('.').pop() || '').toLowerCase();
+    if (!['pdf', 'png', 'jpg', 'jpeg'].includes(ext)) {
+      throw new BadRequestException('Only PDF, PNG, JPG, and JPEG evidence files are allowed.');
+    }
+    const head4 = buffer.subarray(0, 4);
+    if (ext === 'pdf' && head4.toString('ascii') !== '%PDF') {
+      throw new BadRequestException('Invalid PDF file signature.');
+    }
+    if (ext === 'png' && !(head4[0] === 0x89 && head4[1] === 0x50 && head4[2] === 0x4e && head4[3] === 0x47)) {
+      throw new BadRequestException('Invalid PNG file signature.');
+    }
+    if ((ext === 'jpg' || ext === 'jpeg') && !(head4[0] === 0xff && head4[1] === 0xd8 && head4[2] === 0xff)) {
+      throw new BadRequestException('Invalid JPEG file signature.');
+    }
+  }
+
   async uploadEvidence(userId: string, input: { provider?: string; year?: string }, file: Express.Multer.File) {
     if (!file?.buffer || !file.originalname) throw new BadRequestException('A certificate file is required.');
+    this.validateEvidenceFile(file.buffer, file.originalname);
     const safeName = this.storage.sanitizeFilename(file.originalname);
     const key = `evidence/${userId}/${Date.now()}-${safeName}`;
     const stored = await this.storage.uploadBuffer(key, file.buffer, file.mimetype || 'application/octet-stream');
@@ -573,7 +641,7 @@ export class TraineeService {
           userId,
           fileName: safeName,
           fileUrl: stored.key,
-          provider: input.provider?.trim() || 'IMD Training Institute',
+          provider: input.provider?.trim() || 'Not provided',
           year: input.year?.trim() || String(new Date().getFullYear()),
           isVerified: false,
           verificationStatus: 'PENDING',
@@ -603,7 +671,7 @@ export class TraineeService {
   }
 
   async getNotifications(userId: string) {
-    const [recipients, announcements] = await Promise.all([
+    const [recipients, announcements, reads] = await Promise.all([
       this.prisma.notificationRecipient.findMany({
         where: { userId },
         include: { notification: true },
@@ -613,7 +681,12 @@ export class TraineeService {
         where: { status: 'PUBLISHED' },
         orderBy: { createdAt: 'desc' },
       }),
+      (this.prisma as any).announcementRead.findMany({
+        where: { userId },
+        select: { announcementId: true },
+      }),
     ]);
+    const readAnnouncementIds = new Set((reads || []).map((r: any) => r.announcementId));
     const toCategory = (type: string) => {
       const value = type.toLowerCase();
       if (value.includes('deadline')) return 'Deadlines';
@@ -633,21 +706,41 @@ export class TraineeService {
       })),
       ...announcements.map((announcement) => ({
         id: `announcement-${announcement.id}`, title: announcement.title, meta: 'Admin',
-        category: 'Announcements', tag: 'Announcement', read: true,
+        category: 'Announcements', tag: 'Announcement', read: readAnnouncementIds.has(announcement.id),
         timestamp: announcement.createdAt.toISOString(), detail: announcement.message,
       })),
     ];
   }
 
   async markNotificationRead(userId: string, id: string) {
+    if (id.startsWith('announcement-')) {
+      const announcementId = id.slice('announcement-'.length);
+      const exists = await this.prisma.announcement.findUnique({ where: { id: announcementId }, select: { id: true } });
+      if (!exists) throw new NotFoundException('Announcement not found.');
+      await (this.prisma as any).announcementRead.upsert({
+        where: { announcementId_userId: { announcementId, userId } },
+        create: { announcementId, userId },
+        update: {},
+      });
+      return { updated: 1 };
+    }
     const result = await this.prisma.notificationRecipient.updateMany({ where: { id, userId }, data: { isRead: true } });
     if (!result.count) throw new NotFoundException('Notification not found.');
     return { updated: result.count };
   }
 
   async markAllNotificationsRead(userId: string) {
-    const result = await this.prisma.notificationRecipient.updateMany({ where: { userId, isRead: false }, data: { isRead: true } });
-    return { updated: result.count };
+    const [recipRes, published] = await Promise.all([
+      this.prisma.notificationRecipient.updateMany({ where: { userId, isRead: false }, data: { isRead: true } }),
+      this.prisma.announcement.findMany({ where: { status: 'PUBLISHED' }, select: { id: true } }),
+    ]);
+    if (published.length > 0) {
+      await (this.prisma as any).announcementRead.createMany({
+        data: published.map((a) => ({ announcementId: a.id, userId })),
+        skipDuplicates: true,
+      });
+    }
+    return { updated: recipRes.count + published.length };
   }
 
   private async syncDueAssessmentStatuses() {
@@ -793,8 +886,8 @@ export class TraineeService {
         id: c.id,
         code: c.code,
         title: c.title,
-        subject: c.category?.name || 'Meteorology',
-        trainer: c.author?.fullName || 'IMD Faculty',
+        subject: c.category?.name || 'Not provided',
+        trainer: c.author?.fullName || 'Not provided',
         institution: c.institution,
         imageUrl: c.imageUrl,
         modulesCount: c.modules.length,
@@ -901,6 +994,7 @@ export class TraineeService {
       materials: canAccessContent ? course.materials.map((material) => ({
         id: material.id,
         moduleId: material.moduleId,
+        lessonId: (material as any).lessonId || null,
         title: material.title,
         description: material.description,
         collection: material.collection,
@@ -940,6 +1034,7 @@ export class TraineeService {
         : existing
       : await this.prisma.courseEnrollment.create({ data: { courseId, userId, completionPercentage: 0 } });
 
+    await this.redis.incrGeneration(`cc:v1:gen:trainee:${userId}`).catch(() => {});
     return enrollment;
   }
 
@@ -1005,6 +1100,7 @@ export class TraineeService {
     });
 
     if (enrollment) {
+      await this.redis.incrGeneration(`cc:v1:gen:trainee:${userId}`).catch(() => {});
       const [totalLessons, completedLessons] = await Promise.all([
         this.prisma.courseLesson.count({ where: { module: { courseId: course.id } } }),
         this.prisma.lessonProgress.count({
@@ -1024,6 +1120,97 @@ export class TraineeService {
       });
     }
     return progress;
+  }
+
+  private async verifyEnrolledInLessonCourse(userId: string, role: string | undefined, lessonId: string) {
+    const lesson = await this.prisma.courseLesson.findUnique({
+      where: { id: lessonId },
+      include: { module: { select: { courseId: true } } },
+    });
+    if (!lesson) throw new NotFoundException('Lesson not found.');
+    const courseId = lesson.module.courseId;
+    if (role !== Role.ADMIN && role !== Role.TRAINER) {
+      const enrolled = await this.prisma.courseEnrollment.findUnique({
+        where: { courseId_userId: { courseId, userId } },
+      });
+      if (!enrolled || enrolled.status === 'DROPPED') {
+        throw new ForbiddenException('You must be actively enrolled in this course to access this lesson.');
+      }
+    }
+    return { lesson, courseId };
+  }
+
+  async getLessonNote(userId: string, lessonId: string) {
+    await this.verifyEnrolledInLessonCourse(userId, Role.TRAINEE, lessonId);
+    const note = await (this.prisma as any).lessonNote.findUnique({
+      where: { userId_lessonId: { userId, lessonId } },
+    });
+    return note ? { id: note.id, content: note.content, updatedAt: note.updatedAt.toISOString() } : { id: null, content: '', updatedAt: null };
+  }
+
+  async upsertLessonNote(userId: string, lessonId: string, content: string) {
+    const { courseId } = await this.verifyEnrolledInLessonCourse(userId, Role.TRAINEE, lessonId);
+    const trimmed = String(content || '');
+    const saved = await (this.prisma as any).lessonNote.upsert({
+      where: { userId_lessonId: { userId, lessonId } },
+      create: { userId, courseId, lessonId, content: trimmed },
+      update: { content: trimmed },
+    });
+    return { id: saved.id, content: saved.content, updatedAt: saved.updatedAt.toISOString() };
+  }
+
+  async deleteLessonNote(userId: string, lessonId: string) {
+    await this.verifyEnrolledInLessonCourse(userId, Role.TRAINEE, lessonId);
+    await (this.prisma as any).lessonNote.deleteMany({ where: { userId, lessonId } });
+    return { deleted: true };
+  }
+
+  async getLessonDiscussions(userId: string, role: string | undefined, lessonId: string) {
+    await this.verifyEnrolledInLessonCourse(userId, role, lessonId);
+    const posts = await (this.prisma as any).lessonDiscussion.findMany({
+      where: { lessonId },
+      include: { user: { select: { id: true, fullName: true, role: true } } },
+      orderBy: { createdAt: 'desc' },
+    });
+    return posts.map((post: any) => ({
+      id: post.id,
+      userId: post.userId,
+      author: post.user?.fullName || 'Participant',
+      role: post.user?.role || 'TRAINEE',
+      text: post.content,
+      time: post.createdAt.toISOString(),
+      isOwner: post.userId === userId,
+    }));
+  }
+
+  async createLessonDiscussion(userId: string, role: string | undefined, lessonId: string, text: string) {
+    if (!text || !String(text).trim()) {
+      throw new BadRequestException('Discussion comment cannot be empty.');
+    }
+    const { courseId } = await this.verifyEnrolledInLessonCourse(userId, role, lessonId);
+    const created = await (this.prisma as any).lessonDiscussion.create({
+      data: { userId, courseId, lessonId, content: String(text).trim() },
+      include: { user: { select: { id: true, fullName: true, role: true } } },
+    });
+    return {
+      id: created.id,
+      userId: created.userId,
+      author: created.user?.fullName || 'Participant',
+      role: created.user?.role || 'TRAINEE',
+      text: created.content,
+      time: created.createdAt.toISOString(),
+      isOwner: true,
+    };
+  }
+
+  async deleteLessonDiscussion(userId: string, commentId: string) {
+    const existing = await (this.prisma as any).lessonDiscussion.findUnique({ where: { id: commentId } });
+    if (!existing) throw new NotFoundException('Discussion comment not found.');
+    if (existing.userId !== userId) {
+      throw new ForbiddenException('You can only delete your own discussion comments.');
+    }
+    await (this.prisma as any).lessonDiscussion.delete({ where: { id: commentId } });
+    return { deleted: true, id: commentId };
   }
 
   async getAssessments(userId: string, courseIdFilter?: string) {
@@ -1105,7 +1292,7 @@ export class TraineeService {
         title: a.title,
         instructions: a.instructions || '',
         type: this.formatTypeLabel(a.type),
-        courseTitle: a.course?.title || 'Core Meteorology',
+        courseTitle: a.course?.title || 'Not provided',
         courseId: a.courseId || '',
         moduleTitle: a.module?.title || '',
         deadline: a.deadline ? a.deadline.toISOString() : null,
@@ -1131,6 +1318,10 @@ export class TraineeService {
     });
   }
 
+  private normalizeShortAnswer(input: string): string {
+    return input.replace(/\s+/g, ' ').trim().toLowerCase();
+  }
+
   async getAssessmentForAttempt(userId: string, role: string, assessmentId: string) {
     await this.syncDueAssessmentStatuses();
 
@@ -1145,6 +1336,7 @@ export class TraineeService {
         },
         attempts: {
           where: { userId },
+          include: { answers: true },
           orderBy: { submittedAt: 'desc' },
         },
       },
@@ -1153,7 +1345,9 @@ export class TraineeService {
     if (!assessment) {
       throw new NotFoundException(`Assessment ${assessmentId} not found`);
     }
-    if (assessment.code === ONBOARDING_ASSESSMENT_CODE) throw new ForbiddenException('Use the onboarding diagnostic workflow to access this assessment.');
+    if (assessment.code === ONBOARDING_ASSESSMENT_CODE) {
+      throw new ForbiddenException('Use the onboarding diagnostic workflow to access this assessment.');
+    }
 
     if (assessment.courseId && role === Role.TRAINEE) {
       const enrolled = await this.prisma.courseEnrollment.findUnique({
@@ -1178,36 +1372,115 @@ export class TraineeService {
       throw new BadRequestException('The submission deadline for this assessment has passed.');
     }
 
-    if (assessment.attempts.length >= assessment.maxAttempts) {
+    const allAttempts = assessment.attempts as any[];
+    let activeAttempt = allAttempts.find((a) => a.status === 'IN_PROGRESS');
+    if (activeAttempt && activeAttempt.expiresAt && new Date(activeAttempt.expiresAt) <= now) {
+      await this.prisma.assessmentAttempt.update({
+        where: { id: activeAttempt.id },
+        data: { status: 'EXPIRED', gradingStatus: 'GRADED' } as any,
+      });
+      activeAttempt.status = 'EXPIRED';
+      activeAttempt = undefined;
+    }
+
+    const completedAttempts = allAttempts.filter((a) => a.status !== 'IN_PROGRESS');
+    if (!activeAttempt && completedAttempts.length >= assessment.maxAttempts) {
       throw new BadRequestException(
         `You have already used all ${assessment.maxAttempts} allowed attempts for this assessment.`,
       );
     }
 
-    let orderedQuestions = [...assessment.questions];
-    if (assessment.shuffleQuestions) {
-      orderedQuestions = orderedQuestions.sort(() => Math.random() - 0.5);
+    if (!activeAttempt) {
+      let orderedQuestions = [...assessment.questions];
+      if (assessment.shuffleQuestions) {
+        orderedQuestions = orderedQuestions.sort(() => Math.random() - 0.5);
+      }
+      const durationMs = Math.max(1, assessment.timeLimitMinutes || 30) * 60_000;
+      const timerEnd = new Date(now.getTime() + durationMs);
+      const expiresAt =
+        assessment.deadline && assessment.deadline.getTime() < timerEnd.getTime()
+          ? assessment.deadline
+          : timerEnd;
+
+      const snapshot = orderedQuestions.map((q, idx) => ({
+        id: q.id,
+        sequenceNumber: idx + 1,
+        prompt: q.prompt,
+        type: q.type,
+        points: q.points,
+        topic: q.topic || '',
+        correctAnswerText: q.correctAnswerText || null,
+        explanation: q.explanation || '',
+        options: q.options.map((o) => ({
+          id: o.id,
+          text: o.text,
+          indexNum: o.indexNum,
+          isCorrect: o.isCorrect,
+        })),
+      }));
+
+      activeAttempt = await this.prisma.assessmentAttempt.create({
+        data: {
+          assessmentId,
+          userId,
+          attemptNumber: completedAttempts.length + 1,
+          maxScore: orderedQuestions.reduce((s, q) => s + q.points, 0) || assessment.totalMarks || 100,
+          status: 'IN_PROGRESS',
+          startedAt: now,
+          expiresAt,
+          gradingStatus: 'IN_PROGRESS',
+          questionSnapshot: snapshot,
+        } as any,
+        include: { answers: true },
+      });
     }
+
+    const snapshotQuestions: any[] = Array.isArray(activeAttempt.questionSnapshot)
+      ? activeAttempt.questionSnapshot
+      : assessment.questions.map((q, idx) => ({
+          id: q.id,
+          sequenceNumber: idx + 1,
+          prompt: q.prompt,
+          type: q.type,
+          points: q.points,
+          topic: q.topic || '',
+          options: q.options.map((o) => ({ id: o.id, text: o.text, indexNum: o.indexNum })),
+        }));
+
+    const expiresAtDate = activeAttempt.expiresAt ? new Date(activeAttempt.expiresAt) : null;
+    const remainingSeconds = expiresAtDate
+      ? Math.max(0, Math.floor((expiresAtDate.getTime() - now.getTime()) / 1000))
+      : Math.max(60, (assessment.timeLimitMinutes || 30) * 60);
 
     // Security: NEVER send isCorrect, correctAnswerText, or explanation during active attempt
     return {
       id: assessment.id,
+      attemptId: activeAttempt.id,
+      startedAt: activeAttempt.startedAt ? new Date(activeAttempt.startedAt).toISOString() : now.toISOString(),
+      expiresAt: expiresAtDate ? expiresAtDate.toISOString() : null,
+      remainingSeconds,
+      savedAnswers: (activeAttempt.answers || []).map((ans: any) => ({
+        questionId: ans.questionId,
+        selectedOptionId: ans.selectedId || null,
+        selectedOptionIds: Array.isArray(ans.selectedIds) ? ans.selectedIds : [],
+        textAnswer: ans.textAnswer || null,
+      })),
       title: assessment.title,
       instructions: assessment.instructions || '',
       type: this.formatTypeLabel(assessment.type),
       courseId: assessment.courseId || '',
-      courseTitle: assessment.course?.title || 'Core Meteorology',
+      courseTitle: assessment.course?.title || 'Not provided',
       moduleTitle: assessment.module?.title || '',
       timeLimitMinutes: assessment.timeLimitMinutes,
       totalMarks: assessment.totalMarks,
       passMarks: assessment.passMarks,
       maxAttempts: assessment.maxAttempts,
-      attemptsUsed: assessment.attempts.length,
+      attemptsUsed: completedAttempts.length,
       deadline: assessment.deadline ? assessment.deadline.toISOString() : null,
       detectTabSwitching: assessment.detectTabSwitching,
-      questions: orderedQuestions.map((q, idx) => ({
+      questions: snapshotQuestions.map((q, idx) => ({
         id: q.id,
-        sequenceNumber: idx + 1,
+        sequenceNumber: q.sequenceNumber ?? idx + 1,
         prompt: q.prompt,
         type: q.type,
         points: q.points,
@@ -1216,7 +1489,7 @@ export class TraineeService {
           q.type === QuestionType.MCQ ||
           q.type === QuestionType.TRUE_FALSE ||
           q.type === QuestionType.MULTI_SELECT
-            ? q.options.map((o) => ({
+            ? (q.options || []).map((o: any) => ({
                 id: o.id,
                 text: o.text,
                 indexNum: o.indexNum,
@@ -1224,6 +1497,84 @@ export class TraineeService {
             : [],
       })),
     };
+  }
+
+  async saveAssessmentAnswers(
+    userId: string,
+    role: string,
+    assessmentId: string,
+    dto: { attemptId?: string; answers: any[]; tabSwitchCount?: number },
+  ) {
+    return await this.prisma.$transaction(async (tx) => {
+      const attempt: any = await tx.assessmentAttempt.findFirst({
+        where: {
+          ...(dto.attemptId ? { id: dto.attemptId } : {}),
+          assessmentId,
+          userId,
+          status: 'IN_PROGRESS',
+        } as any,
+        include: {
+          assessment: { include: { questions: { include: { options: true } } } },
+        },
+        orderBy: { startedAt: 'desc' } as any,
+      });
+
+      if (!attempt) {
+        throw new NotFoundException('Active assessment attempt not found or already submitted.');
+      }
+
+      if (attempt.assessment.courseId && role === Role.TRAINEE) {
+        const enrolled = await tx.courseEnrollment.findUnique({
+          where: { courseId_userId: { courseId: attempt.assessment.courseId, userId } },
+        });
+        if (!enrolled || enrolled.status === 'DROPPED') {
+          throw new ForbiddenException('You must be actively enrolled to save answers.');
+        }
+      }
+
+      const now = new Date();
+      if (attempt.expiresAt && new Date(attempt.expiresAt).getTime() + 30_000 < now.getTime()) {
+        throw new BadRequestException('Assessment timer has expired; answers can no longer be updated.');
+      }
+
+      const qMap = new Map(attempt.assessment.questions.map((q: any) => [q.id, q]));
+      await tx.assessmentAnswer.deleteMany({ where: { attemptId: attempt.id } });
+
+      const rowsToCreate: any[] = [];
+      for (const item of dto.answers || []) {
+        const q: any = qMap.get(item.questionId);
+        if (!q) continue;
+        const validOptIds = new Set((q.options || []).map((o: any) => o.id));
+        const selectedId = item.selectedOptionId && validOptIds.has(item.selectedOptionId) ? item.selectedOptionId : null;
+        const selectedIds = Array.isArray(item.selectedOptionIds)
+          ? Array.from(new Set(item.selectedOptionIds.filter((id: string) => validOptIds.has(id))))
+          : selectedId
+          ? [selectedId]
+          : [];
+
+        rowsToCreate.push({
+          attemptId: attempt.id,
+          questionId: q.id,
+          selectedId,
+          selectedIds,
+          textAnswer: item.textAnswer?.trim() || null,
+          isCorrect: false,
+          marksAwarded: 0,
+        });
+      }
+
+      if (rowsToCreate.length > 0) {
+        await tx.assessmentAnswer.createMany({ data: rowsToCreate });
+      }
+      if (dto.tabSwitchCount !== undefined) {
+        await tx.assessmentAttempt.update({
+          where: { id: attempt.id },
+          data: { tabSwitchCount: dto.tabSwitchCount },
+        });
+      }
+
+      return { saved: true, attemptId: attempt.id, savedAt: now.toISOString() };
+    });
   }
 
   async submitAssessment(
@@ -1245,14 +1596,16 @@ export class TraineeService {
         if (!assessment) {
           throw new NotFoundException(`Assessment ${assessmentId} not found`);
         }
-        if (assessment.code === ONBOARDING_ASSESSMENT_CODE) throw new ForbiddenException('Use the onboarding diagnostic workflow to submit this assessment.');
+        if (assessment.code === ONBOARDING_ASSESSMENT_CODE) {
+          throw new ForbiddenException('Use the onboarding diagnostic workflow to submit this assessment.');
+        }
 
         if (assessment.courseId && role === Role.TRAINEE) {
           const enrolled = await tx.courseEnrollment.findUnique({
             where: { courseId_userId: { courseId: assessment.courseId, userId } },
           });
-          if (!enrolled) {
-            throw new ForbiddenException('You must be enrolled in the associated course to submit.');
+          if (!enrolled || enrolled.status === 'DROPPED') {
+            throw new ForbiddenException('You must be actively enrolled in the associated course to submit.');
           }
         }
 
@@ -1261,7 +1614,6 @@ export class TraineeService {
         }
 
         const now = new Date();
-        // Allow 60s grace window in case timer auto-submit fired right at boundary
         if (assessment.deadline && assessment.deadline.getTime() + 60_000 < now.getTime()) {
           throw new BadRequestException('Submission deadline has passed.');
         }
@@ -1271,15 +1623,29 @@ export class TraineeService {
           orderBy: { submittedAt: 'desc' },
         });
 
-        if (priorAttempts.length >= assessment.maxAttempts) {
+        const activeAttempt: any = dto.attemptId
+          ? priorAttempts.find((a: any) => a.id === dto.attemptId && a.status === 'IN_PROGRESS')
+          : priorAttempts.find((a: any) => a.status === 'IN_PROGRESS');
+
+        if (dto.attemptId && !activeAttempt) {
+          throw new BadRequestException('Attempt is already submitted or invalid.');
+        }
+
+        if (activeAttempt?.expiresAt && new Date(activeAttempt.expiresAt).getTime() + 60_000 < now.getTime()) {
+          await tx.assessmentAttempt.update({
+            where: { id: activeAttempt.id },
+            data: { status: 'EXPIRED' } as any,
+          });
+          throw new BadRequestException('Server assessment timer expired before submission.');
+        }
+
+        const submittedCount = priorAttempts.filter((a: any) => a.status !== 'IN_PROGRESS').length;
+        if (!activeAttempt && submittedCount >= assessment.maxAttempts) {
           throw new BadRequestException('Maximum attempts reached for this assessment.');
         }
 
-        // Prevent duplicate accidental double-submission within 5 seconds
-        if (
-          priorAttempts[0] &&
-          now.getTime() - priorAttempts[0].submittedAt.getTime() < 5000
-        ) {
+        const lastSubmitted = priorAttempts.find((a: any) => a.status !== 'IN_PROGRESS');
+        if (lastSubmitted && now.getTime() - lastSubmitted.submittedAt.getTime() < 5000) {
           throw new BadRequestException('Duplicate submission detected. Your attempt was already recorded.');
         }
 
@@ -1295,33 +1661,53 @@ export class TraineeService {
           let isCorrect = false;
           let marksAwarded = 0;
           let selectedId: string | null = null;
+          let selectedIds: string[] = [];
           const textAnswer = submitted?.textAnswer?.trim() || null;
 
-          if (
-            q.type === QuestionType.MCQ ||
-            q.type === QuestionType.TRUE_FALSE ||
-            q.type === QuestionType.MULTI_SELECT
-          ) {
+          if (q.type === QuestionType.MCQ || q.type === QuestionType.TRUE_FALSE) {
             if (submitted?.selectedOptionId) {
               const matchedOpt = q.options.find((o) => o.id === submitted.selectedOptionId);
               if (matchedOpt) {
                 selectedId = matchedOpt.id;
+                selectedIds = [matchedOpt.id];
                 isCorrect = matchedOpt.isCorrect;
                 if (isCorrect) {
                   marksAwarded = q.points;
                 }
               }
             }
+          } else if (q.type === QuestionType.MULTI_SELECT) {
+            const validOptionIds = new Set(q.options.map((o) => o.id));
+            const rawIds = Array.isArray(submitted?.selectedOptionIds)
+              ? submitted!.selectedOptionIds!
+              : submitted?.selectedOptionId
+              ? [submitted.selectedOptionId]
+              : [];
+            for (const oid of rawIds) {
+              if (!validOptionIds.has(oid)) {
+                throw new BadRequestException('Invalid option selected for multi-select question.');
+              }
+            }
+            const uniqueSelected = Array.from(new Set(rawIds));
+            selectedIds = uniqueSelected;
+            selectedId = uniqueSelected[0] || null;
+            const correctSet = new Set(q.options.filter((o) => o.isCorrect).map((o) => o.id));
+            if (
+              correctSet.size > 0 &&
+              uniqueSelected.length === correctSet.size &&
+              uniqueSelected.every((id) => correctSet.has(id))
+            ) {
+              isCorrect = true;
+              marksAwarded = q.points;
+            }
           } else if (q.type === QuestionType.SHORT_ANSWER) {
             if (textAnswer && q.correctAnswerText) {
               const accepted = q.correctAnswerText
                 .split('|')
-                .map((s) => s.trim().toLowerCase())
+                .map((s) => this.normalizeShortAnswer(s))
                 .filter(Boolean);
-              const normalizedInput = textAnswer.toLowerCase();
-              isCorrect = accepted.some(
-                (key) => normalizedInput === key || normalizedInput.includes(key),
-              );
+              const normalizedInput = this.normalizeShortAnswer(textAnswer);
+              isCorrect = accepted.some((key) => normalizedInput === key);
               if (isCorrect) {
                 marksAwarded = q.points;
               }
@@ -1335,6 +1721,7 @@ export class TraineeService {
           return {
             questionId: q.id,
             selectedId,
+            selectedIds,
             textAnswer,
             isCorrect,
             marksAwarded,
@@ -1344,26 +1731,69 @@ export class TraineeService {
         const percentage = maxScore > 0 ? Number(((earnedScore / maxScore) * 100).toFixed(1)) : 0;
         const passed = earnedScore >= assessment.passMarks;
 
-        const attempt = await tx.assessmentAttempt.create({
-          data: {
-            assessmentId,
-            userId,
-            attemptNumber: priorAttempts.length + 1,
-            score: earnedScore,
-            maxScore,
-            percentage,
-            passed,
-            timeTakenSec: dto.timeTakenSec,
-            tabSwitchCount: dto.tabSwitchCount || 0,
-            gradingStatus: hasPendingManualReview ? 'PENDING_REVIEW' : 'GRADED',
-            answers: {
-              create: answersToCreate,
-            },
-          },
-          include: {
-            answers: true,
-          },
-        });
+        const serverTimeTakenSec = activeAttempt?.startedAt
+          ? Math.max(0, Math.round((now.getTime() - new Date(activeAttempt.startedAt).getTime()) / 1000))
+          : dto.timeTakenSec;
+
+        const snapshot = assessment.questions.map((q, idx) => ({
+          id: q.id,
+          sequenceNumber: idx + 1,
+          prompt: q.prompt,
+          type: q.type,
+          points: q.points,
+          topic: q.topic || '',
+          correctAnswerText: q.correctAnswerText || null,
+          explanation: q.explanation || '',
+          options: q.options.map((o) => ({
+            id: o.id,
+            text: o.text,
+            indexNum: o.indexNum,
+            isCorrect: o.isCorrect,
+          })),
+        }));
+
+        let attempt: any;
+        if (activeAttempt) {
+          await tx.assessmentAnswer.deleteMany({ where: { attemptId: activeAttempt.id } });
+          attempt = await tx.assessmentAttempt.update({
+            where: { id: activeAttempt.id },
+            data: {
+              score: earnedScore,
+              maxScore,
+              percentage,
+              passed,
+              timeTakenSec: serverTimeTakenSec,
+              tabSwitchCount: dto.tabSwitchCount ?? activeAttempt.tabSwitchCount ?? 0,
+              gradingStatus: hasPendingManualReview ? 'PENDING_REVIEW' : 'GRADED',
+              status: 'SUBMITTED',
+              submittedAt: now,
+              questionSnapshot: snapshot,
+              answers: { create: answersToCreate },
+            } as any,
+            include: { answers: true },
+          });
+        } else {
+          attempt = await tx.assessmentAttempt.create({
+            data: {
+              assessmentId,
+              userId,
+              attemptNumber: submittedCount + 1,
+              score: earnedScore,
+              maxScore,
+              percentage,
+              passed,
+              timeTakenSec: serverTimeTakenSec,
+              tabSwitchCount: dto.tabSwitchCount || 0,
+              gradingStatus: hasPendingManualReview ? 'PENDING_REVIEW' : 'GRADED',
+              status: 'SUBMITTED',
+              startedAt: now,
+              submittedAt: now,
+              questionSnapshot: snapshot,
+              answers: { create: answersToCreate },
+            } as any,
+            include: { answers: true },
+          });
+        }
 
         return {
           attemptId: attempt.id,
@@ -1401,17 +1831,20 @@ export class TraineeService {
       throw new NotFoundException(`Assessment ${assessmentId} not found`);
     }
 
-    const myAttempts = assessment.attempts.filter((a) => a.userId === userId);
+    const myAttempts = (assessment.attempts as any[]).filter(
+      (a) => a.userId === userId && a.status !== 'IN_PROGRESS',
+    );
     const latest = myAttempts[0];
     if (!latest) {
       throw new NotFoundException('No submitted attempt found for this assessment.');
     }
 
+    const submittedPool = (assessment.attempts as any[]).filter((a) => a.status !== 'IN_PROGRESS');
     const classAvgScore =
-      assessment.attempts.length > 0
+      submittedPool.length > 0
         ? Math.round(
-            assessment.attempts.reduce((s, a) => s + (a.percentage ?? a.score ?? 0), 0) /
-              assessment.attempts.length,
+            submittedPool.reduce((s, a) => s + (a.percentage ?? a.score ?? 0), 0) /
+              submittedPool.length,
           )
         : Math.round(latest.percentage);
 
@@ -1423,14 +1856,26 @@ export class TraineeService {
 
     const weakTopicsMap = new Map<string, number>();
 
-    const answerReview = assessment.questions.map((q, idx) => {
-      const ans = latest.answers.find((a) => a.questionId === q.id);
-      const selectedOpt = ans?.selectedId ? q.options.find((o) => o.id === ans.selectedId) : null;
-      const correctOpt = q.options.find((o) => o.isCorrect);
+    const sourceQuestions: any[] = Array.isArray(latest.questionSnapshot)
+      ? latest.questionSnapshot
+      : assessment.questions;
+
+    const answerReview = sourceQuestions.map((q: any, idx: number) => {
+      const ans = latest.answers.find((a: any) => a.questionId === q.id);
+      const qOptions: any[] = q.options || [];
+      const selectedIds: string[] = Array.isArray(ans?.selectedIds) && ans.selectedIds.length > 0
+        ? ans.selectedIds
+        : ans?.selectedId
+        ? [ans.selectedId]
+        : [];
+      const selectedTexts = selectedIds
+        .map((sid) => qOptions.find((o) => o.id === sid)?.text)
+        .filter(Boolean);
+      const correctTexts = qOptions.filter((o) => o.isCorrect).map((o) => o.text);
       const isCorrect = ans?.isCorrect ?? false;
 
       if (!isCorrect) {
-        const topicName = q.topic || assessment.course?.title || 'Core Concepts';
+        const topicName = q.topic || assessment.course?.title || 'Not provided';
         weakTopicsMap.set(topicName, (weakTopicsMap.get(topicName) || 0) + 1);
       }
 
@@ -1440,10 +1885,11 @@ export class TraineeService {
         prompt: q.prompt,
         type: q.type,
         points: q.points,
-        yourAnswer: selectedOpt ? selectedOpt.text : ans?.textAnswer || 'Not answered',
+        yourAnswer:
+          selectedTexts.length > 0 ? selectedTexts.join(', ') : ans?.textAnswer || 'Not answered',
         correctAnswer: canRevealAnswers
-          ? correctOpt
-            ? correctOpt.text
+          ? correctTexts.length > 0
+            ? correctTexts.join(', ')
             : q.correctAnswerText || 'Trainer graded'
           : null,
         explanation: canRevealAnswers ? q.explanation || '' : '',
@@ -1453,15 +1899,16 @@ export class TraineeService {
       };
     });
 
-    // Sort incorrect answers first as indicated by UI ("Incorrect answers first")
     answerReview.sort((a, b) => Number(a.isCorrect) - Number(b.isCorrect));
 
     const correctCount = answerReview.filter((r) => r.isCorrect).length;
+    const recordedTimeSec = latest.timeTakenSec != null && latest.timeTakenSec > 0 ? latest.timeTakenSec : null;
+    const timeTakenMinutes = recordedTimeSec !== null ? Math.max(1, Math.round(recordedTimeSec / 60)) : null;
 
     return {
       assessmentId: assessment.id,
       title: assessment.title,
-      courseTitle: assessment.course?.title || 'Core Meteorology',
+      courseTitle: assessment.course?.title || 'Not provided',
       attemptNumber: latest.attemptNumber,
       score: latest.score,
       maxScore: latest.maxScore,
@@ -1473,8 +1920,9 @@ export class TraineeService {
           ? Math.round((assessment.passMarks / assessment.totalMarks) * 100)
           : 50,
       correctCount,
-      totalQuestions: assessment.questions.length,
-      timeTakenMinutes: Math.max(1, Math.round((latest.timeTakenSec || 60) / 60)),
+      totalQuestions: sourceQuestions.length,
+      timeTakenMinutes,
+      timeTakenLabel: timeTakenMinutes !== null ? `${timeTakenMinutes} mins` : 'Not recorded',
       timeLimitMinutes: assessment.timeLimitMinutes,
       classAvgScore,
       gradingStatus: latest.gradingStatus,
@@ -1491,6 +1939,38 @@ export class TraineeService {
   // ----------------------------------------------------
   // TRAINEE COURSE BOOK & TRAINER LIBRARY ACCESS
   // ----------------------------------------------------
+
+  async getLibraryPaginated(
+    userId: string,
+    query: { page?: number; limit?: number; search?: string },
+  ) {
+    const all = [...(await this.getLibrary(userId))].sort(
+      (a, b) => Number(b.enrolled) - Number(a.enrolled),
+    );
+    const q = query.search?.trim().toLowerCase();
+    const filtered = q
+      ? all.filter(
+          (c) =>
+            c.courseTitle.toLowerCase().includes(q) ||
+            c.courseCode.toLowerCase().includes(q) ||
+            (c.courseBookItems || []).some(
+              (m: any) =>
+                m.title?.toLowerCase().includes(q) || m.fileName?.toLowerCase().includes(q),
+            ) ||
+            (c.trainerLibraryItems || []).some(
+              (m: any) =>
+                m.title?.toLowerCase().includes(q) || m.fileName?.toLowerCase().includes(q),
+            ),
+        )
+      : all;
+    const page = Math.max(1, Number(query.page) || 1);
+    const limit = Math.min(50, Math.max(1, Number(query.limit) || 10));
+    const total = filtered.length;
+    const totalPages = Math.max(1, Math.ceil(total / limit));
+    const safePage = Math.min(page, totalPages);
+    const items = filtered.slice((safePage - 1) * limit, safePage * limit);
+    return { items, total, page: safePage, limit, totalPages };
+  }
 
   async getLibrary(userId: string) {
     const courses = await this.prisma.course.findMany({

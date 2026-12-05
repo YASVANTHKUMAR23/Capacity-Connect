@@ -155,6 +155,9 @@ model User {
   savedCourses           SavedCourse[]
   trainerNotes           InterventionNote[] @relation("TrainerInterventionNotes")
   traineeNotes           InterventionNote[] @relation("TraineeInterventionNotes")
+  lessonNotes            LessonNote[]
+  lessonDiscussions      LessonDiscussion[]
+  announcementReads      AnnouncementRead[]
   studyActivities        StudyActivity[]
   authoredAssessments    Assessment[]            @relation("AssessmentAuthor")
   assessmentAttempts     AssessmentAttempt[]
@@ -424,6 +427,8 @@ model Course {
   materials    LearningMaterial[]
   savedBy      SavedCourse[]
   interventionNotes InterventionNote[]
+  lessonNotes       LessonNote[]
+  lessonDiscussions LessonDiscussion[]
 
   @@index([categoryId])
   @@index([authorId])
@@ -479,6 +484,8 @@ model CourseLesson {
   module    CourseModule       @relation(fields: [moduleId], references: [id], onDelete: Cascade)
   progress  LessonProgress[]
   materials LearningMaterial[]
+  notes     LessonNote[]
+  discussions LessonDiscussion[]
 
   @@index([moduleId])
   @@map("course_lessons")
@@ -553,6 +560,56 @@ model InterventionNote {
   @@index([trainerId, traineeId])
   @@index([traineeId])
   @@map("intervention_notes")
+}
+
+model LessonNote {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @db.Uuid
+  courseId  String   @db.Uuid
+  lessonId  String   @db.Uuid
+  content   String
+  createdAt DateTime @default(now()) @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @db.Timestamptz(6)
+
+  user   User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  course Course       @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  lesson CourseLesson @relation(fields: [lessonId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, lessonId])
+  @@index([courseId, userId])
+  @@map("lesson_notes")
+}
+
+model LessonDiscussion {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @db.Uuid
+  courseId  String   @db.Uuid
+  lessonId  String   @db.Uuid
+  content   String
+  createdAt DateTime @default(now()) @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @db.Timestamptz(6)
+
+  user   User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  course Course       @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  lesson CourseLesson @relation(fields: [lessonId], references: [id], onDelete: Cascade)
+
+  @@index([lessonId, createdAt])
+  @@index([courseId])
+  @@map("lesson_discussions")
+}
+
+model AnnouncementRead {
+  id             String   @id @default(uuid()) @db.Uuid
+  announcementId String   @db.Uuid
+  userId         String   @db.Uuid
+  readAt         DateTime @default(now()) @db.Timestamptz(6)
+
+  announcement Announcement @relation(fields: [announcementId], references: [id], onDelete: Cascade)
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([announcementId, userId])
+  @@index([userId])
+  @@map("announcement_reads")
 }
 
 model StudyActivity {
@@ -654,6 +711,10 @@ model AssessmentAttempt {
   timeTakenSec   Int      @default(0)
   tabSwitchCount Int      @default(0)
   gradingStatus  String   @default("GRADED")
+  status         String   @default("SUBMITTED")
+  startedAt      DateTime @default(now()) @db.Timestamptz(6)
+  expiresAt      DateTime? @db.Timestamptz(6)
+  questionSnapshot Json?
   submittedAt    DateTime @default(now()) @db.Timestamptz(6)
 
   assessment Assessment         @relation(fields: [assessmentId], references: [id], onDelete: Cascade)
@@ -670,6 +731,7 @@ model AssessmentAnswer {
   attemptId    String  @db.Uuid
   questionId   String  @db.Uuid
   selectedId   String? @db.Uuid
+  selectedIds  String[] @default([])
   textAnswer   String?
   isCorrect    Boolean @default(false)
   marksAwarded Float   @default(0.0)
@@ -877,6 +939,7 @@ model Announcement {
 
   author    User                   @relation("AnnouncementAuthor", fields: [authorId], references: [id], onDelete: Cascade)
   audiences AnnouncementAudience[]
+  reads     AnnouncementRead[]
 
   @@map("announcements")
 }

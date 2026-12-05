@@ -8,7 +8,7 @@ import { RolesGuard } from '../../common/guards/roles.guard';
 import { Roles } from '../../common/decorators/roles.decorator';
 import { Role } from '../../common/interfaces/auth.interface';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
-import { SubmitAssessmentDto } from './dto/trainee-assessment.dto';
+import { SaveAssessmentAnswersDto, SubmitAssessmentDto } from './dto/trainee-assessment.dto';
 
 @Controller('trainee')
 @UseGuards(JwtAuthGuard, RolesGuard)
@@ -248,6 +248,79 @@ export class TraineeController {
     };
   }
 
+  @Get('lessons/:id/note')
+  @Roles(Role.TRAINEE)
+  async getLessonNote(
+    @CurrentUser('userId') userId: string,
+    @Param('id') lessonId: string,
+  ) {
+    return {
+      success: true,
+      data: await this.traineeService.getLessonNote(userId, lessonId),
+    };
+  }
+
+  @Put('lessons/:id/note')
+  @Roles(Role.TRAINEE)
+  async upsertLessonNote(
+    @CurrentUser('userId') userId: string,
+    @Param('id') lessonId: string,
+    @Body('content') content: string,
+  ) {
+    return {
+      success: true,
+      data: await this.traineeService.upsertLessonNote(userId, lessonId, content),
+    };
+  }
+
+  @Delete('lessons/:id/note')
+  @Roles(Role.TRAINEE)
+  async deleteLessonNote(
+    @CurrentUser('userId') userId: string,
+    @Param('id') lessonId: string,
+  ) {
+    return {
+      success: true,
+      data: await this.traineeService.deleteLessonNote(userId, lessonId),
+    };
+  }
+
+  @Get('lessons/:id/discussions')
+  async getLessonDiscussions(
+    @CurrentUser('userId') userId: string,
+    @CurrentUser('role') role: string,
+    @Param('id') lessonId: string,
+  ) {
+    return {
+      success: true,
+      data: await this.traineeService.getLessonDiscussions(userId, role, lessonId),
+    };
+  }
+
+  @Post('lessons/:id/discussions')
+  async createLessonDiscussion(
+    @CurrentUser('userId') userId: string,
+    @CurrentUser('role') role: string,
+    @Param('id') lessonId: string,
+    @Body('content') content: string,
+  ) {
+    return {
+      success: true,
+      data: await this.traineeService.createLessonDiscussion(userId, role, lessonId, content),
+    };
+  }
+
+  @Delete('lessons/discussions/:commentId')
+  async deleteLessonDiscussion(
+    @CurrentUser('userId') userId: string,
+    @Param('commentId') commentId: string,
+  ) {
+    return {
+      success: true,
+      data: await this.traineeService.deleteLessonDiscussion(userId, commentId),
+    };
+  }
+
   @Get('assessments')
   async getAssessments(
     @CurrentUser('userId') userId: string,
@@ -268,6 +341,20 @@ export class TraineeController {
     return {
       success: true,
       data: await this.traineeService.getAssessmentForAttempt(userId, role, assessmentId),
+    };
+  }
+
+  @Put('assessments/:id/answers')
+  @Roles(Role.TRAINEE)
+  async saveAssessmentAnswers(
+    @CurrentUser('userId') userId: string,
+    @CurrentUser('role') role: string,
+    @Param('id') assessmentId: string,
+    @Body() dto: SaveAssessmentAnswersDto,
+  ) {
+    return {
+      success: true,
+      data: await this.traineeService.saveAssessmentAnswers(userId, role, assessmentId, dto),
     };
   }
 
@@ -296,7 +383,22 @@ export class TraineeController {
   }
 
   @Get('library')
-  async getLibrary(@CurrentUser('userId') userId: string) {
+  async getLibrary(
+    @CurrentUser('userId') userId: string,
+    @Query('page') page?: string,
+    @Query('limit') limit?: string,
+    @Query('search') search?: string,
+  ) {
+    if (page !== undefined || limit !== undefined || search !== undefined) {
+      return {
+        success: true,
+        data: await this.traineeService.getLibraryPaginated(userId, {
+          page: page ? parseInt(page, 10) : 1,
+          limit: limit ? parseInt(limit, 10) : 10,
+          search,
+        }),
+      };
+    }
     return {
       success: true,
       data: await this.traineeService.getLibrary(userId),

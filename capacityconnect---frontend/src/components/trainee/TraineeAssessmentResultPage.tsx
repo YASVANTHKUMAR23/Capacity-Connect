@@ -84,9 +84,19 @@ export const TraineeAssessmentResultPage: React.FC<TraineeAssessmentResultPagePr
     year: 'numeric',
   });
   const diffAvg = result.percentage - result.classAvgScore;
+  const isPendingReview =
+    result.gradingStatus === 'PENDING_REVIEW' || result.gradingStatus === 'PARTIALLY_GRADED';
 
   return (
     <div className="space-y-6 max-w-7xl mx-auto">
+      {isPendingReview && (
+        <div className="p-4 rounded-[14px] bg-amber-50 border border-amber-200 text-amber-900 text-xs sm:text-sm flex items-center gap-3">
+          <AlertCircle className="w-4 h-4 text-amber-600 shrink-0" />
+          <span>
+            This attempt includes descriptive questions awaiting trainer evaluation. Objective questions are scored, and your final result will update once review is complete.
+          </span>
+        </div>
+      )}
       {/* Title & Back button */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
@@ -122,7 +132,7 @@ export const TraineeAssessmentResultPage: React.FC<TraineeAssessmentResultPagePr
         <div className="p-5 rounded-[14px] bg-white border border-[#e6e9f2] shadow-2xs">
           <span className="text-xs font-medium text-[#5b6478] block">Result</span>
           <span className="text-2xl sm:text-3xl font-bold text-[#1c2333] mt-1 block">
-            {result.gradingStatus === 'PENDING_REVIEW'
+            {isPendingReview
               ? 'Pending'
               : result.passed
               ? 'Pass'
@@ -130,14 +140,14 @@ export const TraineeAssessmentResultPage: React.FC<TraineeAssessmentResultPagePr
           </span>
           <span
             className={`text-xs font-semibold mt-1 block ${
-              result.gradingStatus === 'PENDING_REVIEW'
+              isPendingReview
                 ? 'text-amber-600'
                 : result.passed
                 ? 'text-[#15803d]'
                 : 'text-[#b91c1c]'
             }`}
           >
-            {result.gradingStatus === 'PENDING_REVIEW'
+            {isPendingReview
               ? 'Descriptive review pending'
               : `Pass mark ${result.passMarks} (${result.passPercentage}%)`}
           </span>
@@ -146,7 +156,8 @@ export const TraineeAssessmentResultPage: React.FC<TraineeAssessmentResultPagePr
         <div className="p-5 rounded-[14px] bg-white border border-[#e6e9f2] shadow-2xs">
           <span className="text-xs font-medium text-[#5b6478] block">Time taken</span>
           <span className="text-2xl sm:text-3xl font-bold text-[#1c2333] mt-1 block">
-            {result.timeTakenMinutes} min
+            {result.timeTakenLabel ||
+              (result.timeTakenMinutes != null ? `${result.timeTakenMinutes} min` : 'Not recorded')}
           </span>
           <span className="text-xs text-[#5b6478] mt-1 block">of {result.timeLimitMinutes} min</span>
         </div>
@@ -200,14 +211,14 @@ export const TraineeAssessmentResultPage: React.FC<TraineeAssessmentResultPagePr
                 </div>
                 <span
                   className={`px-3 py-1 rounded-full text-xs font-semibold shrink-0 ${
-                    item.type === 'DESCRIPTIVE' && result.gradingStatus === 'PENDING_REVIEW'
+                    item.type === 'DESCRIPTIVE' && isPendingReview
                       ? 'bg-amber-50 text-amber-700'
                       : item.isCorrect
                       ? 'bg-[#e7f7ee] text-[#15803d]'
                       : 'bg-[#fde8ea] text-[#b91c1c]'
                   }`}
                 >
-                  {item.type === 'DESCRIPTIVE' && result.gradingStatus === 'PENDING_REVIEW'
+                  {item.type === 'DESCRIPTIVE' && isPendingReview
                     ? 'Pending'
                     : item.isCorrect
                     ? `Correct (+${item.marksAwarded})`

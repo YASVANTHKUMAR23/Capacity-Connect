@@ -8,6 +8,7 @@ import {
   Loader2,
   AlertTriangle,
   ArrowLeft,
+  Check,
 } from 'lucide-react';
 
 interface TraineeTakeAssessmentPageProps {
@@ -30,9 +31,9 @@ export const TraineeTakeAssessmentPage: React.FC<TraineeTakeAssessmentPageProps>
   const [loadError, setLoadError] = useState<string | null>(null);
 
   const [currentQIndex, setCurrentQIndex] = useState(0);
-  // Map questionId -> { selectedOptionId?, textAnswer? }
+  // Map questionId -> { selectedOptionId?, selectedOptionIds?, textAnswer? }
   const [answers, setAnswers] = useState<
-    Record<string, { selectedOptionId?: string; textAnswer?: string }>
+    Record<string, { selectedOptionId?: string; selectedOptionIds?: string[]; textAnswer?: string }>
   >({});
   const [flagged, setFlagged] = useState<Record<number, boolean>>({});
   const [secondsLeft, setSecondsLeft] = useState(1800);
@@ -40,8 +41,103 @@ export const TraineeTakeAssessmentPage: React.FC<TraineeTakeAssessmentPageProps>
   const [tabSwitchWarnings, setTabSwitchWarnings] = useState(0);
   const [showConfirmSubmit, setShowConfirmSubmit] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [saveStatus, setSaveStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
   const [warningToast, setWarningToast] = useState<string | null>(null);
   const hasAutoSubmittedRef = useRef(false);
+  const autosaveTimerRef = useRef<number | null>(null);
+  const paperRef = useRef<TraineeAttemptPaper | null>(null);
+  const answersRef = useRef<
+    Record<string, { selectedOptionId?: string; selectedOptionIds?: string[]; textAnswer?: string }>
+  >({});
+  const secondsLeftRef = useRef(1800);
+  const totalDurationSecRef = useRef(1800);
+  const tabSwitchWarningsRef = useRef(0);
+
+  useEffect(() => {
+    paperRef.current = paper;
+  }, [paper]);
+
+  useEffect(() => {
+    answersRef.current = answers;
+  }, [answers]);
+
+  useEffect(() => {
+    secondsLeftRef.current = secondsLeft;
+  }, [secondsLeft]);
+
+  useEffect(() => {
+    totalDurationSecRef.current = totalDurationSec;
+  }, [totalDurationSec]);
+
+  useEffect(() => {
+    tabSwitchWarningsRef.current = tabSwitchWarnings;
+  }, [tabSwitchWarnings]);
+
+  useEffect(() => {
+    return () => {
+      if (autosaveTimerRef.current) {
+        window.clearTimeout(autosaveTimerRef.current);
+      }
+    };
+  }, []);
+
+  const buildFormattedAnswers = (
+    targetPaper: TraineeAttemptPaper,
+    answerMap: Record<
+      string,
+      { selectedOptionId?: string; selectedOptionIds?: string[]; textAnswer?: string }
+    >,
+  ) =>
+    targetPaper.questions.map((q) => {
+      const entry = answerMap[q.id];
+      return {
+        questionId: q.id,
+        selectedOptionId: entry?.selectedOptionId || null,
+        selectedOptionIds:
+          entry?.selectedOptionIds && entry.selectedOptionIds.length > 0
+            ? entry.selectedOptionIds
+            : null,
+        textAnswer: entry?.textAnswer || null,
+      };
+    });
+
+  const scheduleAutosave = (
+    nextAnswers: Record<
+      string,
+      { selectedOptionId?: string; selectedOptionIds?: string[]; textAnswer?: string }
+    >,
+  ) => {
+    if (autosaveTimerRef.current) {
+      window.clearTimeout(autosaveTimerRef.current);
+    }
+    const activePaper = paperRef.current;
+    if (!activePaper) return;
+    setSaveStatus('saving');
+    autosaveTimerRef.current = window.setTimeout(async () => {
+      try {
+        await traineeApi.saveAssessmentAnswers(activePaper.id, {
+          attemptId: activePaper.attemptId,
+          answers: buildFormattedAnswers(activePaper, nextAnswers),
+          tabSwitchCount: tabSwitchWarningsRef.current,
+        });
+        setSaveStatus('saved');
+      } catch {
+        setSaveStatus('error');
+      }
+    }, 800);
+  };
+
+  const updateAnswer = (
+    questionId: string,
+    entry: { selectedOptionId?: string; selectedOptionIds?: string[]; textAnswer?: string },
+  ) => {
+    setAnswers((prev) => {
+      const next = { ...prev, [questionId]: entry };
+      answersRef.current = next;
+      scheduleAutosave(next);
+      return next;
+    });
+  };
 
   // Fetch real assessment paper from DB
   useEffect(() => {
@@ -49,13 +145,43 @@ export const TraineeTakeAssessmentPage: React.FC<TraineeTakeAssessmentPageProps>
     const load = async () => {
       setIsLoadingPaper(true);
       setLoadError(null);
+      hasAutoSubmittedRef.current = false;
       try {
         const data = await traineeApi.getAssessmentForAttempt(assessmentId);
         if (!mounted) return;
         setPaper(data);
+        paperRef.current = data;
         const durSecs = Math.max(60, (data.timeLimitMinutes || 30) * 60);
-        setSecondsLeft(durSecs);
+        const remaining =
+          typeof data.remainingSeconds === 'number' ? Math.max(0, data.remainingSeconds) : durSecs;
+        setSecondsLeft(remaining);
+        secondsLeftRef.current = remaining;
         setTotalDurationSec(durSecs);
+        totalDurationSecRef.current = durSecs;
+
+        if (Array.isArray(data.savedAnswers) && data.savedAnswers.length > 0) {
+          const restored: Record<
+            string,
+            { selectedOptionId?: string; selectedOptionIds?: string[]; textAnswer?: string }
+          > = {};
+          for (const sa of data.savedAnswers) {
+            restored[sa.questionId] = {
+              selectedOptionId: sa.selectedOptionId || undefined,
+              selectedOptionIds:
+                Array.isArray(sa.selectedOptionIds) && sa.selectedOptionIds.length > 0
+                  ? sa.selectedOptionIds
+                  : undefined,
+              textAnswer: sa.textAnswer || undefined,
+            };
+          }
+          setAnswers(restored);
+          answersRef.current = restored;
+          setSaveStatus('saved');
+        } else {
+          setAnswers({});
+          answersRef.current = {};
+          setSaveStatus('idle');
+        }
       } catch (err: any) {
         if (!mounted) return;
         setLoadError(err?.message || 'Unable to load this assessment.');
@@ -70,26 +196,25 @@ export const TraineeTakeAssessmentPage: React.FC<TraineeTakeAssessmentPageProps>
   }, [assessmentId]);
 
   const handleSubmitTest = async () => {
-    if (!paper || isSubmitting) return;
+    const activePaper = paperRef.current;
+    if (!activePaper || isSubmitting) return;
+    if (autosaveTimerRef.current) {
+      window.clearTimeout(autosaveTimerRef.current);
+      autosaveTimerRef.current = null;
+    }
     setIsSubmitting(true);
     try {
-      const timeTakenSec = Math.max(1, totalDurationSec - secondsLeft);
-      const formattedAnswers = paper.questions.map((q) => {
-        const entry = answers[q.id];
-        return {
-          questionId: q.id,
-          selectedOptionId: entry?.selectedOptionId || null,
-          textAnswer: entry?.textAnswer || null,
-        };
-      });
+      const timeTakenSec = Math.max(1, totalDurationSecRef.current - secondsLeftRef.current);
+      const formattedAnswers = buildFormattedAnswers(activePaper, answersRef.current);
 
-      await traineeApi.submitAssessment(paper.id, {
+      await traineeApi.submitAssessment(activePaper.id, {
+        attemptId: activePaper.attemptId,
         answers: formattedAnswers,
         timeTakenSec,
-        tabSwitchCount: tabSwitchWarnings,
+        tabSwitchCount: tabSwitchWarningsRef.current,
       });
 
-      setSelectedResultAssessmentId(paper.id);
+      setSelectedResultAssessmentId(activePaper.id);
       await refreshTraineeData();
       showToast('Assessment submitted and evaluated successfully!');
       onFinishTest();
@@ -101,13 +226,28 @@ export const TraineeTakeAssessmentPage: React.FC<TraineeTakeAssessmentPageProps>
     }
   };
 
-  // Countdown timer
+  // Server-anchored countdown timer
   useEffect(() => {
     if (!paper || isLoadingPaper || loadError) return;
-    const timer = setInterval(() => {
+    const expiresAtMs = paper.expiresAt ? new Date(paper.expiresAt).getTime() : null;
+    const timer = window.setInterval(() => {
+      if (expiresAtMs && !Number.isNaN(expiresAtMs)) {
+        const nextSecs = Math.max(0, Math.ceil((expiresAtMs - Date.now()) / 1000));
+        setSecondsLeft(nextSecs);
+        secondsLeftRef.current = nextSecs;
+        if (nextSecs <= 0) {
+          window.clearInterval(timer);
+          if (!hasAutoSubmittedRef.current) {
+            hasAutoSubmittedRef.current = true;
+            handleSubmitTest();
+          }
+        }
+        return;
+      }
+
       setSecondsLeft((prev) => {
         if (prev <= 1) {
-          clearInterval(timer);
+          window.clearInterval(timer);
           if (!hasAutoSubmittedRef.current) {
             hasAutoSubmittedRef.current = true;
             handleSubmitTest();
@@ -117,7 +257,7 @@ export const TraineeTakeAssessmentPage: React.FC<TraineeTakeAssessmentPageProps>
         return prev - 1;
       });
     }, 1000);
-    return () => clearInterval(timer);
+    return () => window.clearInterval(timer);
   }, [paper, isLoadingPaper, loadError]);
 
   // Tab switch monitoring
@@ -182,10 +322,16 @@ export const TraineeTakeAssessmentPage: React.FC<TraineeTakeAssessmentPageProps>
   const currentQ = paper.questions[currentQIndex] || paper.questions[0];
   const currentAnswer = answers[currentQ.id] || {};
 
-  const answeredCount = paper.questions.filter((q) => {
-    const a = answers[q.id];
-    return Boolean(a?.selectedOptionId || a?.textAnswer?.trim());
-  }).length;
+  const isQuestionAnswered = (
+    a?: { selectedOptionId?: string; selectedOptionIds?: string[]; textAnswer?: string },
+  ) =>
+    Boolean(
+      a?.selectedOptionId ||
+        (a?.selectedOptionIds && a.selectedOptionIds.length > 0) ||
+        a?.textAnswer?.trim(),
+    );
+
+  const answeredCount = paper.questions.filter((q) => isQuestionAnswered(answers[q.id])).length;
   const notVisitedCount = totalQuestions - answeredCount;
 
   const toggleFlag = () => {
@@ -210,6 +356,23 @@ export const TraineeTakeAssessmentPage: React.FC<TraineeTakeAssessmentPageProps>
           </div>
 
           <div className="flex items-center gap-3">
+            {saveStatus !== 'idle' && (
+              <span
+                className={`text-[11px] font-semibold px-2.5 py-1 rounded-full border ${
+                  saveStatus === 'error'
+                    ? 'bg-red-50 text-red-700 border-red-200'
+                    : saveStatus === 'saving'
+                      ? 'bg-slate-50 text-[#5b6478] border-[#e6e9f2]'
+                      : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                }`}
+              >
+                {saveStatus === 'saving'
+                  ? 'Saving progress...'
+                  : saveStatus === 'error'
+                    ? 'Autosave retrying'
+                    : 'Progress saved'}
+              </span>
+            )}
             <div className="px-3.5 py-1.5 rounded-full bg-[#fff1e0] text-[#b45309] font-bold text-xs sm:text-sm flex items-center gap-1.5 border border-amber-200 shadow-2xs">
               <Clock className="w-4 h-4 text-[#b45309]" />
               <span>{formatTimer(secondsLeft)} left</span>
@@ -256,9 +419,7 @@ export const TraineeTakeAssessmentPage: React.FC<TraineeTakeAssessmentPageProps>
               </h2>
 
               {/* MCQ / TRUE_FALSE */}
-              {(currentQ.type === 'MCQ' ||
-                currentQ.type === 'TRUE_FALSE' ||
-                currentQ.type === 'MULTI_SELECT') && (
+              {(currentQ.type === 'MCQ' || currentQ.type === 'TRUE_FALSE') && (
                 <div className="space-y-3 pt-2">
                   {currentQ.options.map((opt) => {
                     const isSelected = currentAnswer.selectedOptionId === opt.id;
@@ -266,12 +427,7 @@ export const TraineeTakeAssessmentPage: React.FC<TraineeTakeAssessmentPageProps>
                       <button
                         key={opt.id}
                         type="button"
-                        onClick={() =>
-                          setAnswers((prev) => ({
-                            ...prev,
-                            [currentQ.id]: { selectedOptionId: opt.id },
-                          }))
-                        }
+                        onClick={() => updateAnswer(currentQ.id, { selectedOptionId: opt.id })}
                         className={`w-full p-4 rounded-xl text-left text-xs sm:text-sm font-medium transition-all flex items-center gap-3.5 cursor-pointer border ${
                           isSelected
                             ? 'border-[#1f5eff] bg-[#e8efff]/30 text-[#1c2333] shadow-xs'
@@ -292,6 +448,45 @@ export const TraineeTakeAssessmentPage: React.FC<TraineeTakeAssessmentPageProps>
                 </div>
               )}
 
+              {/* MULTI_SELECT */}
+              {currentQ.type === 'MULTI_SELECT' && (
+                <div className="space-y-3 pt-2">
+                  <p className="text-xs font-medium text-[#5b6478]">Select all options that apply</p>
+                  {currentQ.options.map((opt) => {
+                    const selectedIds = currentAnswer.selectedOptionIds || [];
+                    const isSelected = selectedIds.includes(opt.id);
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => {
+                          const nextIds = isSelected
+                            ? selectedIds.filter((id) => id !== opt.id)
+                            : [...selectedIds, opt.id];
+                          updateAnswer(currentQ.id, { selectedOptionIds: nextIds });
+                        }}
+                        className={`w-full p-4 rounded-xl text-left text-xs sm:text-sm font-medium transition-all flex items-center gap-3.5 cursor-pointer border ${
+                          isSelected
+                            ? 'border-[#1f5eff] bg-[#e8efff]/30 text-[#1c2333] shadow-xs'
+                            : 'border-[#e6e9f2] hover:border-slate-300 text-slate-800 bg-white'
+                        }`}
+                      >
+                        <span
+                          className={`w-5 h-5 rounded-md border flex items-center justify-center shrink-0 ${
+                            isSelected
+                              ? 'border-[#1f5eff] bg-[#1f5eff] text-white'
+                              : 'border-slate-300 bg-white'
+                          }`}
+                        >
+                          {isSelected && <Check className="w-3.5 h-3.5" />}
+                        </span>
+                        <span>{opt.text}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
               {/* SHORT_ANSWER */}
               {currentQ.type === 'SHORT_ANSWER' && (
                 <div className="pt-2">
@@ -301,12 +496,7 @@ export const TraineeTakeAssessmentPage: React.FC<TraineeTakeAssessmentPageProps>
                   <input
                     type="text"
                     value={currentAnswer.textAnswer || ''}
-                    onChange={(e) =>
-                      setAnswers((prev) => ({
-                        ...prev,
-                        [currentQ.id]: { textAnswer: e.target.value },
-                      }))
-                    }
+                    onChange={(e) => updateAnswer(currentQ.id, { textAnswer: e.target.value })}
                     placeholder="Type a concise answer..."
                     className="w-full px-4 py-3 rounded-xl border border-[#e6e9f2] text-sm focus:outline-hidden focus:border-[#1f5eff] select-text"
                   />
@@ -322,12 +512,7 @@ export const TraineeTakeAssessmentPage: React.FC<TraineeTakeAssessmentPageProps>
                   <textarea
                     rows={6}
                     value={currentAnswer.textAnswer || ''}
-                    onChange={(e) =>
-                      setAnswers((prev) => ({
-                        ...prev,
-                        [currentQ.id]: { textAnswer: e.target.value },
-                      }))
-                    }
+                    onChange={(e) => updateAnswer(currentQ.id, { textAnswer: e.target.value })}
                     placeholder="Write your comprehensive response here..."
                     className="w-full px-4 py-3 rounded-xl border border-[#e6e9f2] text-sm focus:outline-hidden focus:border-[#1f5eff] select-text"
                   />
@@ -379,7 +564,7 @@ export const TraineeTakeAssessmentPage: React.FC<TraineeTakeAssessmentPageProps>
             <div className="grid grid-cols-5 gap-2.5">
               {paper.questions.map((q, i) => {
                 const a = answers[q.id];
-                const isAnswered = Boolean(a?.selectedOptionId || a?.textAnswer?.trim());
+                const isAnswered = isQuestionAnswered(a);
                 const isCurrent = i === currentQIndex;
                 const isFlagged = flagged[i];
 
