@@ -34,12 +34,11 @@ export const TraineeCourseDetailPage: React.FC<TraineeCourseDetailPageProps> = (
   onStartAssessment,
   showToast,
 }) => {
-  const { courses, selectedCourseId, enrollCourse, setSelectedResultAssessmentId } = useTraineeData();
+  const { courses, selectedCourseId, enrollCourse, setSelectedResultAssessmentId, isCourseSaved, toggleSaveCourse } = useTraineeData();
   const { isRowProcessing, executeRowAction } = useRowActionLoading();
   const [activeTab, setActiveTab] = useState<'overview' | 'curriculum' | 'instructor' | 'reviews' | 'faq'>('overview');
-  const [isSaved, setIsSaved] = useState(false);
-
   const course = courses.find((c) => c.id === selectedCourseId);
+  const isSaved = course?.id ? isCourseSaved(course.id) : false;
   const [courseDetails, setCourseDetails] = useState<TraineeCourseDetails | null>(null);
   useEffect(() => {
     let active = true;
@@ -74,9 +73,14 @@ export const TraineeCourseDetailPage: React.FC<TraineeCourseDetailPageProps> = (
     }
   };
 
-  const handleToggleSave = () => {
-    setIsSaved(!isSaved);
-    showToast(isSaved ? 'Removed from saved courses.' : 'Course saved to your bookmarks.');
+  const handleToggleSave = async () => {
+    if (!course?.id) return;
+    try {
+      const nextSaved = await toggleSaveCourse(course.id);
+      showToast(nextSaved ? 'Course saved to your bookmarks.' : 'Removed from saved courses.');
+    } catch (err: any) {
+      showToast(err?.message || 'Could not update bookmark.', 'error');
+    }
   };
 
   return (

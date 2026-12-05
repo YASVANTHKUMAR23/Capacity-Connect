@@ -1,4 +1,4 @@
-import { BadRequestException, Body, Controller, Get, Param, Patch, Post, Put, Query, Res, UploadedFile, UseGuards, UseInterceptors } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Delete, Get, Param, Patch, Post, Put, Query, Res, UploadedFile, UseGuards, UseInterceptors } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { memoryStorage } from 'multer';
 import { Response } from 'express';
@@ -169,6 +169,36 @@ export class TraineeController {
     return {
       success: true,
       data: await this.traineeService.getCourses(userId),
+    };
+  }
+
+  @Get('saved-courses')
+  async getSavedCourses(@CurrentUser('userId') userId: string) {
+    return {
+      success: true,
+      data: await this.traineeService.getSavedCourses(userId),
+    };
+  }
+
+  @Post('courses/:id/save')
+  async saveCourse(
+    @CurrentUser('userId') userId: string,
+    @Param('id') courseId: string,
+  ) {
+    return {
+      success: true,
+      data: await this.traineeService.saveCourse(userId, courseId),
+    };
+  }
+
+  @Delete('courses/:id/save')
+  async unsaveCourse(
+    @CurrentUser('userId') userId: string,
+    @Param('id') courseId: string,
+  ) {
+    return {
+      success: true,
+      data: await this.traineeService.unsaveCourse(userId, courseId),
     };
   }
 

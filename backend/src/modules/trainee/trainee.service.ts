@@ -694,6 +694,40 @@ export class TraineeService {
     }
   }
 
+  async getSavedCourses(userId: string): Promise<string[]> {
+    const saved = await (this.prisma as any).savedCourse.findMany({
+      where: { userId },
+      select: { courseId: true },
+      orderBy: { createdAt: 'desc' },
+    });
+    return saved.map((s) => s.courseId);
+  }
+
+  async saveCourse(userId: string, courseId: string) {
+    const course = await this.prisma.course.findUnique({
+      where: { id: courseId },
+      select: { id: true, status: true },
+    });
+    if (!course) {
+      throw new NotFoundException(`Course ${courseId} not found`);
+    }
+
+    await (this.prisma as any).savedCourse.upsert({
+      where: { courseId_userId: { courseId, userId } },
+      create: { courseId, userId },
+      update: {},
+    });
+
+    return { courseId, saved: true };
+  }
+
+  async unsaveCourse(userId: string, courseId: string) {
+    await (this.prisma as any).savedCourse.deleteMany({
+      where: { courseId, userId },
+    });
+    return { courseId, saved: false };
+  }
+
   async getCourses(userId: string) {
     return this.redis.getOrSetWithGen(
       `cc:v1:gen:trainee:${userId}`,

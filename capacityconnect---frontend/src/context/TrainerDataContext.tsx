@@ -106,6 +106,7 @@ interface TrainerDataContextType {
   sendChatMessage: (text: string) => void;
 
   isLoading: boolean;
+  coursesError: string | null;
   refreshAllData: () => Promise<void>;
 }
 
@@ -150,6 +151,7 @@ export const TrainerDataProvider: React.FC<{ children: React.ReactNode }> = ({ c
   const [isChatbotOpen, setIsChatbotOpen] = useState(false);
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [coursesError, setCoursesError] = useState<string | null>(null);
 
   const isFetchingRef = useRef(false);
   const hasCompletedInitialSyncRef = useRef(false);
@@ -200,6 +202,7 @@ export const TrainerDataProvider: React.FC<{ children: React.ReactNode }> = ({ c
         }
 
         if (coursesRes.status === 'fulfilled') {
+          setCoursesError(null);
           const fetchedCourses = coursesRes.value;
           setCourses(fetchedCourses);
           if (fetchedCourses.length > 0 && !selectedCourseId) {
@@ -629,6 +632,7 @@ export const TrainerDataProvider: React.FC<{ children: React.ReactNode }> = ({ c
         chatMessages,
         sendChatMessage,
         isLoading,
+        coursesError,
         refreshAllData,
       }}
     >

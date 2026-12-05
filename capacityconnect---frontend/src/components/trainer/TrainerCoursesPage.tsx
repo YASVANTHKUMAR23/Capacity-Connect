@@ -40,12 +40,14 @@ export const TrainerCoursesPage: React.FC<TrainerCoursesPageProps> = ({ showToas
     addModuleToCourse,
     trainees,
     isLoading,
+    coursesError,
+    refreshAllData,
   } = useTrainerData();
 
   // View state: 'list' | 'detail' | 'create'
   const [viewState, setViewState] = useState<'list' | 'detail' | 'create'>('list');
   const [courseToEdit, setCourseToEdit] = useState<TrainerCourse | null>(null);
-  const [filterTab, setFilterTab] = useState<'All' | 'Active' | 'Draft' | 'Inactive'>('All');
+  const [filterTab, setFilterTab] = useState<'All' | 'Active' | 'Draft' | 'Inactive' | 'Archived'>('All');
   const [searchQuery, setSearchQuery] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('All');
 
@@ -56,9 +58,7 @@ export const TrainerCoursesPage: React.FC<TrainerCoursesPageProps> = ({ showToas
   const [moduleDuration, setModuleDuration] = useState('8 hrs');
   const [lessonsDraft, setLessonsDraft] = useState<
     { id: string; title: string; type: 'video' | 'document' | 'presentation' | 'quiz'; duration: string }[]
-  >([
-    { id: 'l-1', title: 'Operational Guidelines & Case Study', type: 'video', duration: '45 mins' },
-  ]);
+  >([]);
   const [newLessonTitle, setNewLessonTitle] = useState('');
   const [newLessonType, setNewLessonType] = useState<'video' | 'document' | 'presentation' | 'quiz'>('video');
   const [newLessonDuration, setNewLessonDuration] = useState('30 mins');
@@ -82,7 +82,8 @@ export const TrainerCoursesPage: React.FC<TrainerCoursesPageProps> = ({ showToas
       return (
         c.title.toLowerCase().includes(q) ||
         c.code.toLowerCase().includes(q) ||
-        c.category.toLowerCase().includes(q)
+        c.category.toLowerCase().includes(q) ||
+        (c.description || '').toLowerCase().includes(q)
       );
     }
     return true;
@@ -191,11 +192,25 @@ export const TrainerCoursesPage: React.FC<TrainerCoursesPageProps> = ({ showToas
             </button>
           </div>
 
+          {/* Error Banner */}
+          {coursesError && (
+            <div className="bg-red-50 border border-red-200 rounded-2xl p-4 flex items-center justify-between gap-4">
+              <p className="text-xs font-medium text-red-700">{coursesError}</p>
+              <button
+                type="button"
+                onClick={() => refreshAllData()}
+                className="px-3 py-1.5 rounded-lg bg-red-600 text-white text-xs font-semibold hover:bg-red-700 transition-colors cursor-pointer shrink-0"
+              >
+                Retry
+              </button>
+            </div>
+          )}
+
           {/* Filter Tabs + Search & Filters */}
           <div className="bg-white p-4 rounded-2xl border border-slate-200/90 shadow-2xs space-y-4">
             {/* Tabs */}
             <div className="flex items-center gap-1.5 overflow-x-auto pb-1 border-b border-slate-100 text-xs">
-              {(['All', 'Active', 'Draft', 'Inactive'] as const).map((tab) => {
+              {(['All', 'Active', 'Draft', 'Inactive', 'Archived'] as const).map((tab) => {
                 const count =
                   tab === 'All'
                     ? courses.length

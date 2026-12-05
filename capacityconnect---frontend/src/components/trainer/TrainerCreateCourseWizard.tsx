@@ -126,11 +126,13 @@ export const TrainerCreateCourseWizard: React.FC<TrainerCreateCourseWizardProps>
   const [courseLevel, setCourseLevel] = useState<'Beginner' | 'Intermediate' | 'Advanced'>(
     (initialCourse?.level as any) || 'Intermediate'
   );
-  const [courseLanguage, setCourseLanguage] = useState('English');
+  const [courseLanguage, setCourseLanguage] = useState(initialCourse?.language || 'English');
   const [shortDescription, setShortDescription] = useState(
     initialCourse?.description || ''
   );
-  const [learningObjectives, setLearningObjectives] = useState<string[]>([]);
+  const [learningObjectives, setLearningObjectives] = useState<string[]>(
+    initialCourse?.learningObjectives || [],
+  );
   const [newObjective, setNewObjective] = useState('');
   const [isAddingObjective, setIsAddingObjective] = useState(false);
 
@@ -145,7 +147,7 @@ export const TrainerCreateCourseWizard: React.FC<TrainerCreateCourseWizardProps>
       ? initialCourse.modules.reduce((acc: number, m: any) => acc + (m.lessons?.length || 0), 0)
       : 0
   );
-  const [tags, setTags] = useState<string[]>([]);
+  const [tags, setTags] = useState<string[]>(initialCourse?.tags || []);
   const [newTagInput, setNewTagInput] = useState('');
   const [isAddingTag, setIsAddingTag] = useState(false);
 
@@ -195,13 +197,13 @@ export const TrainerCreateCourseWizard: React.FC<TrainerCreateCourseWizardProps>
     activeModule?.lessons.find((l) => l.id === activeLessonId) || activeModule?.lessons[0];
 
   const [lessonTitle, setLessonTitle] = useState(
-    activeLesson?.title || 'Numerical models for track prediction'
+    activeLesson?.title || ''
   );
   const [lessonType, setLessonType] = useState<'text' | 'video' | 'quiz' | 'presentation' | 'document'>(
     activeLesson?.type || 'text'
   );
   const [lessonHeading, setLessonHeading] = useState(
-    activeLesson?.contentHeading || 'Numerical models for track prediction'
+    activeLesson?.contentHeading || ''
   );
   const [lessonBody, setLessonBody] = useState(
     activeLesson?.contentBody ||
@@ -574,6 +576,9 @@ export const TrainerCreateCourseWizard: React.FC<TrainerCreateCourseWizardProps>
       id: courseIdToUse || `tc-${Date.now()}`,
       code: initialCourse?.code || `MET-${Math.floor(100 + Math.random() * 900)}`,
       title: courseTitle,
+      language: courseLanguage,
+      learningObjectives,
+      tags,
       imageUrl: thumbnailUrl || null,
       category: courseCategory,
       enrolled: initialCourse?.enrolled || 0,

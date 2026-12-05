@@ -152,6 +152,7 @@ model User {
   assignedCourses        CourseTrainer[]
   enrollments            CourseEnrollment[]
   lessonProgress         LessonProgress[]
+  savedCourses           SavedCourse[]
   studyActivities        StudyActivity[]
   authoredAssessments    Assessment[]            @relation("AssessmentAuthor")
   assessmentAttempts     AssessmentAttempt[]
@@ -399,10 +400,13 @@ model Course {
   authorId    String       @db.Uuid
   institution String       @default("India Meteorological Department")
   level       CourseLevel  @default(INTERMEDIATE)
+  language    String       @default("English")
   duration    String       @default("4 weeks")
   imageUrl    String?
   status      CourseStatus @default(ACTIVE)
   deadline    String?
+  learningObjectives String[] @default([])
+  tags               String[] @default([])
   createdAt   DateTime     @default(now()) @db.Timestamptz(6)
   updatedAt   DateTime     @updatedAt @db.Timestamptz(6)
 
@@ -416,6 +420,7 @@ model Course {
   feedback     CourseFeedback[]
   competencies CourseCompetency[]
   materials    LearningMaterial[]
+  savedBy      SavedCourse[]
 
   @@index([categoryId])
   @@index([authorId])
@@ -468,8 +473,9 @@ model CourseLesson {
   createdAt       DateTime @default(now()) @db.Timestamptz(6)
   updatedAt       DateTime @updatedAt @db.Timestamptz(6)
 
-  module   CourseModule     @relation(fields: [moduleId], references: [id], onDelete: Cascade)
-  progress LessonProgress[]
+  module    CourseModule       @relation(fields: [moduleId], references: [id], onDelete: Cascade)
+  progress  LessonProgress[]
+  materials LearningMaterial[]
 
   @@index([moduleId])
   @@map("course_lessons")
@@ -511,6 +517,21 @@ model LessonProgress {
 
   @@unique([lessonId, userId])
   @@map("lesson_progress")
+}
+
+model SavedCourse {
+  id        String   @id @default(uuid()) @db.Uuid
+  courseId  String   @db.Uuid
+  userId    String   @db.Uuid
+  createdAt DateTime @default(now()) @db.Timestamptz(6)
+
+  course Course @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([courseId, userId])
+  @@index([userId])
+  @@index([courseId])
+  @@map("saved_courses")
 }
 
 model StudyActivity {
@@ -727,6 +748,7 @@ model LearningMaterial {
   id           String             @id @default(uuid()) @db.Uuid
   courseId     String?            @db.Uuid
   moduleId     String?            @db.Uuid
+  lessonId     String?            @db.Uuid
   uploaderId   String?            @db.Uuid
   collection   MaterialCollection @default(TRAINER_LIBRARY)
   title        String
@@ -749,11 +771,13 @@ model LearningMaterial {
 
   course   Course?       @relation(fields: [courseId], references: [id], onDelete: SetNull)
   module   CourseModule? @relation(fields: [moduleId], references: [id], onDelete: SetNull)
+  lesson   CourseLesson? @relation(fields: [lessonId], references: [id], onDelete: SetNull)
   uploader User?         @relation("MaterialUploader", fields: [uploaderId], references: [id], onDelete: SetNull)
 
   @@unique([courseId, collection, fileHash])
   @@index([courseId, collection])
   @@index([collection])
+  @@index([lessonId])
   @@map("learning_materials")
 }
 

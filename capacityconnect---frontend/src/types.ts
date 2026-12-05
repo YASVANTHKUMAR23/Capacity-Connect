@@ -48,11 +48,16 @@ export interface TrainerCourse {
   completed: number;
   completionRate: number;
   rating: number;
-  status: 'Active' | 'Draft' | 'Inactive';
+  status: 'Active' | 'Draft' | 'Inactive' | 'Archived';
   lastUpdated: string;
   description: string;
+  thumbnailUrl?: string;
+  imageUrl?: string;
   level: 'Beginner' | 'Intermediate' | 'Advanced';
+  language?: string;
   duration: string;
+  learningObjectives?: string[];
+  tags?: string[];
   modulesCount: number;
   lessonsCount?: number;
   modules: TrainerCourseModule[];

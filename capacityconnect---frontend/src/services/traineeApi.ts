@@ -176,6 +176,25 @@ export const traineeApi = {
     return res.data || [];
   },
 
+  async getSavedCourses(): Promise<string[]> {
+    const res = await authFetch<string[]>('/trainee/saved-courses');
+    return res.data || [];
+  },
+
+  async saveCourse(courseId: string): Promise<{ courseId: string; saved: boolean }> {
+    const res = await authFetch<{ courseId: string; saved: boolean }>(`/trainee/courses/${courseId}/save`, {
+      method: 'POST',
+    });
+    return res.data!;
+  },
+
+  async unsaveCourse(courseId: string): Promise<{ courseId: string; saved: boolean }> {
+    const res = await authFetch<{ courseId: string; saved: boolean }>(`/trainee/courses/${courseId}/save`, {
+      method: 'DELETE',
+    });
+    return res.data!;
+  },
+
   async getProfile(): Promise<any> {
     const res = await authFetch('/trainee/profile');
     return res.data;

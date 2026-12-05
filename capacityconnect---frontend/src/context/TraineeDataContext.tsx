@@ -58,8 +58,10 @@ interface TraineeDataContextType {
   selectedCourseId: string;
   setSelectedCourseId: (courseId: string) => void;
   savedCourseIds: string[];
-  toggleSaveCourse: (courseId: string) => void;
+  toggleSaveCourse: (courseId: string) => Promise<boolean>;
   isCourseSaved: (courseId: string) => boolean;
+  refreshSavedCourses: () => Promise<void>;
+  coursesError: string | null;
   isLoading: boolean;
 
   // Real Application Data for Graphs
@@ -74,6 +76,7 @@ export const TraineeDataProvider: React.FC<{ children: React.ReactNode }> = ({ c
   const [activeLanguage, setActiveLanguage] = useState<'English' | 'Hindi'>('English');
   const [isChatbotOpen, setIsChatbotOpen] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
+  const [coursesError, setCoursesError] = useState<string | null>(null);
 
   const [selectedResultAssessmentId, setSelectedResultAssessmentId] = useState<string | null>(null);
 
@@ -85,8 +88,9 @@ export const TraineeDataProvider: React.FC<{ children: React.ReactNode }> = ({ c
     }
 
     try {
-      const [coursesRes, assessmentsRes, profileRes, certificatesRes, notificationsRes, competenciesRes, mentorsRes, mentorRequestsRes, studyRes, onboardingRes] = await Promise.allSettled([
+      const [coursesRes, savedCoursesRes, assessmentsRes, profileRes, certificatesRes, notificationsRes, competenciesRes, mentorsRes, mentorRequestsRes, studyRes, onboardingRes] = await Promise.allSettled([
         traineeApi.getCourses(),
+        traineeApi.getSavedCourses(),
         traineeApi.getAssessments(),
         traineeApi.getProfile(),
         traineeApi.getCertificates(),
@@ -99,7 +103,17 @@ export const TraineeDataProvider: React.FC<{ children: React.ReactNode }> = ({ c
       ]);
 
       if (coursesRes.status === 'fulfilled' && Array.isArray(coursesRes.value)) {
+        setCoursesError(null);
         setCourses(coursesRes.value);
+      } else if (coursesRes.status === 'rejected') {
+        setCoursesError(
+          coursesRes.reason instanceof Error
+            ? coursesRes.reason.message
+            : 'Failed to load courses from the server.',
+        );
+      }
+      if (savedCoursesRes.status === 'fulfilled' && Array.isArray(savedCoursesRes.value)) {
+        setSavedCourseIds(savedCoursesRes.value);
       }
       if (assessmentsRes.status === 'fulfilled' && Array.isArray(assessmentsRes.value)) {
         setAssessments(assessmentsRes.value);
@@ -140,6 +154,7 @@ export const TraineeDataProvider: React.FC<{ children: React.ReactNode }> = ({ c
     };
     const handleLogout = () => {
       setCourses([]);
+      setSavedCourseIds([]);
       setAssessments([]);
       setProfile({ name: '', email: '', location: '', role: 'Trainee', employeeId: '', qualifications: [], workExperience: [], interests: [], skills: [] });
       setEarnedCertificates([]);
@@ -267,10 +282,22 @@ export const TraineeDataProvider: React.FC<{ children: React.ReactNode }> = ({ c
   const [selectedCourseId, setSelectedCourseId] = useState<string>('');
   const [savedCourseIds, setSavedCourseIds] = useState<string[]>([]);
 
-  const toggleSaveCourse = (courseId: string) => {
+  const refreshSavedCourses = async () => {
+    if (!getAccessToken()) return;
+    const ids = await traineeApi.getSavedCourses();
+    setSavedCourseIds(ids);
+  };
+
+  const toggleSaveCourse = async (courseId: string): Promise<boolean> => {
+    if (!getAccessToken()) throw new Error('Sign in to save courses.');
+    const currentlySaved = savedCourseIds.includes(courseId);
+    const res = currentlySaved
+      ? await traineeApi.unsaveCourse(courseId)
+      : await traineeApi.saveCourse(courseId);
     setSavedCourseIds((prev) =>
-      prev.includes(courseId) ? prev.filter((id) => id !== courseId) : [...prev, courseId]
+      res.saved ? (prev.includes(courseId) ? prev : [...prev, courseId]) : prev.filter((id) => id !== courseId),
     );
+    return res.saved;
   };
 
   const isCourseSaved = (courseId: string) => savedCourseIds.includes(courseId);
@@ -328,6 +355,8 @@ export const TraineeDataProvider: React.FC<{ children: React.ReactNode }> = ({ c
         savedCourseIds,
         toggleSaveCourse,
         isCourseSaved,
+        refreshSavedCourses,
+        coursesError,
         monthlyProgress,
         weeklyEngagement,
         recordStudyHour: async (day, hours, topic) => {

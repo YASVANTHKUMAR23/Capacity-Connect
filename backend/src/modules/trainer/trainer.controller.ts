@@ -75,99 +75,112 @@ export class TrainerController {
   }
 
   @Post('courses')
-  async createCourse(@CurrentUser('userId') trainerId: string, @Body() data: any) {
-    return { success: true, data: await this.trainerService.createCourse(trainerId, data) };
+  async createCourse(
+    @CurrentUser('userId') trainerId: string,
+    @CurrentUser('role') role: string | undefined,
+    @Body() data: any,
+  ) {
+    return { success: true, data: await this.trainerService.createCourse(trainerId, data, role) };
   }
 
   @Patch('courses/:id')
   async updateCourse(
     @CurrentUser('userId') trainerId: string,
+    @CurrentUser('role') role: string | undefined,
     @Param('id') id: string,
     @Body() updates: any,
   ) {
-    return { success: true, data: await this.trainerService.updateCourse(trainerId, id, updates) };
+    return { success: true, data: await this.trainerService.updateCourse(trainerId, id, updates, role) };
   }
 
   @Post('courses/:id/modules')
   async addModuleToCourse(
     @CurrentUser('userId') trainerId: string,
+    @CurrentUser('role') role: string | undefined,
     @Param('id') id: string,
     @Body() moduleData: any,
   ) {
     return {
       success: true,
-      data: await this.trainerService.addModuleToCourse(trainerId, id, moduleData),
+      data: await this.trainerService.addModuleToCourse(trainerId, id, moduleData, role),
     };
   }
 
   @Patch('modules/:id')
   async updateModule(
     @CurrentUser('userId') trainerId: string,
+    @CurrentUser('role') role: string | undefined,
     @Param('id') id: string,
     @Body() updates: any,
   ) {
     return {
       success: true,
-      data: await this.trainerService.updateModule(trainerId, id, updates),
+      data: await this.trainerService.updateModule(trainerId, id, updates, role),
     };
   }
 
   @Delete('modules/:id')
   async deleteModule(
     @CurrentUser('userId') trainerId: string,
+    @CurrentUser('role') role: string | undefined,
     @Param('id') id: string,
   ) {
-    return await this.trainerService.deleteModule(trainerId, id);
+    return await this.trainerService.deleteModule(trainerId, id, role);
   }
 
   @Post('modules/:id/lessons')
   async addLessonToModule(
     @CurrentUser('userId') trainerId: string,
+    @CurrentUser('role') role: string | undefined,
     @Param('id') id: string,
     @Body() lessonData: any,
   ) {
     return {
       success: true,
-      data: await this.trainerService.addLessonToModule(trainerId, id, lessonData),
+      data: await this.trainerService.addLessonToModule(trainerId, id, lessonData, role),
     };
   }
 
   @Patch('lessons/:id')
   async updateLesson(
     @CurrentUser('userId') trainerId: string,
+    @CurrentUser('role') role: string | undefined,
     @Param('id') id: string,
     @Body() updates: any,
   ) {
     return {
       success: true,
-      data: await this.trainerService.updateLesson(trainerId, id, updates),
+      data: await this.trainerService.updateLesson(trainerId, id, updates, role),
     };
   }
 
   @Delete('lessons/:id')
   async deleteLesson(
     @CurrentUser('userId') trainerId: string,
+    @CurrentUser('role') role: string | undefined,
     @Param('id') id: string,
   ) {
-    return await this.trainerService.deleteLesson(trainerId, id);
+    return await this.trainerService.deleteLesson(trainerId, id, role);
   }
 
   @Post('courses/:id/modules/reorder')
   async reorderModules(
     @CurrentUser('userId') trainerId: string,
+    @CurrentUser('role') role: string | undefined,
     @Param('id') id: string,
     @Body('moduleIds') moduleIds: string[],
   ) {
-    return await this.trainerService.reorderModules(trainerId, id, moduleIds);
+    return await this.trainerService.reorderModules(trainerId, id, moduleIds, role);
   }
 
   @Post('modules/:id/lessons/reorder')
   async reorderLessons(
     @CurrentUser('userId') trainerId: string,
+    @CurrentUser('role') role: string | undefined,
     @Param('id') id: string,
     @Body('lessonIds') lessonIds: string[],
   ) {
-    return await this.trainerService.reorderLessons(trainerId, id, lessonIds);
+    return await this.trainerService.reorderLessons(trainerId, id, lessonIds, role);
   }
 
   // 3. Assessments
