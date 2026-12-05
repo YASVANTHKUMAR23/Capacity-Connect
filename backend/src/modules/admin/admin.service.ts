@@ -1,5 +1,6 @@
 import { Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
 import { PrismaService } from '../../database/prisma.service';
+import { RedisService } from '../redis/redis.service';
 import { AuditService } from '../audit/audit.service';
 import { Role, AccountStatus, CourseStatus, CourseLevel, AnnouncementStatus, CertificateReviewStatus } from '@prisma/client';
 import { AuditEventType } from '../../common/interfaces/auth.interface';
@@ -206,7 +207,7 @@ export class AdminService {
       let statusDisplay = 'Pending';
       if (u.accountStatus === AccountStatus.ACTIVE) statusDisplay = 'Active';
       if (u.accountStatus === AccountStatus.REJECTED) statusDisplay = 'Inactive';
-      if (u.accountStatus === AccountStatus.SUSPENDED) statusDisplay = 'Suspended';
+      if (u.accountStatus === AccountStatus.SUSPENDED || u.accountStatus === AccountStatus.PENDING_APPROVAL) statusDisplay = 'Pending';
 
       return {
         id: u.id,
@@ -325,7 +326,14 @@ export class AdminService {
         completed: completedCount,
         completion: completionRate,
         deadline: c.deadline || 'No deadline',
-        status: c.status === CourseStatus.ACTIVE ? 'Active' : 'Inactive',
+        status:
+          c.status === CourseStatus.ACTIVE
+            ? 'Active'
+            : c.status === CourseStatus.DRAFT
+            ? 'Draft'
+            : c.status === CourseStatus.ARCHIVED
+            ? 'Archived'
+            : 'Inactive',
         initials,
         avatarBg,
       };
@@ -395,6 +403,8 @@ export class AdminService {
     let status = course.status;
     if (data.status === 'Active') status = CourseStatus.ACTIVE;
     if (data.status === 'Inactive') status = CourseStatus.INACTIVE;
+    if (data.status === 'Draft') status = CourseStatus.DRAFT;
+    if (data.status === 'Archived') status = CourseStatus.ARCHIVED;
 
     const updated = await this.prisma.course.update({
       where: { id },

@@ -47,10 +47,6 @@ export class TrainerService {
     const ids = Array.from(
       new Set([...assigned.map((a) => a.courseId), ...authored.map((a) => a.id)]),
     );
-    if (ids.length === 0) {
-      const all = await this.prisma.course.findMany({ select: { id: true } });
-      return all.map((c) => c.id);
-    }
     return ids;
   }
 
@@ -182,7 +178,14 @@ export class TrainerService {
         completed,
         completionRate,
         rating: avgRating,
-        status: c.status === CourseStatus.ACTIVE ? 'Active' : c.status === CourseStatus.ARCHIVED ? 'Archived' : 'Draft',
+        status:
+          c.status === CourseStatus.ACTIVE
+            ? 'Active'
+            : c.status === CourseStatus.INACTIVE
+            ? 'Inactive'
+            : c.status === CourseStatus.ARCHIVED
+            ? 'Archived'
+            : 'Draft',
         lastUpdated: c.updatedAt.toISOString().split('T')[0],
         description: c.description || '',
         thumbnailUrl: c.imageUrl || null,

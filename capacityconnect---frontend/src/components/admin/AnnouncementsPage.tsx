@@ -149,11 +149,11 @@ export const AnnouncementsPage: React.FC<AnnouncementsPageProps> = ({ showToast 
           <div className="h-7 w-48 bg-slate-200/80 rounded-xl animate-pulse" />
           <div className="h-9 w-32 bg-slate-200/80 rounded-xl animate-pulse" />
         </div>
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-          <div className="lg:col-span-8">
+        <div className="flex flex-col gap-6 w-full">
+          <div className="w-full">
             <TableSkeleton rows={6} cols={4} />
           </div>
-          <div className="lg:col-span-4 bg-white rounded-2xl p-5 border border-slate-200/90 shadow-2xs space-y-4">
+          <div className="w-full bg-white rounded-2xl p-5 border border-slate-200/90 shadow-2xs space-y-4">
             <div className="h-5 w-32 bg-slate-200/80 rounded-xl animate-pulse" />
             <div className="h-32 w-full bg-slate-200/80 rounded-xl animate-pulse" />
             <div className="h-4 w-3/4 bg-slate-200/80 rounded-xl animate-pulse" />
@@ -239,9 +239,9 @@ export const AnnouncementsPage: React.FC<AnnouncementsPageProps> = ({ showToast 
       </div>
 
       {/* Main 2-column split */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-6 items-start">
+      <div className="flex flex-col gap-6 w-full">
         {/* Left Column: Announcements Table (8 cols) */}
-        <div className="lg:col-span-8 w-full max-w-full min-w-0 bg-white rounded-2xl p-5 sm:p-6 border border-slate-200/90 shadow-2xs overflow-hidden">
+        <div className="w-full w-full max-w-full min-w-0 bg-white rounded-2xl p-5 sm:p-6 border border-slate-200/90 shadow-2xs overflow-hidden">
           <ScrollDrivenTable minWidth="min-w-[680px]">
             <table className="w-full text-left text-xs min-w-[680px]">
               <thead>
@@ -338,18 +338,7 @@ export const AnnouncementsPage: React.FC<AnnouncementsPageProps> = ({ showToast 
                                 </button>
 
                                 {/* Quick Edit in Panel Action */}
-                                <button
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    handleSelectAnnouncement(item);
-                                    showToast(`Editing "${item.title}" in panel.`);
-                                  }}
-                                  className="p-1.5 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-colors cursor-pointer"
-                                  title="Edit announcement"
-                                >
-                                  <Edit2 className="w-3.5 h-3.5" />
-                                </button>
+                                
 
                                 {/* More Options Dropdown Toggle */}
                                 <div className="relative">
@@ -371,17 +360,7 @@ export const AnnouncementsPage: React.FC<AnnouncementsPageProps> = ({ showToast 
                                       onClick={(e) => e.stopPropagation()}
                                       className="absolute right-0 mt-1 w-48 max-w-[calc(100vw-2rem)] bg-white rounded-xl shadow-xl border border-slate-200 py-1.5 z-30 text-xs text-left animate-in fade-in zoom-in-95 duration-100"
                                     >
-                                      <button
-                                        type="button"
-                                        onClick={() => {
-                                          handleSelectAnnouncement(item);
-                                          setOpenActionDropdownId(null);
-                                        }}
-                                        className="w-full px-3 py-1.5 flex items-center gap-2 hover:bg-slate-50 text-slate-700 font-medium"
-                                      >
-                                        <Edit2 className="w-3.5 h-3.5 text-slate-400" />
-                                        <span>Edit details</span>
-                                      </button>
+                                      
 
                                       <button
                                         type="button"
@@ -467,7 +446,7 @@ export const AnnouncementsPage: React.FC<AnnouncementsPageProps> = ({ showToast 
         </div>
 
         {/* Right Column: Edit Announcement Panel (4 cols) matching 07-announcements.png */}
-        <div className="lg:col-span-4 w-full max-w-full min-w-0 bg-white rounded-2xl p-5 sm:p-6 border border-slate-200/90 shadow-2xs space-y-4">
+        <div className="w-full w-full max-w-full min-w-0 bg-white rounded-2xl p-5 sm:p-6 border border-slate-200/90 shadow-2xs space-y-4">
           <div className="flex items-center justify-between pb-3 border-b border-slate-100">
             <h3 className="font-bold text-slate-900 text-base">Edit announcement</h3>
             <span

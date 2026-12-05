@@ -1,3 +1,4 @@
+import { AdminConfirmModal } from './AdminConfirmModal';
 import React, { useState } from 'react';
 import { Search, ChevronDown, ChevronLeft, ChevronRight, SlidersHorizontal, Plus, Trash2, Power, Loader2 } from 'lucide-react';
 import { useAdminData } from '../../context/AdminDataContext';
@@ -10,9 +11,23 @@ interface CoursesPageProps {
 }
 
 export const CoursesPage: React.FC<CoursesPageProps> = ({ showToast }) => {
+  const PAGE_SIZE = 20;
+  const [currentPage, setCurrentPage] = useState(1);
+  const [selectedCourseId, setSelectedCourseId] = useState<string | null>(null);
+  const [confirmModal, setConfirmModal] = useState<{
+    isOpen: boolean;
+    mode: 'status' | 'delete-course';
+    id: string;
+    title: string;
+    message: string;
+    checkboxLabel: string;
+    confirmLabel: string;
+    isDanger?: boolean;
+    onConfirm: () => Promise<void>;
+  } | null>(null);
   const { courses, createCourse, updateCourse, deleteCourse, isLoading } = useAdminData();
   const { isRowProcessing, executeRowAction } = useRowActionLoading();
-  const [activeTab, setActiveTab] = useState<'Active' | 'Inactive'>('Active');
+  const [activeTab, setActiveTab] = useState<'Active' | 'Inactive' | 'Draft'>('Active');
   const [searchQuery, setSearchQuery] = useState('');
   const [subjectFilter, setSubjectFilter] = useState('All');
   const [trainerFilter, setTrainerFilter] = useState('All');
@@ -24,6 +39,7 @@ export const CoursesPage: React.FC<CoursesPageProps> = ({ showToast }) => {
 
   const activeCount = courses.filter((c) => c.status === 'Active').length;
   const inactiveCount = courses.filter((c) => c.status === 'Inactive').length;
+  const draftCount = courses.filter((c) => c.status === 'Draft').length;
 
   const categories = Array.from(new Set(courses.map((c) => c.category))).filter(Boolean);
   const trainersList = Array.from(new Set(courses.map((c) => c.trainer))).filter(Boolean);
@@ -36,28 +52,44 @@ export const CoursesPage: React.FC<CoursesPageProps> = ({ showToast }) => {
     return true;
   });
 
-  const handleToggleStatus = async (courseId: string, currentStatus: string) => {
+  const handleToggleStatus = (courseId: string, currentStatus: string) => {
+    if (currentStatus !== 'Active' && currentStatus !== 'Inactive') return;
     const nextStatus = currentStatus === 'Active' ? 'Inactive' : 'Active';
-    try {
-      await executeRowAction(courseId, 'toggle-status', async () => {
-        await updateCourse(courseId, { status: nextStatus as any });
-      });
-      showToast?.(`Course status updated to ${nextStatus}.`);
-    } catch {
-      showToast?.('Failed to update course status in database.');
-    }
+    setConfirmModal({
+      isOpen: true,
+      mode: 'status',
+      id: courseId,
+      title: nextStatus === 'Inactive' ? 'Deactivate Course' : 'Activate Course',
+      message: `Confirm changing course status to ${nextStatus}.`,
+      checkboxLabel: `I confirm ${nextStatus === 'Inactive' ? 'deactivating' : 'activating'} this course`,
+      confirmLabel: nextStatus === 'Inactive' ? 'Deactivate' : 'Activate',
+      isDanger: nextStatus === 'Inactive',
+      onConfirm: async () => {
+        await executeRowAction(courseId, 'toggle-status', async () => {
+          await updateCourse(courseId, { status: nextStatus as any });
+        });
+        showToast?.(`Course status updated to ${nextStatus}.`);
+      },
+    });
   };
 
-  const handleDeleteCourse = async (courseId: string, title: string) => {
-    if (!window.confirm(`Are you sure you want to delete course "${title}"?`)) return;
-    try {
-      await executeRowAction(courseId, 'delete', async () => {
-        await deleteCourse(courseId);
-      });
-      showToast?.(`Course "${title}" removed from database.`);
-    } catch {
-      showToast?.('Failed to delete course.');
-    }
+  const handleDeleteCourse = (courseId: string, title: string) => {
+    setConfirmModal({
+      isOpen: true,
+      mode: 'delete-course',
+      id: courseId,
+      title: 'Delete Course',
+      message: `Are you sure you want to delete "${title}"? Existing enrollments and learning records are protected.`,
+      checkboxLabel: 'I confirm deleting this course',
+      confirmLabel: 'Delete Course',
+      isDanger: true,
+      onConfirm: async () => {
+        await executeRowAction(courseId, 'delete', async () => {
+          await deleteCourse(courseId);
+        });
+        showToast?.(`Deleted "${title}".`);
+      },
+    });
   };
 
   const handleCreateCourse = async (e: React.FormEvent) => {
@@ -125,6 +157,17 @@ export const CoursesPage: React.FC<CoursesPageProps> = ({ showToast }) => {
           >
             Inactive <span className="opacity-80 ml-1">{inactiveCount}</span>
           </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('Draft')}
+            className={`px-3.5 py-1.5 rounded-full text-xs font-medium transition-colors cursor-pointer ${
+              activeTab === 'Draft'
+                ? 'bg-blue-600 text-white shadow-xs'
+                : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50'
+            }`}
+          >
+            Draft <span className="opacity-80 ml-1">{draftCount}</span>
+          </button>
         </div>
 
         {/* Search and Filters row (Desktop) */}
@@ -156,15 +199,7 @@ export const CoursesPage: React.FC<CoursesPageProps> = ({ showToast }) => {
             <ChevronDown className="w-3.5 h-3.5 text-slate-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
           </div>
 
-          {/* Add Course Button */}
-          <button
-            type="button"
-            onClick={() => setIsCreateModalOpen(true)}
-            className="flex items-center gap-1.5 px-3.5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-semibold transition-colors shadow-2xs cursor-pointer shrink-0"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            <span>Create Course</span>
-          </button>
+          
         </div>
       </div>
 
@@ -208,7 +243,7 @@ export const CoursesPage: React.FC<CoursesPageProps> = ({ showToast }) => {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {filteredCourses.map((c) => (
+              {filteredCourses.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE).map((c) => (
                 <tr key={c.id} className="hover:bg-slate-50/50">
                   <td className="py-4 px-5 sm:px-6 whitespace-nowrap">
                     <div className="flex items-center gap-3">
@@ -418,6 +453,19 @@ export const CoursesPage: React.FC<CoursesPageProps> = ({ showToast }) => {
             </form>
           </div>
         </div>
+      )}
+      {confirmModal && (
+        <AdminConfirmModal
+          isOpen={confirmModal.isOpen}
+          mode={confirmModal.mode}
+          title={confirmModal.title}
+          message={confirmModal.message}
+          checkboxLabel={confirmModal.checkboxLabel}
+          confirmLabel={confirmModal.confirmLabel}
+          isDanger={confirmModal.isDanger}
+          onConfirm={confirmModal.onConfirm}
+          onClose={() => setConfirmModal(null)}
+        />
       )}
     </div>
   );

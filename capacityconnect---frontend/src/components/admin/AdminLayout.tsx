@@ -477,7 +477,7 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
         <div className="flex items-center gap-2 sm:gap-3 shrink-0">
           <AdminLanguageControl />
             {/* Export report button (matching 01-dashboard.png & 08-analytics.png) */}
-            {(currentTab === 'dashboard' || currentTab === 'analytics') && (
+            {currentTab === 'dashboard' && (
               <button
                 type="button"
                 onClick={() => showToast('Exporting executive report summary as PDF...')}

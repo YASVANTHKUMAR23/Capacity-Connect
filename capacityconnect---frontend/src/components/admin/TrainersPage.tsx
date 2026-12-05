@@ -1,3 +1,4 @@
+import { AdminConfirmModal } from './AdminConfirmModal';
 import React, { useState } from 'react';
 import { Search, ChevronDown, SlidersHorizontal, ChevronLeft, ChevronRight, Loader2 } from 'lucide-react';
 import { useAdminData } from '../../context/AdminDataContext';
@@ -10,6 +11,19 @@ interface TrainersPageProps {
 }
 
 export const TrainersPage: React.FC<TrainersPageProps> = ({ showToast }) => {
+  const PAGE_SIZE = 20;
+  const [currentPage, setCurrentPage] = useState(1);
+  const [confirmModal, setConfirmModal] = useState<{
+    isOpen: boolean;
+    mode: 'status' | 'delete-user';
+    id: string;
+    title: string;
+    message: string;
+    checkboxLabel: string;
+    confirmLabel: string;
+    isDanger?: boolean;
+    onConfirm: () => Promise<void>;
+  } | null>(null);
   const { trainers, updateTrainer, isLoading } = useAdminData();
   const { isRowProcessing, executeRowAction } = useRowActionLoading();
   const [activeTab, setActiveTab] = useState<'All' | 'Active' | 'Inactive'>('All');
@@ -35,16 +49,24 @@ export const TrainersPage: React.FC<TrainersPageProps> = ({ showToast }) => {
     return true;
   });
 
-  const handleToggleTrainerStatus = async (id: string, currentStatus: string) => {
+  const handleToggleTrainerStatus = (id: string, currentStatus: string) => {
     const nextStatus = currentStatus === 'Active' ? 'Inactive' : 'Active';
-    try {
-      await executeRowAction(id, 'toggle-status', async () => {
-        await updateTrainer(id, { status: nextStatus as any });
-      });
-      showToast?.(`Trainer status updated to ${nextStatus}.`);
-    } catch {
-      showToast?.('Failed to update trainer status.');
-    }
+    setConfirmModal({
+      isOpen: true,
+      mode: 'status',
+      id,
+      title: nextStatus === 'Inactive' ? 'Deactivate Trainer' : 'Activate Trainer',
+      message: `Confirm changing trainer status to ${nextStatus}.`,
+      checkboxLabel: `I confirm ${nextStatus === 'Inactive' ? 'deactivating' : 'activating'} this trainer`,
+      confirmLabel: nextStatus === 'Inactive' ? 'Deactivate' : 'Activate',
+      isDanger: nextStatus === 'Inactive',
+      onConfirm: async () => {
+        await executeRowAction(id, 'toggle-status', async () => {
+          await updateTrainer(id, { status: nextStatus as any });
+        });
+        showToast?.(`Trainer status updated to ${nextStatus}.`);
+      },
+    });
   };
 
   if (isLoading) {
@@ -182,12 +204,7 @@ export const TrainersPage: React.FC<TrainersPageProps> = ({ showToast }) => {
           <table className="w-full text-left text-[13px] min-w-[840px]">
             <thead>
               <tr className="border-b border-slate-100 text-slate-400 font-semibold text-[13px]">
-                <th className="py-3.5 pl-3 pr-2 w-10">
-                  <input
-                    type="checkbox"
-                    className="rounded border-slate-300 text-blue-600 focus:ring-0 w-4 h-4 cursor-pointer"
-                  />
-                </th>
+                
                 <th className="py-3.5 px-5 sm:px-6 font-medium whitespace-nowrap min-w-[240px]">Client</th>
                 <th className="py-3.5 px-5 sm:px-6 font-medium whitespace-nowrap min-w-[200px]">Subject expertise</th>
                 <th className="py-3.5 px-5 sm:px-6 font-medium whitespace-nowrap min-w-[120px]">Courses</th>
@@ -198,12 +215,7 @@ export const TrainersPage: React.FC<TrainersPageProps> = ({ showToast }) => {
             <tbody className="divide-y divide-slate-100">
               {filteredTrainers.map((t) => (
                 <tr key={t.id} className="hover:bg-slate-50/50">
-                  <td className="py-4 pl-3 pr-2">
-                    <input
-                      type="checkbox"
-                      className="rounded border-slate-300 text-blue-600 focus:ring-0 w-4 h-4 cursor-pointer"
-                    />
-                  </td>
+                  
                   <td className="py-4 px-5 sm:px-6 whitespace-nowrap">
                     <div className="flex items-center gap-2.5">
                       <div className="w-7 h-7 rounded-full bg-blue-100 text-blue-700 font-bold text-[11px] flex items-center justify-center shrink-0">
@@ -321,9 +333,19 @@ export const TrainersPage: React.FC<TrainersPageProps> = ({ showToast }) => {
           </div>
         </div>
       </div>
-
-
-
+      {confirmModal && (
+        <AdminConfirmModal
+          isOpen={confirmModal.isOpen}
+          mode={confirmModal.mode}
+          title={confirmModal.title}
+          message={confirmModal.message}
+          checkboxLabel={confirmModal.checkboxLabel}
+          confirmLabel={confirmModal.confirmLabel}
+          isDanger={confirmModal.isDanger}
+          onConfirm={confirmModal.onConfirm}
+          onClose={() => setConfirmModal(null)}
+        />
+      )}
     </div>
   );
 };
