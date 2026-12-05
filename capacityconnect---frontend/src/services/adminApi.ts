@@ -73,6 +73,38 @@ export const adminApi = {
     return res.data || [];
   },
 
+  async getAnnouncementsPaginated(params: {
+    page?: number;
+    limit?: number;
+    search?: string;
+    type?: string;
+    status?: string;
+    audience?: string;
+    priority?: string;
+    sortBy?: string;
+    sortOrder?: 'asc' | 'desc';
+  }): Promise<{
+    data: AnnouncementItem[];
+    pagination: { page: number; limit: number; totalRecords: number; totalPages: number };
+  }> {
+    const qs = new URLSearchParams();
+    if (params.page) qs.set('page', String(params.page));
+    qs.set('limit', '5');
+    if (params.search) qs.set('search', params.search);
+    if (params.type && params.type !== 'All') qs.set('type', params.type);
+    if (params.status && params.status !== 'All') qs.set('status', params.status);
+    if (params.audience && params.audience !== 'All') qs.set('audience', params.audience);
+    if (params.priority && params.priority !== 'All') qs.set('priority', params.priority);
+    if (params.sortBy) qs.set('sortBy', params.sortBy);
+    if (params.sortOrder) qs.set('sortOrder', params.sortOrder);
+
+    const res = await authFetch<AnnouncementItem[]>(`/admin/announcements?${qs.toString()}`) as any;
+    return {
+      data: res.data || [],
+      pagination: res.pagination || { page: 1, limit: 5, totalRecords: 0, totalPages: 1 },
+    };
+  },
+
   async createAnnouncement(data: Partial<AnnouncementItem>): Promise<AnnouncementItem> {
     const res = await authFetch<AnnouncementItem>('/admin/announcements', {
       method: 'POST',

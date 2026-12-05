@@ -106,18 +106,42 @@ export const AnnouncementsPage: React.FC<AnnouncementsPageProps> = ({ showToast 
     showToast('New announcement draft created.');
   };
 
+  const buildPayload = (status: 'Published' | 'Draft') => {
+    const audiences =
+      formAudienceType === 'DIVISION' && formDivisionName
+        ? [{ audienceType: 'DIVISION' as const, divisionName: formDivisionName }]
+        : [{ audienceType: formAudienceType }];
+    return {
+      title: formTitle,
+      shortDescription: formShortDescription,
+      type: formType,
+      message: formMessage,
+      priority: formPriority,
+      publishOn: formPublishOn,
+      expiresAt: formExpiresAt ? new Date(formExpiresAt).toISOString() : undefined,
+      externalUrl: formExternalUrl.trim() || undefined,
+      isPinned: formIsPinned,
+      bannerOrder: formBannerOrder,
+      imageUrl: formImageUrl,
+      audiences,
+      status,
+    };
+  };
+
   const handleSavePublish = async () => {
     if (!currentAnn) return;
+    if (formShortDescription.length > 200) {
+      showToast('Short description must not exceed 200 characters.');
+      return;
+    }
+    if (formExternalUrl.trim() && !/^https?:\/\//i.test(formExternalUrl.trim())) {
+      showToast('External URL must start with http:// or https://.');
+      return;
+    }
     try {
       await executeRowAction(currentAnn.id, 'publish', async () => {
         await updateAnnouncement(currentAnn.id, {
-          title: formTitle,
-          type: formType,
-          message: formMessage,
-          publishOn: formPublishOn,
-          isPinned: formIsPinned,
-          imageUrl: formImageUrl,
-          status: 'Published',
+          ...buildPayload('Published'),
           date: 'Today',
         });
       });
@@ -131,15 +155,7 @@ export const AnnouncementsPage: React.FC<AnnouncementsPageProps> = ({ showToast 
     if (!currentAnn) return;
     try {
       await executeRowAction(currentAnn.id, 'save-draft', async () => {
-        await updateAnnouncement(currentAnn.id, {
-          title: formTitle,
-          type: formType,
-          message: formMessage,
-          publishOn: formPublishOn,
-          isPinned: formIsPinned,
-          imageUrl: formImageUrl,
-          status: 'Draft',
-        });
+        await updateAnnouncement(currentAnn.id, buildPayload('Draft'));
       });
       showToast('Saved announcement as draft.');
     } catch {
@@ -300,6 +316,75 @@ export const AnnouncementsPage: React.FC<AnnouncementsPageProps> = ({ showToast 
       <div className="flex flex-col gap-6 w-full">
         {/* Left Column: Announcements Table (8 cols) */}
         <div className="w-full w-full max-w-full min-w-0 bg-white rounded-2xl p-5 sm:p-6 border border-slate-200/90 shadow-2xs overflow-hidden">
+          {/* Search, Filters & Sort bar */}
+          <div className="p-3 sm:p-4 border-b border-slate-100 flex flex-wrap items-center gap-2.5 bg-slate-50/50">
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => {
+                setSearchQuery(e.target.value);
+                setCurrentPage(1);
+              }}
+              placeholder="Search title or description..."
+              className="flex-1 min-w-[180px] px-3 py-1.5 text-xs bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
+            />
+            <select
+              value={statusFilter}
+              onChange={(e) => {
+                setStatusFilter(e.target.value);
+                setCurrentPage(1);
+              }}
+              aria-label="Filter by status"
+              className="px-2.5 py-1.5 text-xs bg-white border border-slate-200 rounded-lg text-slate-700"
+            >
+              <option value="All">Status: All</option>
+              <option value="Published">Published</option>
+              <option value="Scheduled">Scheduled</option>
+              <option value="Draft">Draft</option>
+              <option value="Expired">Expired</option>
+              <option value="Archived">Archived</option>
+            </select>
+            <select
+              value={priorityFilter}
+              onChange={(e) => {
+                setPriorityFilter(e.target.value);
+                setCurrentPage(1);
+              }}
+              aria-label="Filter by priority"
+              className="px-2.5 py-1.5 text-xs bg-white border border-slate-200 rounded-lg text-slate-700"
+            >
+              <option value="All">Priority: All</option>
+              <option value="Normal">Normal</option>
+              <option value="Important">Important</option>
+              <option value="Urgent">Urgent</option>
+            </select>
+            <select
+              value={audienceFilter}
+              onChange={(e) => {
+                setAudienceFilter(e.target.value);
+                setCurrentPage(1);
+              }}
+              aria-label="Filter by audience"
+              className="px-2.5 py-1.5 text-xs bg-white border border-slate-200 rounded-lg text-slate-700"
+            >
+              <option value="All">Audience: All</option>
+              <option value="EVERYONE">Everyone</option>
+              <option value="TRAINERS">Trainers</option>
+              <option value="TRAINEES">Trainees</option>
+              <option value="ADMINS">Admins</option>
+              <option value="DIVISION">Division</option>
+            </select>
+            <select
+              value={sortBy}
+              onChange={(e) => setSortBy(e.target.value as any)}
+              aria-label="Sort announcements"
+              className="px-2.5 py-1.5 text-xs bg-white border border-slate-200 rounded-lg text-slate-700"
+            >
+              <option value="newest">Sort: Newest</option>
+              <option value="oldest">Sort: Oldest</option>
+              <option value="priority">Sort: Priority</option>
+            </select>
+          </div>
           <ScrollDrivenTable minWidth="min-w-[680px]">
             <table className="w-full text-left text-xs min-w-[680px]">
               <thead>
@@ -501,6 +586,38 @@ export const AnnouncementsPage: React.FC<AnnouncementsPageProps> = ({ showToast 
               </tbody>
             </table>
           </ScrollDrivenTable>
+          {/* 5-per-page Pagination Controls */}
+          <div className="px-4 py-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-3 text-xs text-slate-500 bg-slate-50/40">
+            <span>
+              {sortedAnnouncements.length === 0
+                ? 'Showing 0 announcements'
+                : `Showing ${(safePage - 1) * PAGE_SIZE + 1}–${Math.min(
+                    safePage * PAGE_SIZE,
+                    sortedAnnouncements.length
+                  )} of ${sortedAnnouncements.length} announcements`}
+            </span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={safePage <= 1}
+                onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-700 font-medium hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed"
+              >
+                Previous
+              </button>
+              <span className="font-medium text-slate-700">
+                Page {safePage} of {totalPages}
+              </span>
+              <button
+                type="button"
+                disabled={safePage >= totalPages}
+                onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-700 font-medium hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed"
+              >
+                Next
+              </button>
+            </div>
+          </div>
         </div>
 
         {/* Right Column: Edit Announcement Panel (4 cols) matching 07-announcements.png */}
@@ -547,6 +664,21 @@ export const AnnouncementsPage: React.FC<AnnouncementsPageProps> = ({ showToast 
                 value={formTitle}
                 onChange={(e) => setFormTitle(e.target.value)}
                 className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-slate-900 font-medium focus:outline-hidden focus:ring-2 focus:ring-blue-600/30"
+              />
+            </div>
+
+            {/* Short Description */}
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                Short description <span className="text-slate-400 font-normal">({formShortDescription.length}/200)</span>
+              </label>
+              <textarea
+                rows={2}
+                maxLength={200}
+                value={formShortDescription}
+                onChange={(e) => setFormShortDescription(e.target.value)}
+                placeholder="Brief summary for homepage cards..."
+                className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-slate-900 focus:outline-hidden focus:ring-2 focus:ring-blue-600/30 resize-none"
               />
             </div>
 
@@ -699,6 +831,101 @@ export const AnnouncementsPage: React.FC<AnnouncementsPageProps> = ({ showToast 
               </div>
             </div>
 
+            {/* Audience & Priority */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                  Audience
+                </label>
+                <select
+                  value={formAudienceType}
+                  onChange={(e) => setFormAudienceType(e.target.value as any)}
+                  className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-slate-900"
+                >
+                  <option value="EVERYONE">Everyone</option>
+                  <option value="TRAINERS">Trainers only</option>
+                  <option value="TRAINEES">Trainees only</option>
+                  <option value="ADMINS">Admins only</option>
+                  <option value="DIVISION">Specific division</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                  Priority
+                </label>
+                <select
+                  value={formPriority}
+                  onChange={(e) => setFormPriority(e.target.value as any)}
+                  className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-slate-900"
+                >
+                  <option value="Normal">Normal</option>
+                  <option value="Important">Important</option>
+                  <option value="Urgent">Urgent</option>
+                </select>
+              </div>
+            </div>
+
+            {formAudienceType === 'DIVISION' && (
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                  Target Division
+                </label>
+                <select
+                  value={formDivisionName}
+                  onChange={(e) => setFormDivisionName(e.target.value)}
+                  className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-slate-900"
+                >
+                  <option value="">Select division...</option>
+                  {divisions.map((d) => (
+                    <option key={d.id} value={d.name}>
+                      {d.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
+            {/* Expiry Date & Banner Order */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                  Expiry Date (Optional)
+                </label>
+                <input
+                  type="datetime-local"
+                  value={formExpiresAt}
+                  onChange={(e) => setFormExpiresAt(e.target.value)}
+                  className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-slate-900"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                  Banner Order
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  value={formBannerOrder}
+                  onChange={(e) => setFormBannerOrder(Number(e.target.value) || 0)}
+                  className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-slate-900"
+                />
+              </div>
+            </div>
+
+            {/* External URL */}
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                External URL (Optional)
+              </label>
+              <input
+                type="url"
+                value={formExternalUrl}
+                onChange={(e) => setFormExternalUrl(e.target.value)}
+                placeholder="https://..."
+                className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-slate-900"
+              />
+            </div>
+
             {/* Pin to homepage banner switch */}
             <div className="flex items-center justify-between pt-2 pb-1">
               <div>
@@ -735,6 +962,14 @@ export const AnnouncementsPage: React.FC<AnnouncementsPageProps> = ({ showToast 
 
                 return (
                   <>
+                    <button
+                      type="button"
+                      onClick={() => setShowPreviewModal(true)}
+                      className="px-3 py-2.5 rounded-xl border border-slate-200 bg-white text-slate-700 font-semibold hover:bg-slate-50 transition-colors cursor-pointer flex items-center gap-1.5"
+                    >
+                      <Eye className="w-3.5 h-3.5" />
+                      Preview
+                    </button>
                     <button
                       type="button"
                       disabled={isBusy || !currentAnn}
@@ -781,6 +1016,76 @@ export const AnnouncementsPage: React.FC<AnnouncementsPageProps> = ({ showToast 
           </div>
         </div>
       </div>
+      {showPreviewModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4"
+          onClick={() => setShowPreviewModal(false)}
+        >
+          <div
+            className="bg-white rounded-2xl max-w-lg w-full p-6 space-y-4 shadow-xl border border-slate-200 max-h-[90vh] overflow-y-auto"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-semibold uppercase tracking-wider text-blue-600 bg-blue-50 px-2.5 py-1 rounded-full">
+                {formType} • {formPriority}
+              </span>
+              <button
+                type="button"
+                onClick={() => setShowPreviewModal(false)}
+                aria-label="Close preview"
+                className="p-1 text-slate-400 hover:text-slate-700 rounded-lg hover:bg-slate-100"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            {formImageUrl && (
+              <img
+                src={formImageUrl}
+                alt={formTitle || 'Announcement preview'}
+                className="w-full h-44 object-cover rounded-xl border border-slate-100"
+              />
+            )}
+            <h3 className="text-lg font-bold text-slate-900">
+              {formTitle || 'Untitled Announcement'}
+            </h3>
+            {formShortDescription && (
+              <p className="text-sm font-medium text-slate-600">{formShortDescription}</p>
+            )}
+            <p className="text-sm text-slate-700 whitespace-pre-line leading-relaxed">
+              {formMessage || 'No message content.'}
+            </p>
+            <div className="text-xs text-slate-500 space-y-1 pt-3 border-t border-slate-100">
+              <div>
+                <strong>Audience:</strong> {formAudienceType}
+                {formAudienceType === 'DIVISION' && formDivisionName
+                  ? ` (${formDivisionName})`
+                  : ''}
+              </div>
+              <div>
+                <strong>Publish On:</strong> {formPublishOn || 'Immediately'}
+              </div>
+              {formExpiresAt && (
+                <div>
+                  <strong>Expires At:</strong> {formExpiresAt}
+                </div>
+              )}
+              {formExternalUrl && (
+                <div>
+                  <strong>External Link:</strong>{' '}
+                  <a
+                    href={formExternalUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-blue-600 underline break-all"
+                  >
+                    {formExternalUrl}
+                  </a>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };
