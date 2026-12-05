@@ -206,8 +206,8 @@ export const TrainerCreateCourseWizard: React.FC<TrainerCreateCourseWizardProps>
     activeLesson?.contentHeading || ''
   );
   const [lessonBody, setLessonBody] = useState(
-    activeLesson?.contentBody ||
-      'Numerical Weather Prediction (NWP) models are used to estimate the future track of a tropical cyclone by solving the governing equations of atmospheric motion. These models assimilate observational data and generate forecast guidance at different lead times.'
+    activeLesson?.contentBody || ''
+
   );
   const [lessonTakeaways, setLessonTakeaways] = useState<string[]>(
     activeLesson?.keyTakeaways || [
@@ -1731,8 +1731,8 @@ export const TrainerCreateCourseWizard: React.FC<TrainerCreateCourseWizardProps>
                           id: `blk-${Date.now()}-p`,
                           type: 'paragraph',
                           content:
-                            lessonBody ||
-                            'Numerical Weather Prediction (NWP) models estimate future cyclone tracks by solving governing equations of atmospheric motion.',
+                            lessonBody || ''
+
                         },
                       ]
                     }
@@ -1898,6 +1898,7 @@ export const TrainerCreateCourseWizard: React.FC<TrainerCreateCourseWizardProps>
                 lessonType={lessonType}
                 courseId={activeCourseId || initialCourse?.id}
                 moduleId={activeModuleId}
+                lessonId={activeLessonId}
                 lessonTitle={lessonTitle}
                 onChange={(newRes) => {
                   setModules((prev) =>
@@ -2457,8 +2458,7 @@ export const TrainerCreateCourseWizard: React.FC<TrainerCreateCourseWizardProps>
                       /* Rich Text Reading Layout */
                       <div className="prose prose-sm max-w-none text-slate-700 leading-relaxed space-y-3 pt-2 border-t border-slate-100">
                         <p className="whitespace-pre-line text-sm sm:text-base leading-relaxed text-slate-700">
-                          {previewLesson?.contentBody ||
-                            'Numerical Weather Prediction (NWP) models are used to estimate the future track of a tropical cyclone by solving the governing equations of atmospheric motion. These models assimilate observational data and generate forecast guidance at different lead times.'}
+                          {previewLesson?.contentBody || ''}
                         </p>
                       </div>
                     )}

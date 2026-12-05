@@ -205,14 +205,25 @@ export class TrainerService {
   }
 
   private formatCourseResponse(c: any, courseMaterials: any[] = []) {
-    const enrollments = Array.isArray(c.enrollments) ? c.enrollments : [];
+    const allEnrollments = Array.isArray(c.enrollments) ? c.enrollments : [];
+    const eligibleEnrollments = allEnrollments.filter((e: any) => e.status !== 'DROPPED');
     const reviews = Array.isArray(c.reviews) ? c.reviews : [];
-    const enrolled = enrollments.length;
-    const completed = enrollments.filter((e: any) => e.status === 'COMPLETED').length;
+    const enrolled = eligibleEnrollments.length;
+    const completed = eligibleEnrollments.filter((e: any) => e.status === 'COMPLETED').length;
     const completionRate = enrolled > 0 ? Math.round((completed / enrolled) * 100) : 0;
+    const avgProgress =
+      enrolled > 0
+        ? Math.round(
+            eligibleEnrollments.reduce(
+              (s: number, e: any) => s + Math.min(100, Math.max(0, Number(e.completionPercentage) || 0)),
+              0,
+            ) / enrolled,
+          )
+        : 0;
+    const ratingCount = reviews.length;
     const avgRating =
-      reviews.length > 0
-        ? Number((reviews.reduce((s: number, r: any) => s + r.rating, 0) / reviews.length).toFixed(1))
+      ratingCount > 0
+        ? Number((reviews.reduce((s: number, r: any) => s + r.rating, 0) / ratingCount).toFixed(1))
         : 0;
 
     return {
@@ -223,7 +234,9 @@ export class TrainerService {
       enrolled,
       completed,
       completionRate,
+      avgProgress,
       rating: avgRating,
+      ratingCount,
       status: this.mapPrismaStatusToFrontend(c.status),
       lastUpdated: c.updatedAt.toISOString().split('T')[0],
       description: c.description || '',
@@ -2160,8 +2173,9 @@ export class TrainerService {
       },
     });
 
+    if (courseIds.length === 0) return [];
     let targetTrainees = trainees;
-    if (targetTrainees.length === 0) {
+    if (false && targetTrainees.length === 0) {
       targetTrainees = await this.prisma.user.findMany({
         where: { role: Role.TRAINEE },
         include: {
@@ -2176,7 +2190,7 @@ export class TrainerService {
 
     return targetTrainees.map((t) => {
       const activeEnrollment = t.enrollments[0];
-      const courseTitle = activeEnrollment?.course?.title || 'Cyclone Track Analysis & Forecast Verification';
+      const courseTitle = activeEnrollment?.course?.title || null;
       const progress = activeEnrollment?.completionPercentage || 0;
       const status =
         progress >= 100
@@ -2186,24 +2200,24 @@ export class TrainerService {
           : 'On Track';
 
       const scores = t.assessmentAttempts.map((a) => a.score).filter((s) => s != null);
-      const avgScore = scores.length > 0 ? Math.round(scores.reduce((a, b) => a + b, 0) / scores.length) : 75;
+      const avgScore = scores.length > 0 ? Math.round(scores.reduce((a, b) => a + b, 0) / scores.length) : null;
 
       return {
         id: t.id,
         name: t.fullName,
-        avatar: t.profile?.avatarUrl || `https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=100`,
+        avatar: t.profile?.avatarUrl || null,
         email: t.email,
-        phone: t.profile?.phone || '+91 98765 43210',
-        division: t.profile?.division?.name || 'Radar Meteorology Division',
-        station: t.traineeProfile?.stationOffice || 'IMD New Delhi HQ',
+        phone: t.profile?.phone || null,
+        division: t.profile?.division?.name || null,
+        station: t.traineeProfile?.stationOffice || null,
         course: courseTitle,
         batch: 'Batch 2026-A',
-        enrolledDate: activeEnrollment ? activeEnrollment.enrolledAt.toISOString().split('T')[0] : '2026-08-15',
+        enrolledDate: activeEnrollment ? activeEnrollment.enrolledAt.toISOString().split('T')[0] : null,
         progress,
         quizAverage: avgScore,
         attendanceRate: 94,
         status,
-        lastActive: t.lastLoginAt ? t.lastLoginAt.toISOString().split('T')[0] : 'Today',
+        lastActive: t.lastLoginAt ? t.lastLoginAt.toISOString().split('T')[0] : null,
         modulesCompleted: Math.round((progress / 100) * 4),
         totalModules: 4,
         assessmentsCompleted: t.assessmentAttempts.length,
@@ -2219,6 +2233,19 @@ export class TrainerService {
   ) {
     if (!data.traineeIds || data.traineeIds.length === 0) {
       throw new BadRequestException('At least one trainee must be selected');
+    }
+    const reminderCourseIds = await this.getTrainerCourseIds(trainerId);
+    const authorizedEnrollments = await this.prisma.courseEnrollment.findMany({
+      where: {
+        courseId: { in: reminderCourseIds },
+        userId: { in: data.traineeIds },
+        status: { not: 'DROPPED' },
+      },
+      select: { userId: true },
+    });
+    const authorizedIds = new Set(authorizedEnrollments.map((e) => e.userId));
+    if (data.traineeIds.some((id) => !authorizedIds.has(id))) {
+      throw new ForbiddenException('You are not authorized to send reminders to one or more selected trainees.');
     }
 
     if (data.channels.inApp) {
@@ -2496,6 +2523,21 @@ export class TrainerService {
       }
     }
 
+    const lessonId: string | null = body.lessonId && body.lessonId.trim() ? body.lessonId.trim() : null;
+    if (lessonId) {
+      const les = await this.prisma.courseLesson.findFirst({
+        where: {
+          id: lessonId,
+          ...(moduleId ? { moduleId } : { module: { courseId } }),
+        },
+        select: { id: true },
+      });
+      if (!les) {
+        await this.safeUnlink(file.path);
+        throw new BadRequestException('Selected lesson does not belong to the chosen course/module.');
+      }
+    }
+
     const fileHash = file.buffer
       ? createHash('sha256').update(file.buffer).digest('hex')
       : await this.computeFileSha256(file.path);
@@ -2547,6 +2589,7 @@ export class TrainerService {
         data: {
           courseId,
           moduleId,
+          lessonId,
           uploaderId: trainerId,
           collection,
           title,

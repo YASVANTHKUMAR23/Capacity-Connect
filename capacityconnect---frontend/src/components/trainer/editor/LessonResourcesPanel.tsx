@@ -26,6 +26,7 @@ interface LessonResourcesPanelProps {
   lessonType: string;
   courseId?: string | null;
   moduleId?: string | null;
+  lessonId?: string | null;
   lessonTitle?: string;
   onChange: (resources: LessonResourceFile[]) => void;
   showToast: (msg: string) => void;
@@ -36,6 +37,7 @@ export const LessonResourcesPanel: React.FC<LessonResourcesPanelProps> = ({
   lessonType,
   courseId,
   moduleId,
+  lessonId,
   lessonTitle,
   onChange,
   showToast,
@@ -103,6 +105,7 @@ export const LessonResourcesPanel: React.FC<LessonResourcesPanelProps> = ({
       formData.append('collection', 'COURSE_BOOK');
       formData.append('courseId', courseId);
       if (moduleId) formData.append('moduleId', moduleId);
+      if (lessonId) formData.append('lessonId', lessonId);
       if (lessonTitle) formData.append('topicTitle', lessonTitle);
       formData.append('format', formatLabel);
       formData.append('category', 'Course Book');

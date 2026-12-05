@@ -43,26 +43,22 @@ export const TrainerTraineesPage: React.FC<TrainerTraineesPageProps> = ({ showTo
   const [divisionFilter, setDivisionFilter] = useState('All');
   const [courseFilter, setCourseFilter] = useState('All');
 
-  // Selected trainees for batch reminder (strictly initialized to empty array - no mock preselected trainees)
-  const [selectedTraineeIds, setSelectedTraineeIds] = useState<string[]>([]);
+  // Individual reminder modal state
+  const [reminderTargetTrainee, setReminderTargetTrainee] = useState<any | null>(null);
   const [isReminderModalOpen, setIsReminderModalOpen] = useState(false);
-  const [reminderSubject, setReminderSubject] = useState('Action Required: Upcoming Cyclone Track Assessment deadline');
+  const [isSendingReminder, setIsSendingReminder] = useState(false);
+  const [reminderSubject, setReminderSubject] = useState('Action Required: Course & Assessment Reminder');
   const [reminderMessage, setReminderMessage] = useState(
-    'Dear Forecaster,\n\nOur records indicate you have not yet completed the Module 2 Dvorak exercise for Cycle 4. Please complete it before the test window closes on 31 October.'
+    'Dear Forecaster,\n\nPlease review your pending course modules and upcoming assessments.'
   );
   const [channelEmail, setChannelEmail] = useState(true);
   const [channelInApp, setChannelInApp] = useState(true);
 
   // Intervention note on detail page
   const [trainerNoteText, setTrainerNoteText] = useState('');
-  const [interventionNotes, setInterventionNotes] = useState([
-    {
-      id: 'nt-1',
-      date: '21 Oct 2026',
-      author: 'Dr. Ravi Menon',
-      note: 'Conducted 1-on-1 virtual mentoring on Dvorak curved-band log-spiral placement. Rohit is advised to review Lesson 2.2 before retaking quiz.',
-    },
-  ]);
+  const [interventionNotes, setInterventionNotes] = useState<
+    { id: string; date: string; author: string; note: string }[]
+  >([]);
 
   const activeTrainee = trainees.find((t) => t.id === selectedTraineeId) || trainees[0];
 
@@ -82,37 +78,73 @@ export const TrainerTraineesPage: React.FC<TrainerTraineesPageProps> = ({ showTo
     return true;
   });
 
-  const handleSelectAll = (e: React.ChangeEvent<HTMLInputElement>) => {
-    if (e.target.checked) {
-      setSelectedTraineeIds(filteredTrainees.map((t) => t.id));
-    } else {
-      setSelectedTraineeIds([]);
-    }
-  };
-
-  const handleToggleSelectTrainee = (id: string) => {
-    setSelectedTraineeIds((prev) =>
-      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
-    );
-  };
-
   const handleOpenDetail = (id: string) => {
     setSelectedTraineeId(id);
     setViewState('detail');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  const handleSendReminderSubmit = (e: React.FormEvent) => {
+  const handleSendReminderSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedTraineeIds.length) return;
+    if (!reminderTargetTrainee || isSendingReminder) return;
 
-    sendReminder(selectedTraineeIds, reminderSubject, reminderMessage, {
-      email: channelEmail,
-      inApp: channelInApp,
-    });
+    setIsSendingReminder(true);
+    try {
+      await sendReminder([reminderTargetTrainee.id], reminderSubject, reminderMessage, {
+        email: channelEmail,
+        inApp: channelInApp,
+      });
+      showToast(`Dispatched reminder to ${reminderTargetTrainee.name}.`);
+      setIsReminderModalOpen(false);
+      setReminderTargetTrainee(null);
+    } catch (err: any) {
+      showToast(err?.message || 'Failed to send reminder.');
+    } finally {
+      setIsSendingReminder(false);
+    }
+  };
 
-    showToast(`Dispatched reminder to ${selectedTraineeIds.length} trainees.`);
-    setIsReminderModalOpen(false);
+  const handleExportCsv = () => {
+    try {
+      const escapeCsv = (val: unknown) => {
+        const str = String(val ?? '');
+        const safe = /^[=+\-@\t\r]/.test(str) ? `'${str}` : str;
+        return `"${safe.replace(/"/g, '""')}"`;
+      };
+      const headers = [
+        'Trainee Name',
+        'Email',
+        'Division',
+        'Enrolled Course',
+        'Course Progress (%)',
+        'Average Score',
+        'Last Active',
+        'Status',
+      ];
+      const rows = filteredTrainees.map((t) => [
+        t.name,
+        t.email,
+        t.division || 'Not provided',
+        t.enrolledCourseTitle || 'No active enrollment',
+        t.courseProgress ?? 0,
+        t.avgScore !== undefined && t.avgScore !== null ? t.avgScore : 'No attempts',
+        t.lastActive || 'N/A',
+        t.status,
+      ]);
+      const csvContent = [headers, ...rows].map((r) => r.map(escapeCsv).join(',')).join('\r\n');
+      const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `trainees-roster-${new Date().toISOString().split('T')[0]}.csv`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      showToast(`Exported ${filteredTrainees.length} trainee record(s) to CSV.`);
+    } catch {
+      showToast('Failed to export trainee roster CSV.');
+    }
   };
 
   const handleAddInterventionNote = (e: React.FormEvent) => {
@@ -166,17 +198,9 @@ export const TrainerTraineesPage: React.FC<TrainerTraineesPageProps> = ({ showTo
             <div className="flex items-center gap-2 self-start sm:self-auto">
               <button
                 type="button"
-                onClick={() => setIsReminderModalOpen(true)}
-                disabled={selectedTraineeIds.length === 0}
-                className="px-3.5 py-2.5 bg-blue-600 hover:bg-blue-700 disabled:bg-slate-200 text-white disabled:text-slate-400 rounded-xl text-xs sm:text-sm font-semibold transition-colors shadow-xs flex items-center gap-1.5 cursor-pointer"
-              >
-                <Send className="w-3.5 h-3.5" />
-                <span>Send reminder ({selectedTraineeIds.length})</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => showToast('Exporting trainee roster CSV...')}
-                className="px-3.5 py-2.5 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 rounded-xl text-xs sm:text-sm font-semibold transition-colors shadow-2xs flex items-center gap-1.5 cursor-pointer"
+                onClick={handleExportCsv}
+                disabled={filteredTrainees.length === 0}
+                className="px-3.5 py-2.5 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 rounded-xl text-xs sm:text-sm font-semibold transition-colors shadow-2xs flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
               >
                 <Download className="w-3.5 h-3.5" />
                 <span className="hidden sm:inline">Export CSV</span>
@@ -279,7 +303,6 @@ export const TrainerTraineesPage: React.FC<TrainerTraineesPageProps> = ({ showTo
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {filteredTrainees.map((trainee) => {
-                    const isSelected = selectedTraineeIds.includes(trainee.id);
                     return (
                       <tr
                         key={trainee.id}
@@ -352,7 +375,7 @@ export const TrainerTraineesPage: React.FC<TrainerTraineesPageProps> = ({ showTo
                             <button
                               type="button"
                               onClick={() => {
-                                setSelectedTraineeIds([trainee.id]);
+                                setReminderTargetTrainee(trainee);
                                 setIsReminderModalOpen(true);
                               }}
                               className="px-2 py-1 text-xs font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 rounded-lg transition-colors cursor-pointer"
@@ -393,7 +416,7 @@ export const TrainerTraineesPage: React.FC<TrainerTraineesPageProps> = ({ showTo
             <button
               type="button"
               onClick={() => {
-                setSelectedTraineeIds([activeTrainee.id]);
+                setReminderTargetTrainee(activeTrainee);
                 setIsReminderModalOpen(true);
               }}
               className="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-semibold shadow-xs flex items-center gap-1.5 cursor-pointer"
