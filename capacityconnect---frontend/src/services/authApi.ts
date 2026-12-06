@@ -3,18 +3,27 @@
 export const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:3000/api/v1';
 
 let inMemoryAccessToken: string | null =
-  typeof window !== 'undefined' ? localStorage.getItem('cc_access_token') : null;
+  typeof window !== 'undefined'
+    ? localStorage.getItem('cc_access_token') || sessionStorage.getItem('cc_access_token')
+    : null;
 
 // Single in-flight refresh promise mutex to deduplicate concurrent refresh calls
 let activeRefreshTokenPromise: Promise<string | null> | null = null;
 
-export const setAccessToken = (token: string | null) => {
+export const setAccessToken = (token: string | null, persist = true) => {
   inMemoryAccessToken = token;
   if (typeof window !== 'undefined') {
     if (token) {
-      localStorage.setItem('cc_access_token', token);
+      if (persist) {
+        localStorage.setItem('cc_access_token', token);
+        sessionStorage.removeItem('cc_access_token');
+      } else {
+        sessionStorage.setItem('cc_access_token', token);
+        localStorage.removeItem('cc_access_token');
+      }
     } else {
       localStorage.removeItem('cc_access_token');
+      sessionStorage.removeItem('cc_access_token');
     }
   }
 };
@@ -22,7 +31,8 @@ export const setAccessToken = (token: string | null) => {
 export const getAccessToken = () => {
   if (inMemoryAccessToken) return inMemoryAccessToken;
   if (typeof window !== 'undefined') {
-    const stored = localStorage.getItem('cc_access_token');
+    const stored =
+      localStorage.getItem('cc_access_token') || sessionStorage.getItem('cc_access_token');
     if (stored) {
       inMemoryAccessToken = stored;
       return stored;
@@ -105,45 +115,18 @@ export async function authFetch<T = any>(endpoint: string, options: RequestInit 
   }
 
   // Automatic silent refresh on 401 Unauthorized for protected endpoints
-  if (response.status === 401 && !endpoint.startsWith('/auth/login') && !endpoint.startsWith('/auth/refresh')) {
-    try {
-      if (!activeRefreshTokenPromise) {
-        activeRefreshTokenPromise = (async () => {
-          try {
-            const refreshRes = await fetch(`${API_BASE_URL}/auth/refresh`, {
-              method: 'POST',
-              credentials: 'include',
-              headers: { 'Content-Type': 'application/json' },
-            });
-            if (refreshRes.ok) {
-              const refreshData = await refreshRes.json();
-              if (refreshData.accessToken) {
-                setAccessToken(refreshData.accessToken);
-                return refreshData.accessToken;
-              }
-            }
-            // Refresh failed (cookie expired, revoked, or token reuse detected)
-            // Immediately purge access token so we NEVER retry with dead credentials
-            setAccessToken(null);
-            if (typeof window !== 'undefined') {
-              localStorage.removeItem('cc_active_screen');
-              window.dispatchEvent(new Event('cc_session_expired'));
-            }
-            return null;
-          } catch {
-            setAccessToken(null);
-            if (typeof window !== 'undefined') {
-              localStorage.removeItem('cc_active_screen');
-              window.dispatchEvent(new Event('cc_session_expired'));
-            }
-            return null;
-          } finally {
-            activeRefreshTokenPromise = null;
-          }
-        })();
-      }
+  const isPublicAuthEndpoint =
+    endpoint.startsWith('/auth/login') ||
+    endpoint.startsWith('/auth/register') ||
+    endpoint.startsWith('/auth/refresh') ||
+    endpoint.startsWith('/auth/verify-otp') ||
+    endpoint.startsWith('/auth/resend-otp') ||
+    endpoint.startsWith('/auth/forgot-password') ||
+    endpoint.startsWith('/auth/reset-password');
 
-      const newAccessToken = await activeRefreshTokenPromise;
+  if (response.status === 401 && !isPublicAuthEndpoint) {
+    try {
+      const newAccessToken = await refreshAccessToken();
       if (newAccessToken) {
         headers.set('Authorization', `Bearer ${newAccessToken}`);
         const retryRes = await fetch(`${API_BASE_URL}${endpoint}`, {
@@ -204,7 +187,12 @@ export const authApi = {
   },
 
   // 4. Login (Admin, Trainer, Trainee)
-  async login(credentials: { email: string; password: string; captchaToken?: string }) {
+  async login(credentials: {
+    email: string;
+    password: string;
+    captchaToken?: string;
+    keepSignedIn?: boolean;
+  }) {
     const res = await authFetch('/auth/login', {
       method: 'POST',
       body: JSON.stringify({
@@ -215,7 +203,7 @@ export const authApi = {
     });
 
     if (res.accessToken) {
-      setAccessToken(res.accessToken);
+      setAccessToken(res.accessToken, credentials.keepSignedIn !== false);
       if (typeof window !== 'undefined') {
         window.dispatchEvent(new CustomEvent('cc_auth_login', { detail: { user: res.user } }));
       }

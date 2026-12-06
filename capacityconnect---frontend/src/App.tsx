@@ -16,7 +16,7 @@ import { ResetPasswordScreen } from './components/screens/ResetPasswordScreen';
 import { PendingApprovalScreen } from './components/screens/PendingApprovalScreen';
 import { AccessDeniedScreen } from './components/screens/AccessDeniedScreen';
 import { EmailModal } from './components/EmailModal';
-import { authApi } from './services/authApi';
+import { authApi, getAccessToken } from './services/authApi';
 import { traineeApi } from './services/traineeApi';
 
 // Admin Portal Pages
@@ -272,7 +272,16 @@ export default function App() {
     };
 
     window.addEventListener('popstate', handlePopState);
-    return () => window.removeEventListener('popstate', handlePopState);
+    const handleSessionExpired = () => {
+      setCurrentUser(null);
+      setCurrentScreen('login');
+      showToast('Your session has expired. Please sign in again.');
+    };
+    window.addEventListener('cc_session_expired', handleSessionExpired);
+    return () => {
+      window.removeEventListener('popstate', handlePopState);
+      window.removeEventListener('cc_session_expired', handleSessionExpired);
+    };
   }, []);
 
   useEffect(() => {
@@ -600,6 +609,7 @@ export default function App() {
                     <VerifyOtpScreen
                       email={verificationEmail}
                       onNavigate={handleNavigate}
+                      currentUser={currentUser}
                       setCurrentUser={setCurrentUser}
                       showToast={showToast}
                     />

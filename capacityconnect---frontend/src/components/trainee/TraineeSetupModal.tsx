@@ -13,6 +13,7 @@ import {
   Award,
   HelpCircle,
   TrendingUp,
+  Loader2,
 } from 'lucide-react';
 import { Footer } from '../Footer';
 import { traineeApi, OnboardingDiagnostic } from '../../services/traineeApi';
@@ -35,6 +36,10 @@ export const TraineeSetupModal: React.FC<TraineeSetupModalProps> = ({
   const [phone, setPhone] = useState('');
 
   // Step 1: Profile form state
+  const [isSavingStep1, setIsSavingStep1] = useState(false);
+  const [isStartingDiagnostic, setIsStartingDiagnostic] = useState(false);
+  const [isNavigatingBack, setIsNavigatingBack] = useState(false);
+  const [isCompleting, setIsCompleting] = useState(false);
   const [highestQualification, setHighestQualification] = useState(
     ''
   );
@@ -141,6 +146,8 @@ export const TraineeSetupModal: React.FC<TraineeSetupModalProps> = ({
   };
 
   const handleStep1Continue = async () => {
+    if (isSavingStep1) return;
+    setIsSavingStep1(true);
     try {
       await traineeApi.saveOnboardingProfile({
         qualification: highestQualification,
@@ -155,10 +162,14 @@ export const TraineeSetupModal: React.FC<TraineeSetupModalProps> = ({
       window.scrollTo({ top: 0, behavior: 'smooth' });
     } catch (error: any) {
       showToast(error?.message || 'Unable to save your profile.');
+    } finally {
+      setIsSavingStep1(false);
     }
   };
 
   const handleStep2Continue = async () => {
+    if (isStartingDiagnostic) return;
+    setIsStartingDiagnostic(true);
     try {
       await traineeApi.startOnboardingPreassessment();
       const paper = await traineeApi.getOnboardingPreassessment();
@@ -177,16 +188,22 @@ export const TraineeSetupModal: React.FC<TraineeSetupModalProps> = ({
       window.scrollTo({ top: 0, behavior: 'smooth' });
     } catch (error: any) {
       showToast(error?.message || 'Unable to start the diagnostic assessment.');
+    } finally {
+      setIsStartingDiagnostic(false);
     }
   };
 
   const handleStepChange = async (step: 1 | 2 | 3 | 4) => {
+    if (isNavigatingBack) return;
+    setIsNavigatingBack(true);
     try {
       await traineeApi.saveOnboardingStep(step);
       setCurrentStep(step);
       window.scrollTo({ top: 0, behavior: 'smooth' });
     } catch (error: any) {
       showToast(error?.message || 'Unable to save your onboarding progress.');
+    } finally {
+      setIsNavigatingBack(false);
     }
   };
 
@@ -244,11 +261,15 @@ export const TraineeSetupModal: React.FC<TraineeSetupModalProps> = ({
   }, [autoSubmitAttempted, currentStep, diagnostic, isSubmittingAssessment, results, timeLeftSeconds]);
 
   const handleComplete = async () => {
+    if (isCompleting) return;
+    setIsCompleting(true);
     try {
       await traineeApi.completeOnboarding();
       onComplete();
     } catch (error: any) {
       showToast(error?.message || 'Unable to complete onboarding.');
+    } finally {
+      setIsCompleting(false);
     }
   };
 
@@ -540,11 +561,21 @@ export const TraineeSetupModal: React.FC<TraineeSetupModalProps> = ({
               <div className="pt-4">
                 <button
                   type="button"
+                  disabled={isSavingStep1}
                   onClick={() => void handleStep1Continue()}
-                  className="w-full bg-[#1f5eff] hover:bg-blue-700 active:bg-blue-800 text-white py-3 rounded-lg font-medium text-sm transition-all shadow-xs cursor-pointer flex items-center justify-center gap-2"
+                  className="w-full bg-[#1f5eff] hover:bg-blue-700 active:bg-blue-800 disabled:opacity-60 text-white py-3 rounded-lg font-medium text-sm transition-all shadow-xs cursor-pointer flex items-center justify-center gap-2"
                 >
-                  <span>Continue</span>
-                  <ArrowRight className="w-4 h-4" />
+                  {isSavingStep1 ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      <span>Saving profile...</span>
+                    </>
+                  ) : (
+                    <>
+                      <span>Continue</span>
+                      <ArrowRight className="w-4 h-4" />
+                    </>
+                  )}
                 </button>
               </div>
             </div>
@@ -622,19 +653,29 @@ export const TraineeSetupModal: React.FC<TraineeSetupModalProps> = ({
               <div className="flex items-center gap-3">
                 <button
                   type="button"
+                  disabled={isNavigatingBack || isStartingDiagnostic}
                   onClick={() => void handleStepChange(1)}
-                  className="w-1/3 bg-white hover:bg-slate-50 active:bg-slate-100 text-slate-900 border border-slate-200/90 py-3 rounded-lg font-medium text-sm transition-all shadow-xs cursor-pointer text-center"
+                  className="w-1/3 bg-white hover:bg-slate-50 active:bg-slate-100 disabled:opacity-60 text-slate-900 border border-slate-200/90 py-3 rounded-lg font-medium text-sm transition-all shadow-xs cursor-pointer text-center flex items-center justify-center gap-1.5"
                 >
-                  Back
+                  {isNavigatingBack ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Back'}
                 </button>
                 <button
                   type="button"
                   onClick={() => void handleStep2Continue()}
-                  disabled={isUploading}
-                  className="w-2/3 bg-[#1f5eff] hover:bg-blue-700 active:bg-blue-800 text-white py-3 rounded-lg font-medium text-sm transition-all shadow-xs cursor-pointer text-center flex items-center justify-center gap-2"
+                  disabled={isUploading || isStartingDiagnostic}
+                  className="w-2/3 bg-[#1f5eff] hover:bg-blue-700 active:bg-blue-800 disabled:opacity-60 text-white py-3 rounded-lg font-medium text-sm transition-all shadow-xs cursor-pointer text-center flex items-center justify-center gap-2"
                 >
-                  <span>Continue</span>
-                  <ArrowRight className="w-4 h-4" />
+                  {isStartingDiagnostic ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      <span>Starting diagnostic...</span>
+                    </>
+                  ) : (
+                    <>
+                      <span>Continue</span>
+                      <ArrowRight className="w-4 h-4" />
+                    </>
+                  )}
                 </button>
               </div>
             </div>
@@ -726,8 +767,9 @@ export const TraineeSetupModal: React.FC<TraineeSetupModalProps> = ({
                   type="button"
                   onClick={() => timeLeftSeconds === 0 ? void submitAssessment(true) : void handleAssessmentNext()}
                   disabled={isSavingAnswer || isSubmittingAssessment || !diagnostic}
-                  className="w-1/2 bg-[#1f5eff] hover:bg-blue-700 active:bg-blue-800 text-white py-3 rounded-lg font-medium text-sm transition-all shadow-xs cursor-pointer text-center flex items-center justify-center gap-2"
+                  className="w-1/2 bg-[#1f5eff] hover:bg-blue-700 active:bg-blue-800 disabled:opacity-60 text-white py-3 rounded-lg font-medium text-sm transition-all shadow-xs cursor-pointer text-center flex items-center justify-center gap-2"
                 >
+                  {isSubmittingAssessment && <Loader2 className="w-4 h-4 animate-spin" />}
                   <span>{isSubmittingAssessment ? 'Submitting…' : timeLeftSeconds === 0 && autoSubmitAttempted ? 'Retry submission' : questionIndex === (diagnostic?.questions.length || 1) - 1 ? 'Submit assessment' : 'Next'}</span>
                   {!isSubmittingAssessment && <ArrowRight className="w-4 h-4" />}
                 </button>
@@ -801,11 +843,20 @@ export const TraineeSetupModal: React.FC<TraineeSetupModalProps> = ({
                 <button
                   type="button"
                   onClick={() => void handleComplete()}
-                  disabled={!results}
-                  className="w-full bg-[#1f5eff] hover:bg-blue-700 active:bg-blue-800 text-white py-3.5 rounded-lg font-medium text-sm transition-all shadow-xs cursor-pointer flex items-center justify-center gap-2"
+                  disabled={!results || isCompleting}
+                  className="w-full bg-[#1f5eff] hover:bg-blue-700 active:bg-blue-800 disabled:opacity-60 text-white py-3.5 rounded-lg font-medium text-sm transition-all shadow-xs cursor-pointer flex items-center justify-center gap-2"
                 >
-                  <span>Complete profile & enter portal</span>
-                  <ArrowRight className="w-4 h-4" />
+                  {isCompleting ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      <span>Completing setup...</span>
+                    </>
+                  ) : (
+                    <>
+                      <span>Complete profile & enter portal</span>
+                      <ArrowRight className="w-4 h-4" />
+                    </>
+                  )}
                 </button>
               </div>
             </div>

@@ -2,7 +2,7 @@ import React, { useState, useId } from 'react';
 import { Eye, EyeOff } from 'lucide-react';
 import { Screen } from '../../types';
 import { authApi } from '../../services/authApi';
-import { PasswordCriteria } from '../common/PasswordCriteria';
+import { PasswordCriteria, validatePasswordPolicy } from '../common/PasswordCriteria';
 
 interface ResetPasswordScreenProps {
   onNavigate: (screen: Screen) => void;
@@ -23,21 +23,25 @@ export const ResetPasswordScreen: React.FC<ResetPasswordScreenProps> = ({
   const newPasswordId = useId();
   const confirmPasswordId = useId();
 
+  const urlToken =
+    typeof window !== 'undefined'
+      ? new URLSearchParams(window.location.search).get('token')
+      : null;
+
   // Check token presence on mount
   React.useEffect(() => {
-    const urlParams = new URLSearchParams(window.location.search);
-    const token = urlParams.get('token');
-    if (!token) {
+    if (!urlToken) {
       setError('No reset token found in URL. Please use the link provided in your email.');
     }
-  }, []);
+  }, [urlToken]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
 
-    if (newPassword.length < 12) {
-      setError('Password must be at least 12 characters long according to security policy');
+    const passwordError = validatePasswordPolicy(newPassword);
+    if (passwordError) {
+      setError(passwordError);
       return;
     }
 
@@ -165,7 +169,7 @@ export const ResetPasswordScreen: React.FC<ResetPasswordScreenProps> = ({
         {/* Submit button */}
         <button
           type="submit"
-          disabled={isLoading}
+          disabled={isLoading || !urlToken}
           className="w-full bg-[#181c24] hover:bg-[#242b38] active:bg-[#12151b] text-white py-3 rounded-lg font-medium text-sm transition-all shadow-xs cursor-pointer disabled:opacity-60 flex items-center justify-center"
         >
           {isLoading ? (
@@ -175,6 +179,15 @@ export const ResetPasswordScreen: React.FC<ResetPasswordScreenProps> = ({
           )}
         </button>
       </form>
+      <div className="text-center mt-5">
+        <button
+          type="button"
+          onClick={() => onNavigate('forgot-password')}
+          className="text-sm font-medium text-blue-600 hover:text-blue-700 hover:underline transition-colors focus:outline-hidden cursor-pointer"
+        >
+          Request a new reset link
+        </button>
+      </div>
     </div>
   );
 };

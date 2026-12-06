@@ -3,7 +3,7 @@ import { Eye, EyeOff } from 'lucide-react';
 import { Screen, UserAccount, UserRole } from '../../types';
 import { authApi } from '../../services/authApi';
 import { TurnstileWidget } from '../common/TurnstileWidget';
-import { PasswordCriteria } from '../common/PasswordCriteria';
+import { PasswordCriteria, validatePasswordPolicy } from '../common/PasswordCriteria';
 import { TermsModal } from '../common/TermsModal';
 
 interface SignUpScreenProps {
@@ -48,8 +48,9 @@ export const SignUpScreen: React.FC<SignUpScreenProps> = ({
       setError('Please provide your official work email address');
       return;
     }
-    if (!password || password.length < 12) {
-      setError('Password must be at least 12 characters long according to security policy');
+    const passwordError = validatePasswordPolicy(password);
+    if (passwordError) {
+      setError(passwordError);
       return;
     }
     if (!agreeTerms) {
@@ -72,9 +73,21 @@ export const SignUpScreen: React.FC<SignUpScreenProps> = ({
         captchaToken,
       });
 
+      if (typeof window !== 'undefined') {
+        sessionStorage.setItem('cc_verify_email', email.trim());
+      }
       if (setVerificationEmail) {
         setVerificationEmail(email.trim());
       }
+      setCurrentUser({
+        firstName: firstName.trim(),
+        lastName: lastName.trim(),
+        email: email.trim(),
+        organization: organization.trim() || 'India Meteorological Department',
+        role,
+        status: 'pending',
+        submittedDate: 'Today',
+      });
 
       showToast('Registration successful! Please check your email for the 6-digit OTP code.');
       onNavigate('verify-otp');

@@ -5,6 +5,25 @@ interface PasswordCriteriaProps {
   password: string;
 }
 
+export function validatePasswordPolicy(password: string): string | null {
+  if (password.length < 12) {
+    return 'Password must be at least 12 characters long according to security policy';
+  }
+  if (!/[A-Z]/.test(password)) {
+    return 'Password must include at least one uppercase letter (A-Z)';
+  }
+  if (!/[a-z]/.test(password)) {
+    return 'Password must include at least one lowercase letter (a-z)';
+  }
+  if (!/[0-9]/.test(password)) {
+    return 'Password must include at least one number (0-9)';
+  }
+  if (!/[!@#$%^&*()_+\-=\[\]{};':"\\|,.<>\/?]/.test(password)) {
+    return 'Password must include at least one special character (!@#$%^&*)';
+  }
+  return null;
+}
+
 export const PasswordCriteria: React.FC<PasswordCriteriaProps> = ({ password }) => {
   const hasMinLength = password.length >= 12;
   const hasUpper = /[A-Z]/.test(password);

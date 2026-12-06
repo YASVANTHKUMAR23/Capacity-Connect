@@ -1,6 +1,7 @@
-import React from 'react';
-import { Lock } from 'lucide-react';
+import React, { useState } from 'react';
+import { Lock, Loader2 } from 'lucide-react';
 import { Screen, UserAccount } from '../../types';
+import { authApi } from '../../services/authApi';
 
 interface AccessDeniedScreenProps {
   onNavigate: (screen: Screen) => void;
@@ -16,36 +17,33 @@ export const AccessDeniedScreen: React.FC<AccessDeniedScreenProps> = ({
   showToast,
 }) => {
   const userRole = currentUser?.role || 'trainee';
+  const [isSwitching, setIsSwitching] = useState(false);
 
   const handleGoToDashboard = () => {
-    onNavigate('admin-portal');
-  };
-
-  const handleSwitchAccount = () => {
-    setCurrentUser(null);
-    showToast('Signed out. Please sign in with an authorized account.');
-    onNavigate('login');
-  };
-
-  const handleElevateToTrainer = () => {
-    if (currentUser) {
-      setCurrentUser({
-        ...currentUser,
-        role: 'trainer',
-      });
-    } else {
-      setCurrentUser({
-        firstName: 'Dr. Rajesh',
-        lastName: 'Sharma',
-        email: 'rajesh.sharma@imd.gov.in',
-        organization: 'India Meteorological Department',
-        role: 'trainer',
-        status: 'approved',
-        submittedDate: '19 Oct 2026',
-      });
+    if (!currentUser) {
+      onNavigate('login');
+      return;
     }
-    showToast('Elevated to Trainer role! Access granted.');
-    onNavigate('admin-portal');
+    if (currentUser.role === 'admin') {
+      onNavigate('admin-portal');
+    } else if (currentUser.role === 'trainer') {
+      onNavigate('trainer-portal');
+    } else {
+      onNavigate('trainee-portal');
+    }
+  };
+
+  const handleSwitchAccount = async () => {
+    if (isSwitching) return;
+    setIsSwitching(true);
+    try {
+      await authApi.logout();
+      setCurrentUser(null);
+      showToast('Signed out. Please sign in with an authorized account.');
+      onNavigate('login');
+    } finally {
+      setIsSwitching(false);
+    }
   };
 
   return (
@@ -61,7 +59,7 @@ export const AccessDeniedScreen: React.FC<AccessDeniedScreenProps> = ({
           You don't have access to this page
         </h1>
         <p className="text-[15px] text-slate-500 mt-2 font-normal leading-relaxed">
-          This page is only available to trainers and admins. Your account is signed in as a {userRole}.
+          Your account is signed in as a {userRole} and does not have permission to view this section.
         </p>
       </div>
 
@@ -77,21 +75,18 @@ export const AccessDeniedScreen: React.FC<AccessDeniedScreenProps> = ({
 
         <button
           type="button"
-          onClick={handleSwitchAccount}
-          className="w-full bg-white hover:bg-slate-50 active:bg-slate-100 text-slate-900 border border-slate-200/90 py-2.5 rounded-lg font-medium text-sm transition-all shadow-xs cursor-pointer"
+          disabled={isSwitching}
+          onClick={() => void handleSwitchAccount()}
+          className="w-full bg-white hover:bg-slate-50 active:bg-slate-100 disabled:opacity-60 text-slate-900 border border-slate-200/90 py-2.5 rounded-lg font-medium text-sm transition-all shadow-xs cursor-pointer flex items-center justify-center gap-2"
         >
-          Switch account
-        </button>
-      </div>
-
-      {/* Simulation demo helper */}
-      <div className="mt-8 pt-5 border-t border-slate-100 text-center">
-        <button
-          type="button"
-          onClick={handleElevateToTrainer}
-          className="text-xs text-blue-600 hover:underline"
-        >
-          Demo: Upgrade role to Trainer to grant access
+          {isSwitching ? (
+            <>
+              <Loader2 className="w-4 h-4 animate-spin" />
+              <span>Signing out...</span>
+            </>
+          ) : (
+            'Switch account'
+          )}
         </button>
       </div>
     </div>

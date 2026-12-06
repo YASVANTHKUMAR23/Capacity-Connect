@@ -52,6 +52,7 @@ export const SignInScreen: React.FC<SignInScreenProps> = ({
         email: email.trim(),
         password,
         captchaToken,
+        keepSignedIn,
       });
 
       const user = response.user;
@@ -87,10 +88,11 @@ export const SignInScreen: React.FC<SignInScreenProps> = ({
       let onboarding: { completed: boolean };
       try {
         onboarding = await traineeApi.getOnboardingState();
-      } catch {
-        onboarding = { completed: false };
+      } catch (onboardingErr: any) {
+        setError(onboardingErr?.message || 'Unable to verify onboarding status. Please try again.');
+        return;
       }
-      if (onboarding.completed || skipOnboarding) {
+      if (onboarding.completed) {
         showToast(`Welcome back, ${account.firstName}. Logged into Trainee Portal.`);
         onNavigate('trainee-portal');
       } else {
@@ -100,6 +102,9 @@ export const SignInScreen: React.FC<SignInScreenProps> = ({
     } catch (err: any) {
       // Handle strict backend error codes
       if (err?.code === 'EMAIL_NOT_VERIFIED') {
+        if (typeof window !== 'undefined') {
+          sessionStorage.setItem('cc_verify_email', email.trim());
+        }
         if (setVerificationEmail) {
           setVerificationEmail(email.trim());
         }
@@ -144,12 +149,9 @@ export const SignInScreen: React.FC<SignInScreenProps> = ({
     }
   };
 
-  const [skipOnboarding, setSkipOnboarding] = useState(false);
-
-  const fillCredentials = (userEmail: string, userPass: string, directTrainee = false) => {
+  const fillCredentials = (userEmail: string, userPass: string) => {
     setEmail(userEmail);
     setPassword(userPass);
-    setSkipOnboarding(directTrainee);
     setError(null);
   };
 
@@ -275,41 +277,43 @@ export const SignInScreen: React.FC<SignInScreenProps> = ({
       </div>
 
     
-      {/* Verified Backend Role Pre-fill Helpers */}
-      <div className="mt-8 pt-5 border-t border-slate-200/80 flex flex-col items-center gap-2">
-        <button
-          type="button"
-          onClick={() => fillCredentials('admin@imd.gov.in', 'Admin@Capacity2026!')}
-          className="w-full flex items-center justify-center gap-2 py-2 px-3 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 font-medium text-xs transition-colors cursor-pointer"
-        >
-          <Shield className="w-3.5 h-3.5 text-slate-600" />
-          <span>Fill Admin: admin@imd.gov.in</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => fillCredentials('ravi.menon@imd.gov.in', 'Trainer@Capacity2026!')}
-          className="w-full flex items-center justify-center gap-2 py-2 px-3 rounded-xl border border-blue-200 bg-blue-50/80 hover:bg-blue-100/90 text-blue-900 font-semibold text-xs transition-colors cursor-pointer shadow-2xs"
-        >
-          <CloudSun className="w-3.5 h-3.5 text-blue-600" />
-          <span>Fill Trainer: ravi.menon@imd.gov.in</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => fillCredentials('asha.verma@imd.gov.in', 'Trainee@Capacity2026!', false)}
-          className="w-full flex items-center justify-center gap-2 py-2 px-3 rounded-xl border border-indigo-200 bg-indigo-50/90 hover:bg-indigo-100 text-indigo-900 font-semibold text-xs transition-colors cursor-pointer shadow-2xs"
-        >
-          <span className="w-2 h-2 rounded-full bg-indigo-600" />
-          <span>Fill Trainee: asha.verma@imd.gov.in</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => fillCredentials('asha.verma@imd.gov.in', 'Trainee@Capacity2026!', true)}
-          className="w-full flex items-center justify-center gap-2 py-2 px-3 rounded-xl border border-emerald-200 bg-emerald-50/90 hover:bg-emerald-100 text-emerald-900 font-semibold text-xs transition-colors cursor-pointer shadow-2xs"
-        >
-          <span className="w-2 h-2 rounded-full bg-emerald-600" />
-          <span>Fill Direct Trainee (No Onboarding): asha.verma@imd.gov.in</span>
-        </button>
-      </div>
+      {/* Development-only Role Pre-fill Helpers */}
+      {import.meta.env.DEV && (
+        <div className="mt-8 pt-5 border-t border-slate-200/80 flex flex-col items-center gap-2">
+          <button
+            type="button"
+            onClick={() => fillCredentials('admin@imd.gov.in', 'Admin@Capacity2026!')}
+            className="w-full flex items-center justify-center gap-2 py-2 px-3 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 font-medium text-xs transition-colors cursor-pointer"
+          >
+            <Shield className="w-3.5 h-3.5 text-slate-600" />
+            <span>Fill Admin: admin@imd.gov.in</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => fillCredentials('ravi.menon@imd.gov.in', 'Trainer@Capacity2026!')}
+            className="w-full flex items-center justify-center gap-2 py-2 px-3 rounded-xl border border-blue-200 bg-blue-50/80 hover:bg-blue-100/90 text-blue-900 font-semibold text-xs transition-colors cursor-pointer shadow-2xs"
+          >
+            <CloudSun className="w-3.5 h-3.5 text-blue-600" />
+            <span>Fill Trainer: ravi.menon@imd.gov.in</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => fillCredentials('asha.verma@imd.gov.in', 'Trainee@Capacity2026!')}
+            className="w-full flex items-center justify-center gap-2 py-2 px-3 rounded-xl border border-indigo-200 bg-indigo-50/90 hover:bg-indigo-100 text-indigo-900 font-semibold text-xs transition-colors cursor-pointer shadow-2xs"
+          >
+            <span className="w-2 h-2 rounded-full bg-indigo-600" />
+            <span>Fill Trainee: asha.verma@imd.gov.in</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => fillCredentials('new.trainee@imd.gov.in', 'Trainee@Capacity2026!')}
+            className="w-full flex items-center justify-center gap-2 py-2 px-3 rounded-xl border border-emerald-200 bg-emerald-50/90 hover:bg-emerald-100 text-emerald-900 font-semibold text-xs transition-colors cursor-pointer shadow-2xs"
+          >
+            <span className="w-2 h-2 rounded-full bg-emerald-600" />
+            <span>Fill Trainee Onboarding: new.trainee@imd.gov.in</span>
+          </button>
+        </div>
+      )}
 </div>
   );
 };

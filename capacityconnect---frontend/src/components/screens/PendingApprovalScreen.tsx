@@ -1,5 +1,5 @@
-import React from 'react';
-import { Clock, CheckCircle2, ArrowRight } from 'lucide-react';
+import React, { useState } from 'react';
+import { Clock, CheckCircle2, ArrowRight, Loader2 } from 'lucide-react';
 import { Screen, UserAccount } from '../../types';
 import { authApi } from '../../services/authApi';
 import { traineeApi } from '../../services/traineeApi';
@@ -19,20 +19,36 @@ export const PendingApprovalScreen: React.FC<PendingApprovalScreenProps> = ({
   const name = `${currentUser?.firstName || ''} ${currentUser?.lastName || ''}`.trim() || 'Account holder';
   const role = currentUser?.role || 'trainee';
   const roleDisplay = role ? (role.charAt(0).toUpperCase() + role.slice(1)) : 'Trainee';
+  const [isEntering, setIsEntering] = useState(false);
+  const [isSigningOut, setIsSigningOut] = useState(false);
 
   const submittedDate = currentUser?.submittedDate || '—';
 
   const handleSignOut = async () => {
-    await authApi.logout();
-    showToast('Signed out successfully.');
-    onNavigate('login');
+    if (isSigningOut) return;
+    setIsSigningOut(true);
+    try {
+      await authApi.logout();
+      showToast('Signed out successfully.');
+      onNavigate('login');
+    } finally {
+      setIsSigningOut(false);
+    }
   };
 
   const handleEnterDashboard = async () => {
+    if (isEntering) return;
+    if (role === 'admin') {
+      onNavigate('admin-portal');
+      return;
+    }
     if (role === 'trainer') {
       showToast(`Welcome to Trainer Portal, ${name}!`);
       onNavigate('trainer-portal');
-    } else {
+      return;
+    }
+    setIsEntering(true);
+    try {
       const onboarding = await traineeApi.getOnboardingState();
       if (onboarding.completed) {
         showToast(`Welcome to Trainee Portal, ${name}!`);
@@ -41,6 +57,10 @@ export const PendingApprovalScreen: React.FC<PendingApprovalScreenProps> = ({
         showToast(`Welcome, ${name}! Let's complete your initial profile details.`);
         onNavigate('trainee-setup');
       }
+    } catch (err: any) {
+      showToast(err?.message || 'Unable to verify onboarding status. Please try again.');
+    } finally {
+      setIsEntering(false);
     }
   };
 
@@ -105,20 +125,38 @@ export const PendingApprovalScreen: React.FC<PendingApprovalScreenProps> = ({
         {isApproved ? (
           <button
             type="button"
-            onClick={handleEnterDashboard}
-            className="w-full bg-slate-900 hover:bg-slate-800 active:bg-black text-white py-2.5 rounded-lg font-medium text-sm transition-all shadow-xs cursor-pointer flex items-center justify-center gap-2"
+            disabled={isEntering}
+            onClick={() => void handleEnterDashboard()}
+            className="w-full bg-slate-900 hover:bg-slate-800 active:bg-black disabled:opacity-60 text-white py-2.5 rounded-lg font-medium text-sm transition-all shadow-xs cursor-pointer flex items-center justify-center gap-2"
           >
-            <span>Enter {roleDisplay} Dashboard</span>
-            <ArrowRight className="w-4 h-4" />
+            {isEntering ? (
+              <>
+                <Loader2 className="w-4 h-4 animate-spin" />
+                <span>Entering...</span>
+              </>
+            ) : (
+              <>
+                <span>Enter {roleDisplay} Dashboard</span>
+                <ArrowRight className="w-4 h-4" />
+              </>
+            )}
           </button>
         ) : null}
 
         <button
           type="button"
-          onClick={handleSignOut}
-          className="w-full bg-white hover:bg-slate-50 active:bg-slate-100 text-slate-900 border border-slate-200/90 py-2.5 rounded-lg font-medium text-sm transition-all shadow-xs cursor-pointer"
+          disabled={isSigningOut}
+          onClick={() => void handleSignOut()}
+          className="w-full bg-white hover:bg-slate-50 active:bg-slate-100 disabled:opacity-60 text-slate-900 border border-slate-200/90 py-2.5 rounded-lg font-medium text-sm transition-all shadow-xs cursor-pointer flex items-center justify-center gap-2"
         >
-          Sign out
+          {isSigningOut ? (
+            <>
+              <Loader2 className="w-4 h-4 animate-spin" />
+              <span>Signing out...</span>
+            </>
+          ) : (
+            'Sign out'
+          )}
         </button>
       </div>
     </div>

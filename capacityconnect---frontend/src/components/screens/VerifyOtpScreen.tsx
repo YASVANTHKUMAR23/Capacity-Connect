@@ -6,6 +6,7 @@ import { authApi } from '../../services/authApi';
 interface VerifyOtpScreenProps {
   email: string;
   onNavigate: (screen: Screen) => void;
+  currentUser?: UserAccount | null;
   setCurrentUser: (user: UserAccount | null) => void;
   showToast: (msg: string) => void;
 }
@@ -13,9 +14,13 @@ interface VerifyOtpScreenProps {
 export const VerifyOtpScreen: React.FC<VerifyOtpScreenProps> = ({
   email,
   onNavigate,
+  currentUser,
   setCurrentUser,
   showToast,
 }) => {
+  const [targetEmail, setTargetEmail] = useState(
+    () => email || (typeof window !== 'undefined' ? sessionStorage.getItem('cc_verify_email') || '' : ''),
+  );
   const [digits, setDigits] = useState<string[]>(['', '', '', '', '', '']);
   const [error, setError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
@@ -23,7 +28,16 @@ export const VerifyOtpScreen: React.FC<VerifyOtpScreenProps> = ({
   const [cooldownSeconds, setCooldownSeconds] = useState(60);
   const inputRefs = useRef<(HTMLInputElement | null)[]>([]);
 
-  const displayEmail = email || 'your official email';
+  useEffect(() => {
+    if (email) {
+      setTargetEmail(email);
+      if (typeof window !== 'undefined') {
+        sessionStorage.setItem('cc_verify_email', email);
+      }
+    }
+  }, [email]);
+
+  const displayEmail = targetEmail || 'your official email';
 
   // 60-Second Cooldown Timer
   useEffect(() => {
@@ -86,6 +100,12 @@ export const VerifyOtpScreen: React.FC<VerifyOtpScreenProps> = ({
     e.preventDefault();
     setError(null);
 
+    const cleanEmail = targetEmail.trim();
+    if (!cleanEmail) {
+      setError('Please enter the official email address used during registration');
+      return;
+    }
+
     const otpCode = digits.join('');
     if (otpCode.length !== 6) {
       setError('Please enter all 6 digits of the verification code');
@@ -94,18 +114,20 @@ export const VerifyOtpScreen: React.FC<VerifyOtpScreenProps> = ({
 
     setIsLoading(true);
     try {
-      const res = await authApi.verifyOtp(email, otpCode);
+      const res = await authApi.verifyOtp(cleanEmail, otpCode);
+      if (typeof window !== 'undefined') {
+        sessionStorage.removeItem('cc_verify_email');
+      }
       showToast(res.message || 'Email verified successfully! Awaiting administrator approval.');
 
-      // Update current user account status to verified & pending approval
       setCurrentUser({
-        firstName: 'Officer',
-        lastName: 'IMD',
-        email,
-        organization: 'India Meteorological Department',
-        role: 'trainee',
+        firstName: currentUser?.firstName || 'Officer',
+        lastName: currentUser?.lastName || '',
+        email: cleanEmail,
+        organization: currentUser?.organization || 'India Meteorological Department',
+        role: currentUser?.role || 'trainee',
         status: 'pending',
-        submittedDate: 'Today',
+        submittedDate: currentUser?.submittedDate || 'Today',
       });
 
       onNavigate('pending-approval');
@@ -118,11 +140,16 @@ export const VerifyOtpScreen: React.FC<VerifyOtpScreenProps> = ({
 
   const handleResendOtp = async () => {
     if (cooldownSeconds > 0 || isResending) return;
+    const cleanEmail = targetEmail.trim();
+    if (!cleanEmail) {
+      setError('Please enter your official email address before requesting a new OTP.');
+      return;
+    }
     setIsResending(true);
     setError(null);
 
     try {
-      const res = await authApi.resendOtp(email);
+      const res = await authApi.resendOtp(cleanEmail);
       showToast(res.message || 'New 6-digit OTP sent to your email.');
       setCooldownSeconds(60);
       setDigits(['', '', '', '', '', '']);
@@ -162,6 +189,21 @@ export const VerifyOtpScreen: React.FC<VerifyOtpScreenProps> = ({
 
       {/* OTP Inputs Form */}
       <form onSubmit={handleSubmit} className="space-y-6">
+        {!email && (
+          <div>
+            <label htmlFor="verifyEmailInput" className="block text-xs font-semibold uppercase tracking-wider text-slate-600 mb-1.5">
+              Official Email
+            </label>
+            <input
+              id="verifyEmailInput"
+              type="email"
+              value={targetEmail}
+              onChange={(e) => setTargetEmail(e.target.value)}
+              placeholder="name@imd.gov.in"
+              className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-lg text-slate-900 text-sm focus:outline-hidden focus:ring-2 focus:ring-blue-600/30 focus:border-blue-600"
+            />
+          </div>
+        )}
         <div>
           <label className="block text-xs font-semibold uppercase tracking-wider text-slate-600 mb-2">
             6-Digit Verification Code

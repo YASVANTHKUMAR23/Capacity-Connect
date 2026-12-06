@@ -37,15 +37,16 @@ export const ForgotPasswordScreen: React.FC<ForgotPasswordScreenProps> = ({
     setIsLoading(true);
 
     try {
-      await authApi.forgotPassword(email.trim(), captchaToken);
-      setResetEmail(email.trim());
-      showToast('Reset link dispatched to ' + email.trim());
+      const cleanEmail = email.trim();
+      await authApi.forgotPassword(cleanEmail, captchaToken);
+      if (typeof window !== 'undefined') {
+        sessionStorage.setItem('cc_reset_email', cleanEmail);
+      }
+      setResetEmail(cleanEmail);
+      showToast('If an account exists for ' + cleanEmail + ', a reset link has been dispatched.');
       onNavigate('check-email');
-    } catch {
-      // Always show generic success to prevent email enumeration
-      setResetEmail(email.trim());
-      showToast('Reset link dispatched to ' + email.trim());
-      onNavigate('check-email');
+    } catch (err: any) {
+      setError(err?.message || 'Unable to process reset request. Please try again.');
     } finally {
       setIsLoading(false);
     }
