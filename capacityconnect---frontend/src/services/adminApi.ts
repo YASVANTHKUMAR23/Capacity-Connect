@@ -144,9 +144,25 @@ export const adminApi = {
     return res.data || [];
   },
 
-  async approveUser(userId: string): Promise<any> {
+  async approveUser(userId: string): Promise<{
+    success: boolean;
+    emailSent: boolean;
+    emailDeliveryStatus?: 'SENT' | 'FAILED';
+    message?: string;
+  }> {
     return authFetch(`/admin/users/${userId}/approve`, {
       method: 'PATCH',
+    });
+  },
+
+  async retryApprovalEmail(userId: string): Promise<{
+    success: boolean;
+    emailSent: boolean;
+    emailDeliveryStatus?: 'SENT' | 'FAILED';
+    message?: string;
+  }> {
+    return authFetch(`/admin/users/${userId}/approval-email/retry`, {
+      method: 'POST',
     });
   },
 

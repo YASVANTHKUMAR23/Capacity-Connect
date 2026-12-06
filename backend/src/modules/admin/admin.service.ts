@@ -4,7 +4,7 @@ import { RedisService } from '../redis/redis.service';
 import { EventsService } from '../events/events.service';
 import { AuditService } from '../audit/audit.service';
 import { EmailService } from '../email/email.service';
-import { Role, AccountStatus, CourseStatus, CourseLevel, AnnouncementStatus, CertificateReviewStatus } from '@prisma/client';
+import { Role, AccountStatus, CourseStatus, CourseLevel, AnnouncementStatus, CertificateReviewStatus, EmailDeliveryStatus } from '@prisma/client';
 import { AuditEventType } from '../../common/interfaces/auth.interface';
 
 @Injectable()
@@ -322,6 +322,10 @@ export class AdminService {
     const users = await this.prisma.user.findMany({
       include: {
         profile: { include: { division: true } },
+        emailDeliveries: {
+          where: { eventType: 'USER_APPROVED' },
+          take: 1,
+        },
       },
       orderBy: { createdAt: 'desc' },
     });
@@ -341,12 +345,15 @@ export class AdminService {
       if (u.accountStatus === AccountStatus.REJECTED) statusDisplay = 'Inactive';
       if (u.accountStatus === AccountStatus.SUSPENDED || u.accountStatus === AccountStatus.PENDING_APPROVAL) statusDisplay = 'Pending';
 
+      const approvalDelivery = u.emailDeliveries?.[0];
       return {
         id: u.id,
         name: u.fullName,
         email: u.email,
         role: roleDisplay,
         status: statusDisplay,
+        approvalEmailStatus: approvalDelivery?.status ?? null,
+        approvalEmailError: approvalDelivery?.lastError ?? null,
         joined: new Date(u.createdAt).toLocaleDateString('en-US', { month: 'short', year: 'numeric' }),
         initials,
         avatarBg,
@@ -354,13 +361,84 @@ export class AdminService {
     });
   }
 
+  private async dispatchApprovalEmail(user: { id: string; email: string; fullName: string; role: Role }) {
+    const result =
+      user.role === Role.TRAINER
+        ? await this.emailService.sendTrainerApprovalEmail(user.email, user.fullName)
+        : await this.emailService.sendTraineeApprovalEmail(user.email, user.fullName);
+
+    if (result.sent) {
+      await this.prisma.emailDelivery.update({
+        where: { userId_eventType: { userId: user.id, eventType: 'USER_APPROVED' } },
+        data: {
+          status: EmailDeliveryStatus.SENT,
+          sentAt: new Date(),
+          lastError: null,
+        },
+      });
+      return {
+        emailSent: true,
+        emailDeliveryStatus: EmailDeliveryStatus.SENT,
+        message: 'User approved and notification email sent.',
+      };
+    }
+
+    const errorMessage = result.error || 'Failed to send approval email';
+    await this.prisma.emailDelivery.update({
+      where: { userId_eventType: { userId: user.id, eventType: 'USER_APPROVED' } },
+      data: {
+        status: EmailDeliveryStatus.FAILED,
+        lastError: errorMessage,
+      },
+    });
+    return {
+      emailSent: false,
+      emailDeliveryStatus: EmailDeliveryStatus.FAILED,
+      message: `User approved, but approval email could not be sent: ${errorMessage}`,
+    };
+  }
+
   async approveUser(adminId: string, userId: string) {
     const user = await this.prisma.user.findUnique({ where: { id: userId } });
     if (!user) throw new NotFoundException('User not found');
 
-    const updated = await this.prisma.user.update({
-      where: { id: userId },
-      data: { accountStatus: AccountStatus.ACTIVE },
+    if (user.accountStatus !== AccountStatus.PENDING_APPROVAL) {
+      throw new BadRequestException('Only users with PENDING_APPROVAL status can be approved');
+    }
+    if (!user.emailVerifiedAt) {
+      throw new BadRequestException('User email must be verified before approval');
+    }
+    if (user.role !== Role.TRAINER && user.role !== Role.TRAINEE) {
+      throw new BadRequestException('Only TRAINER and TRAINEE roles are supported for approval');
+    }
+
+    const updated = await this.prisma.$transaction(async (tx) => {
+      const claim = await tx.user.updateMany({
+        where: { id: userId, accountStatus: AccountStatus.PENDING_APPROVAL },
+        data: { accountStatus: AccountStatus.ACTIVE },
+      });
+      if (claim.count === 0) {
+        throw new BadRequestException('User is no longer pending approval');
+      }
+
+      const updatedUser = await tx.user.findUniqueOrThrow({ where: { id: userId } });
+
+      await tx.emailDelivery.upsert({
+        where: { userId_eventType: { userId, eventType: 'USER_APPROVED' } },
+        create: {
+          userId,
+          eventType: 'USER_APPROVED',
+          status: EmailDeliveryStatus.PROCESSING,
+          attemptCount: 1,
+        },
+        update: {
+          status: EmailDeliveryStatus.PROCESSING,
+          attemptCount: { increment: 1 },
+          lastError: null,
+        },
+      });
+
+      return updatedUser;
     });
 
     await this.auditService.logEvent({
@@ -369,7 +447,87 @@ export class AdminService {
       metadata: { action: 'USER_APPROVED', targetUserId: userId, targetEmail: user.email },
     });
 
-    return { success: true, user: updated };
+    const emailResult = await this.dispatchApprovalEmail(updated);
+
+    return {
+      success: true,
+      user: updated,
+      ...emailResult,
+    };
+  }
+
+  async retryApprovalEmail(adminId: string, userId: string) {
+    const user = await this.prisma.user.findUnique({ where: { id: userId } });
+    if (!user) throw new NotFoundException('User not found');
+
+    if (user.accountStatus !== AccountStatus.ACTIVE) {
+      throw new BadRequestException('Approval email can only be retried for ACTIVE users');
+    }
+    if (!user.emailVerifiedAt) {
+      throw new BadRequestException('User email is not verified');
+    }
+    if (user.role !== Role.TRAINER && user.role !== Role.TRAINEE) {
+      throw new BadRequestException('Only TRAINER and TRAINEE roles are supported');
+    }
+
+    const staleThreshold = new Date(Date.now() - 5 * 60 * 1000);
+    const existing = await this.prisma.emailDelivery.findUnique({
+      where: { userId_eventType: { userId, eventType: 'USER_APPROVED' } },
+    });
+
+    if (existing?.status === EmailDeliveryStatus.SENT) {
+      return {
+        success: true,
+        emailSent: true,
+        emailDeliveryStatus: EmailDeliveryStatus.SENT,
+        message: 'Approval email was already delivered.',
+      };
+    }
+
+    if (!existing) {
+      await this.prisma.emailDelivery.create({
+        data: {
+          userId,
+          eventType: 'USER_APPROVED',
+          status: EmailDeliveryStatus.PROCESSING,
+          attemptCount: 1,
+        },
+      });
+    } else {
+      const claimed = await this.prisma.emailDelivery.updateMany({
+        where: {
+          userId,
+          eventType: 'USER_APPROVED',
+          OR: [
+            { status: EmailDeliveryStatus.FAILED },
+            { status: EmailDeliveryStatus.PENDING },
+            { status: EmailDeliveryStatus.PROCESSING, updatedAt: { lt: staleThreshold } },
+          ],
+        },
+        data: {
+          status: EmailDeliveryStatus.PROCESSING,
+          attemptCount: { increment: 1 },
+          lastError: null,
+        },
+      });
+
+      if (claimed.count === 0) {
+        throw new BadRequestException('Approval email delivery is already in progress');
+      }
+    }
+
+    await this.auditService.logEvent({
+      userId: adminId,
+      eventType: AuditEventType.SESSION_REVOCATION,
+      metadata: { action: 'USER_APPROVAL_EMAIL_RETRY', targetUserId: userId, targetEmail: user.email },
+    });
+
+    const emailResult = await this.dispatchApprovalEmail(user);
+
+    return {
+      success: true,
+      ...emailResult,
+    };
   }
 
   async rejectUser(adminId: string, userId: string, reason?: string) {

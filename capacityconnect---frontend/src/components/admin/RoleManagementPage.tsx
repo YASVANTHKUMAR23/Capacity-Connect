@@ -33,7 +33,7 @@ interface RoleManagementPageProps {
 }
 
 export const RoleManagementPage: React.FC<RoleManagementPageProps> = ({ showToast }) => {
-  const { pendingApprovals, approveUser, rejectUser, rejectedRecords, userDirectory, updateUserRole, isLoading } =
+  const { pendingApprovals, approveUser, retryApprovalEmail, rejectUser, rejectedRecords, userDirectory, updateUserRole, isLoading } =
     useAdminData();
   const { isRowProcessing, executeRowAction } = useRowActionLoading();
 
@@ -58,13 +58,36 @@ export const RoleManagementPage: React.FC<RoleManagementPageProps> = ({ showToas
 
   const confirmApprove = async (p: PendingApprovalItem) => {
     try {
+      let result: { emailSent: boolean; message?: string } | undefined;
       await executeRowAction(p.id, 'approve', async () => {
-        await approveUser(p.id);
+        result = await approveUser(p.id);
       });
-      showToast(`Approved ${p.name} as ${p.roleRequested}. Portal access granted.`);
+      if (result?.emailSent) {
+        showToast(`Approved ${p.name} as ${p.roleRequested}. Portal access granted and notification email sent.`);
+      } else {
+        showToast(
+          `Approved ${p.name} as ${p.roleRequested}, but the approval email failed to send. You can retry from the User Directory.`,
+        );
+      }
       setSelectedApprovalUser(null);
     } catch {
       showToast(`Failed to approve ${p.name}.`);
+    }
+  };
+
+  const handleRetryApprovalEmail = async (userId: string, name: string) => {
+    try {
+      let result: { emailSent: boolean; message?: string } | undefined;
+      await executeRowAction(userId, 'retry-email', async () => {
+        result = await retryApprovalEmail(userId);
+      });
+      if (result?.emailSent) {
+        showToast(`Approval email sent to ${name}.`);
+      } else {
+        showToast(`Failed to send approval email to ${name}: ${result?.message || 'SMTP error'}`);
+      }
+    } catch {
+      showToast(`Failed to retry approval email for ${name}.`);
     }
   };
 
@@ -379,6 +402,20 @@ export const RoleManagementPage: React.FC<RoleManagementPageProps> = ({ showToas
                         </button>
                       );
                     })()}
+                    {u.approvalEmailStatus === 'FAILED' && (
+                      <button
+                        type="button"
+                        disabled={isRowProcessing(u.id, 'retry-email')}
+                        onClick={() => handleRetryApprovalEmail(u.id, u.name)}
+                        title={u.approvalEmailError || 'Retry sending approval email'}
+                        className="ml-2 inline-flex items-center gap-1.5 px-3 py-1.5 border border-amber-200 bg-amber-50 hover:bg-amber-100 disabled:opacity-50 disabled:cursor-wait text-amber-800 rounded-xl text-xs font-semibold transition-all cursor-pointer"
+                      >
+                        {isRowProcessing(u.id, 'retry-email') && (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin text-amber-700" />
+                        )}
+                        <span>{isRowProcessing(u.id, 'retry-email') ? 'Retrying...' : 'Retry Email'}</span>
+                      </button>
+                    )}
                   </td>
                 </tr>
               ))}
@@ -552,11 +589,12 @@ export const RoleManagementPage: React.FC<RoleManagementPageProps> = ({ showToas
                 </button>
                 <button
                   type="button"
+                  disabled={isRowProcessing(selectedApprovalUser.id, 'approve')}
                   onClick={() => confirmApprove(selectedApprovalUser)}
-                  className="flex-1 sm:flex-initial flex items-center justify-center gap-1.5 px-3.5 py-2 sm:px-4 sm:py-2 bg-blue-600 hover:bg-blue-700 text-white font-semibold rounded-xl text-xs transition-colors cursor-pointer shadow-xs"
+                  className="flex-1 sm:flex-initial flex items-center justify-center gap-1.5 px-3.5 py-2 sm:px-4 sm:py-2 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed text-white font-semibold rounded-xl text-xs transition-colors cursor-pointer shadow-xs"
                 >
                   <Check className="w-3.5 h-3.5" />
-                  <span>Update & Approve</span>
+                  <span>{isRowProcessing(selectedApprovalUser.id, 'approve') ? 'Approving...' : 'Update & Approve'}</span>
                 </button>
               </div>
             </div>

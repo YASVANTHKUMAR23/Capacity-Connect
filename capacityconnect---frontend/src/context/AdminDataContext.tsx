@@ -24,7 +24,8 @@ interface AdminDataContextType {
   pinnedAnnouncement: AnnouncementItem | undefined;
 
   pendingApprovals: PendingApprovalItem[];
-  approveUser: (id: string) => Promise<void>;
+  approveUser: (id: string) => Promise<{ emailSent: boolean; message?: string }>;
+  retryApprovalEmail: (id: string) => Promise<{ emailSent: boolean; message?: string }>;
   rejectUser: (id: string, reason?: string) => Promise<void>;
   rejectedRecords: RejectedUserRecord[];
 
@@ -313,7 +314,7 @@ export const AdminDataProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const approveUser = async (id: string) => {
     try {
       const approved = pendingApprovals.find((p) => p.id === id);
-      await adminApi.approveUser(id);
+      const res = await adminApi.approveUser(id);
       setPendingApprovals((prev) => prev.filter((p) => p.id !== id));
       if (approved) {
         setUserDirectory((prev) => [
@@ -323,6 +324,8 @@ export const AdminDataProvider: React.FC<{ children: React.ReactNode }> = ({ chi
             email: approved.email,
             role: approved.roleRequested,
             status: 'Active',
+            approvalEmailStatus: res.emailSent ? 'SENT' : 'FAILED',
+            approvalEmailError: res.emailSent ? null : res.message || 'Email delivery failed',
             joined: 'Just now',
             division: approved.division,
           },
@@ -331,6 +334,27 @@ export const AdminDataProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       }
     } catch (err) {
       console.error('Failed to approve user:', err);
+      throw err;
+    }
+  };
+
+  const retryApprovalEmail = async (id: string) => {
+    try {
+      const res = await adminApi.retryApprovalEmail(id);
+      setUserDirectory((prev) =>
+        prev.map((u) =>
+          u.id === id
+            ? {
+                ...u,
+                approvalEmailStatus: res.emailSent ? 'SENT' : 'FAILED',
+                approvalEmailError: res.emailSent ? null : res.message || 'Email delivery failed',
+              }
+            : u,
+        ),
+      );
+      return { emailSent: Boolean(res?.emailSent), message: res?.message };
+    } catch (err) {
+      console.error('Failed to retry approval email:', err);
       throw err;
     }
   };
@@ -516,6 +540,7 @@ export const AdminDataProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
         pendingApprovals,
         approveUser,
+        retryApprovalEmail,
         rejectUser,
         rejectedRecords,
 

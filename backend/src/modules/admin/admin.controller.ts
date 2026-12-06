@@ -138,6 +138,11 @@ export class AdminController {
     return await this.adminService.approveUser(adminId, id);
   }
 
+  @Post('users/:id/approval-email/retry')
+  async retryApprovalEmail(@CurrentUser('userId') adminId: string, @Param('id') id: string) {
+    return await this.adminService.retryApprovalEmail(adminId, id);
+  }
+
   @Patch('users/:id/reject')
   async rejectUser(
     @CurrentUser('userId') adminId: string,

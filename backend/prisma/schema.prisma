@@ -171,6 +171,7 @@ model User {
   issuedCertificates     Certificate[]           @relation("TraineeCertificates")
   authoredAnnouncements  Announcement[]          @relation("AnnouncementAuthor")
   uploadedMaterials      LearningMaterial[]      @relation("MaterialUploader")
+  emailDeliveries        EmailDelivery[]
 
   @@index([email])
   @@index([role])
@@ -1047,4 +1048,29 @@ model ContentTranslation {
   @@unique([entityType, entityId, locale, field])
   @@index([entityType, locale, entityId])
   @@map("content_translations")
+}
+
+enum EmailDeliveryStatus {
+  PENDING
+  PROCESSING
+  SENT
+  FAILED
+}
+
+model EmailDelivery {
+  id           String              @id @default(uuid()) @db.Uuid
+  userId       String              @db.Uuid
+  eventType    String
+  status       EmailDeliveryStatus @default(PENDING)
+  attemptCount Int                 @default(0)
+  lastError    String?
+  sentAt       DateTime?           @db.Timestamptz(6)
+  createdAt    DateTime            @default(now()) @db.Timestamptz(6)
+  updatedAt    DateTime            @updatedAt @db.Timestamptz(6)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, eventType])
+  @@index([status, updatedAt])
+  @@map("email_deliveries")
 }
