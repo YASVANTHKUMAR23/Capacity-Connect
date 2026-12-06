@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { Footer } from '../Footer';
 import { traineeApi, OnboardingDiagnostic } from '../../services/traineeApi';
+import { DigiLockerStepPanel } from './DigiLockerStepPanel';
 
 interface TraineeSetupModalProps {
   onComplete: () => void;
@@ -649,6 +650,13 @@ export const TraineeSetupModal: React.FC<TraineeSetupModalProps> = ({
                 ))}
               </div>
 
+              {/* DigiLocker OIDC & Certificate Verification */}
+              <DigiLockerStepPanel
+                latestEvidenceId={uploadedEvidence[0]?.id}
+                showToast={showToast}
+                onVerificationUpdated={() => void refreshTraineeData()}
+              />
+
               {/* Navigation buttons */}
               <div className="flex items-center gap-3">
                 <button
@@ -753,6 +761,13 @@ export const TraineeSetupModal: React.FC<TraineeSetupModalProps> = ({
                   </div>
                 </> : <p className="text-sm text-amber-700">Assessment questions are loading. Please try again.</p>}
               </div>
+
+              {/* DigiLocker OIDC & Certificate Verification */}
+              <DigiLockerStepPanel
+                latestEvidenceId={uploadedEvidence[0]?.id}
+                showToast={showToast}
+                onVerificationUpdated={() => void refreshTraineeData()}
+              />
 
               {/* Navigation buttons */}
               <div className="flex items-center gap-3">

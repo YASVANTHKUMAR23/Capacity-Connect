@@ -19,6 +19,7 @@ import { AdminModule } from './modules/admin/admin.module';
 import { AdminAiModule } from './modules/admin-ai/admin-ai.module';
 import { TrainerModule } from './modules/trainer/trainer.module';
 import { TraineeModule } from './modules/trainee/trainee.module';
+import { DigiLockerModule } from './modules/digilocker/digilocker.module';
 import { GlobalExceptionFilter } from './common/filters/global-exception.filter';
 import { HttpLoggerMiddleware } from './common/middleware/http-logger.middleware';
 
@@ -49,6 +50,7 @@ import { HttpLoggerMiddleware } from './common/middleware/http-logger.middleware
     AdminAiModule,
     TrainerModule,
     TraineeModule,
+    DigiLockerModule,
   ],
   providers: [
     {

@@ -188,6 +188,16 @@ export class R2StorageService {
     return fs.createReadStream(fullPath);
   }
 
+  async getObjectBuffer(key: string): Promise<Buffer | null> {
+    const stream = await this.getObjectStream(key);
+    if (!stream) return null;
+    const chunks: Buffer[] = [];
+    for await (const chunk of stream) {
+      chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+    }
+    return Buffer.concat(chunks);
+  }
+
   async deleteObject(key: string): Promise<void> {
     if (this.s3 && this.isR2Configured) {
       await this.s3.send(new DeleteObjectCommand({ Bucket: this.bucket, Key: key })).catch(() => {});

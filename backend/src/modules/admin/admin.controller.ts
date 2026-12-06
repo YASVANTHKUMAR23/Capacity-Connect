@@ -123,6 +123,14 @@ export class AdminController {
     return { success: true, data: await this.adminService.getPendingApprovals() };
   }
 
+  @Get('users/:id/verification-summary')
+  async getUserVerificationSummary(@Param('id') id: string) {
+    return {
+      success: true,
+      data: await this.adminService.getUserVerificationSummary(id),
+    };
+  }
+
   @Get('users/rejected')
   async getRejectedUsers() {
     return { success: true, data: await this.adminService.getRejectedUsers() };

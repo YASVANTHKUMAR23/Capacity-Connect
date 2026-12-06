@@ -173,6 +173,13 @@ model User {
   uploadedMaterials      LearningMaterial[]      @relation("MaterialUploader")
   emailDeliveries        EmailDelivery[]
 
+  // DigiLocker Integration Relations
+  digiLockerConnection     DigiLockerConnection?
+  digiLockerTransactions   DigiLockerAuthTransaction[]
+  digiLockerDocuments      DigiLockerDocument[]
+  verificationReports      CertificateVerificationReport[]
+  digiLockerAuditEvents    DigiLockerAuditEvent[]
+
   @@index([email])
   @@index([role])
   @@index([accountStatus])
@@ -377,7 +384,8 @@ model ProfileEvidence {
   verificationStatus CertificateReviewStatus @default(PENDING)
   createdAt          DateTime                @default(now()) @db.Timestamptz(6)
 
-  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user                User                            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  verificationReports CertificateVerificationReport[]
 
   @@index([userId])
   @@map("profile_evidence")
@@ -1073,4 +1081,187 @@ model EmailDelivery {
   @@unique([userId, eventType])
   @@index([status, updatedAt])
   @@map("email_deliveries")
+}
+
+// ----------------------------------------------------
+// MODULE L: MOCK DIGILOCKER OIDC & VERIFICATION ENGINE
+// ----------------------------------------------------
+
+enum DigiLockerConnectionStatus {
+  NOT_CONNECTED
+  CONNECTING
+  AUTHENTICATION_REQUIRED
+  CONSENT_PENDING
+  CONNECTED
+  CONSENT_REVOKED
+  DISCONNECTED
+  ERROR
+}
+
+enum DigiLockerVerificationStatus {
+  PENDING
+  PROCESSING
+  VERIFIED_EXACT_MATCH
+  VERIFIED_FIELDS_MATCH_DIFFERENT_PDF
+  MISMATCH_DETECTED
+  IDENTITY_MISMATCH
+  CERTIFICATE_NUMBER_MISMATCH
+  CERTIFICATE_REVOKED
+  ISSUER_RECORD_MISSING
+  PARSE_ERROR
+  PROVIDER_ERROR
+}
+
+enum VerificationFieldStatus {
+  MATCHED
+  MISMATCHED
+  MISSING
+}
+
+model DigiLockerAuthTransaction {
+  id                    String    @id @default(uuid()) @db.Uuid
+  userId                String    @db.Uuid
+  stateHash             String    @unique
+  nonce                 String
+  codeVerifierEncrypted String
+  redirectUri           String
+  scopes                String
+  expiresAt             DateTime  @db.Timestamptz(6)
+  usedAt                DateTime? @db.Timestamptz(6)
+  createdAt             DateTime  @default(now()) @db.Timestamptz(6)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+  @@index([expiresAt])
+  @@map("digilocker_auth_transactions")
+}
+
+model DigiLockerConnection {
+  id                    String                     @id @default(uuid()) @db.Uuid
+  userId                String                     @unique @db.Uuid
+  status                DigiLockerConnectionStatus @default(NOT_CONNECTED)
+  providerSubject       String?
+  providerName          String?
+  providerEmail         String?
+  grantedScopes         String?
+  consentStatus         String                     @default("NONE")
+  accessTokenEncrypted  String?
+  refreshTokenEncrypted String?
+  idTokenClaims         Json?
+  tokenExpiresAt        DateTime?                  @db.Timestamptz(6)
+  lastError             String?
+  connectedAt           DateTime?                  @db.Timestamptz(6)
+  revokedAt             DateTime?                  @db.Timestamptz(6)
+  createdAt             DateTime                   @default(now()) @db.Timestamptz(6)
+  updatedAt             DateTime                   @updatedAt @db.Timestamptz(6)
+
+  user      User                 @relation(fields: [userId], references: [id], onDelete: Cascade)
+  documents DigiLockerDocument[]
+
+  @@index([status])
+  @@map("digilocker_connections")
+}
+
+model DigiLockerDocument {
+  id               String    @id @default(uuid()) @db.Uuid
+  userId           String    @db.Uuid
+  connectionId     String    @db.Uuid
+  providerUri      String
+  certificateId    String?
+  name             String
+  doctype          String
+  description      String?
+  issuerId         String
+  issuerName       String
+  issueDate        String?
+  providerStatus   String?
+  mimeTypes        String[]  @default([])
+  fileSize         String?
+  isSelected       Boolean   @default(false)
+  pdfStorageKey    String?
+  pdfSha256        String?
+  xmlContent       String?
+  xmlParsedData    Json?
+  pdfExtractedText String?
+  retrievedAt      DateTime? @db.Timestamptz(6)
+  createdAt        DateTime  @default(now()) @db.Timestamptz(6)
+  updatedAt        DateTime  @updatedAt @db.Timestamptz(6)
+
+  user                User                            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  connection          DigiLockerConnection            @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+  verificationReports CertificateVerificationReport[]
+
+  @@unique([userId, providerUri])
+  @@index([userId, isSelected])
+  @@map("digilocker_documents")
+}
+
+model CertificateVerificationReport {
+  id                    String                       @id @default(uuid()) @db.Uuid
+  userId                String                       @db.Uuid
+  evidenceId            String?                      @db.Uuid
+  digiLockerDocumentId  String?                      @db.Uuid
+  status                DigiLockerVerificationStatus @default(PENDING)
+  summary               String
+  uploadedFileName      String?
+  uploadedFileSha256    String?
+  digiLockerUri         String?
+  certificateNumber     String?
+  issuerId              String?
+  issuerName            String?
+  issuerRecordPresent   Boolean                      @default(false)
+  issuerRecordStatus    String?
+  revocationStatus      String?
+  pdfBytesMatch         Boolean?
+  academicFieldsMatch   Boolean?
+  matchedFieldsCount    Int                          @default(0)
+  mismatchedFieldsCount Int                          @default(0)
+  missingFieldsCount    Int                          @default(0)
+  evidenceRefs          Json?
+  errorDetails          String?
+  verifiedAt            DateTime                     @default(now()) @db.Timestamptz(6)
+  createdAt             DateTime                     @default(now()) @db.Timestamptz(6)
+  updatedAt             DateTime                     @updatedAt @db.Timestamptz(6)
+
+  user               User                      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  evidence           ProfileEvidence?          @relation(fields: [evidenceId], references: [id], onDelete: SetNull)
+  digiLockerDocument DigiLockerDocument?       @relation(fields: [digiLockerDocumentId], references: [id], onDelete: SetNull)
+  fieldResults       VerificationFieldResult[]
+
+  @@index([userId, verifiedAt(sort: Desc)])
+  @@index([status])
+  @@map("certificate_verification_reports")
+}
+
+model VerificationFieldResult {
+  id                 String                  @id @default(uuid()) @db.Uuid
+  reportId           String                  @db.Uuid
+  fieldName          String
+  fieldLabel         String
+  uploadedValue      String?
+  digiLockerPdfValue String?
+  digiLockerXmlValue String?
+  issuerRecordValue  String?
+  status             VerificationFieldStatus
+  notes              String?
+
+  report CertificateVerificationReport @relation(fields: [reportId], references: [id], onDelete: Cascade)
+
+  @@index([reportId])
+  @@map("verification_field_results")
+}
+
+model DigiLockerAuditEvent {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @db.Uuid
+  action    String
+  status    String
+  details   Json?
+  createdAt DateTime @default(now()) @db.Timestamptz(6)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt(sort: Desc)])
+  @@map("digilocker_audit_events")
 }

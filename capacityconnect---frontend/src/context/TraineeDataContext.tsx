@@ -374,8 +374,12 @@ export const TraineeDataProvider: React.FC<{ children: React.ReactNode }> = ({ c
         ev.type?.startsWith('notification.') ||
         ev.type?.startsWith('assessment.') ||
         ev.type?.startsWith('certificate.') ||
-        ev.type?.startsWith('evidence.')
+        ev.type?.startsWith('evidence.') ||
+        ev.type?.startsWith('digilocker.')
       ) {
+        if (ev.type?.startsWith('digilocker.') && typeof window !== 'undefined') {
+          window.dispatchEvent(new CustomEvent('cc_digilocker_updated', { detail: ev }));
+        }
         void refreshTraineeData();
       }
     });

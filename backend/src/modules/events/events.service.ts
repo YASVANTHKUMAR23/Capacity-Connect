@@ -26,7 +26,11 @@ export type DomainEventType =
   | 'announcement.published'
   | 'notification.created'
   | 'user.statusUpdated'
-  | 'certificate.issued';
+  | 'certificate.issued'
+  | 'digilocker.connected'
+  | 'digilocker.disconnected'
+  | 'digilocker.verified'
+  | 'digilocker.revoked';
 
 export interface DomainEventPayload {
   type: DomainEventType;

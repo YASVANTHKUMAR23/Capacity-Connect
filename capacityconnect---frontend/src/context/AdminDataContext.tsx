@@ -520,7 +520,15 @@ export const AdminDataProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
   useEffect(() => {
     const unsub = subscribeToRealtimeEvents((ev) => {
-      if (ev.type?.startsWith('course.') || ev.type?.startsWith('announcement.') || ev.type?.startsWith('material.')) {
+      if (
+        ev.type?.startsWith('course.') ||
+        ev.type?.startsWith('announcement.') ||
+        ev.type?.startsWith('material.') ||
+        ev.type?.startsWith('digilocker.')
+      ) {
+        if (ev.type?.startsWith('digilocker.') && typeof window !== 'undefined') {
+          window.dispatchEvent(new CustomEvent('cc_digilocker_updated', { detail: ev }));
+        }
         void refreshAllData();
       }
     });

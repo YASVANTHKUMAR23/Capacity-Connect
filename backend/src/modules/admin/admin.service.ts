@@ -275,6 +275,26 @@ export class AdminService {
       where: { accountStatus: AccountStatus.PENDING_APPROVAL },
       include: {
         profile: { include: { division: true } },
+        digiLockerConnection: {
+          select: {
+            status: true,
+            consentStatus: true,
+            providerName: true,
+            connectedAt: true,
+          },
+        },
+        verificationReports: {
+          orderBy: { verifiedAt: 'desc' },
+          take: 1,
+          select: {
+            id: true,
+            status: true,
+            summary: true,
+            issuerRecordPresent: true,
+            revocationStatus: true,
+            verifiedAt: true,
+          },
+        },
       },
       orderBy: { createdAt: 'desc' },
     });
@@ -284,6 +304,7 @@ export class AdminService {
       const initials = (parts[0]?.[0] || 'U') + (parts[1]?.[0] || '');
       const colors = ['bg-rose-100 text-rose-800', 'bg-purple-100 text-purple-800', 'bg-amber-100 text-amber-800', 'bg-orange-100 text-orange-800'];
       const avatarBg = colors[Math.abs(u.id.charCodeAt(0)) % colors.length];
+      const latestReport = u.verificationReports?.[0] || null;
 
       return {
         id: u.id,
@@ -294,8 +315,94 @@ export class AdminService {
         submitted: 'Pending review',
         initials,
         avatarBg,
+        digiLockerStatus: u.digiLockerConnection?.status || 'NOT_CONNECTED',
+        verificationStatus: latestReport?.status || null,
+        latestVerificationReportId: latestReport?.id || null,
       };
     });
+  }
+
+  async getUserVerificationSummary(userId: string) {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      include: {
+        profile: { include: { division: true } },
+        evidences: { orderBy: { createdAt: 'desc' } },
+        digiLockerConnection: {
+          select: {
+            id: true,
+            status: true,
+            providerSubject: true,
+            providerName: true,
+            providerEmail: true,
+            grantedScopes: true,
+            consentStatus: true,
+            connectedAt: true,
+            revokedAt: true,
+            lastError: true,
+          },
+        },
+        digiLockerDocuments: {
+          orderBy: [{ isSelected: 'desc' }, { createdAt: 'desc' }],
+          select: {
+            id: true,
+            providerUri: true,
+            certificateId: true,
+            name: true,
+            doctype: true,
+            issuerId: true,
+            issuerName: true,
+            issueDate: true,
+            providerStatus: true,
+            isSelected: true,
+            pdfStorageKey: true,
+            xmlContent: true,
+            retrievedAt: true,
+          },
+        },
+        verificationReports: {
+          orderBy: { verifiedAt: 'desc' },
+          take: 5,
+          include: { fieldResults: true },
+        },
+      },
+    });
+
+    if (!user) {
+      throw new NotFoundException('User not found');
+    }
+
+    return {
+      userId: user.id,
+      fullName: user.fullName,
+      email: user.email,
+      evidences: user.evidences.map((e) => ({
+        id: e.id,
+        fileName: e.fileName,
+        provider: e.provider,
+        year: e.year,
+        verificationStatus: e.verificationStatus,
+        createdAt: e.createdAt.toISOString(),
+      })),
+      digiLockerConnection: user.digiLockerConnection || null,
+      digiLockerDocuments: user.digiLockerDocuments.map((d) => ({
+        id: d.id,
+        providerUri: d.providerUri,
+        certificateId: d.certificateId,
+        name: d.name,
+        doctype: d.doctype,
+        issuerId: d.issuerId,
+        issuerName: d.issuerName,
+        issueDate: d.issueDate,
+        providerStatus: d.providerStatus,
+        isSelected: d.isSelected,
+        hasPdf: Boolean(d.pdfStorageKey),
+        hasXml: Boolean(d.xmlContent),
+        retrievedAt: d.retrievedAt?.toISOString() || null,
+      })),
+      latestReport: user.verificationReports[0] || null,
+      reports: user.verificationReports,
+    };
   }
 
   async getRejectedUsers() {

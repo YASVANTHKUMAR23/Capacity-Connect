@@ -40,4 +40,21 @@ export const configuration = () => ({
   cookie: {
     domain: process.env.COOKIE_DOMAIN || undefined,
   },
+  frontendUrl: process.env.FRONTEND_URL || 'http://localhost:5173',
+  digilocker: {
+    baseUrl: (process.env.MOCK_DIGILOCKER_BASE_URL || 'http://localhost:3001').replace(/\/+$/, ''),
+    discoveryUrl:
+      process.env.MOCK_DIGILOCKER_DISCOVERY_URL ||
+      `${(process.env.MOCK_DIGILOCKER_BASE_URL || 'http://localhost:3001').replace(/\/+$/, '')}/oidc/.well-known/openid-configuration`,
+    clientId: process.env.MOCK_DIGILOCKER_CLIENT_ID || 'capacity-connect',
+    clientSecret: process.env.MOCK_DIGILOCKER_CLIENT_SECRET || undefined,
+    redirectUri:
+      process.env.MOCK_DIGILOCKER_REDIRECT_URI ||
+      `http://localhost:${parseInt(process.env.PORT, 10) || 3000}/api/v1/integrations/digilocker/callback`,
+    scopes:
+      process.env.MOCK_DIGILOCKER_SCOPES ||
+      'openid profile email documents:issued:read',
+    pkceMethod: process.env.MOCK_DIGILOCKER_PKCE_METHOD || 'S256',
+    tokenEncryptionKey: process.env.DIGILOCKER_TOKEN_ENCRYPTION_KEY || '',
+  },
 });
