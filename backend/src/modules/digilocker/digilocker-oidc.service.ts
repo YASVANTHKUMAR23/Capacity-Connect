@@ -110,11 +110,12 @@ export class DigiLockerOidcService {
       return this.cachedDiscovery.metadata;
     }
 
-    const { discoveryUrl } = this.getConfig();
+    const { baseUrl, discoveryUrl } = this.getConfig();
     let res: Response;
     try {
       res = await fetch(discoveryUrl, {
         headers: { Accept: 'application/json' },
+        signal: AbortSignal.timeout(10_000),
       });
     } catch (err: any) {
       this.logger.error(`Failed to reach DigiLocker discovery endpoint: ${err?.message}`);
@@ -129,15 +130,41 @@ export class DigiLockerOidcService {
       );
     }
 
-    const metadata = (await res.json()) as OidcDiscoveryMetadata;
+    let metadata: OidcDiscoveryMetadata;
+    try {
+      metadata = (await res.json()) as OidcDiscoveryMetadata;
+    } catch {
+      throw new BadRequestException(
+        'Mock DigiLocker discovery returned invalid JSON metadata.',
+      );
+    }
+
     if (
-      !metadata.issuer ||
+      !metadata?.issuer ||
       !metadata.authorization_endpoint ||
       !metadata.token_endpoint ||
       !metadata.jwks_uri
     ) {
       throw new BadRequestException(
         'Mock DigiLocker discovery metadata is missing required OIDC endpoints.',
+      );
+    }
+
+    const discoveredIssuer = metadata.issuer.replace(/\/+$/, '');
+    const expectedIssuer = baseUrl.replace(/\/+$/, '');
+    if (discoveredIssuer !== expectedIssuer) {
+      throw new BadRequestException(
+        `Discovered OIDC issuer '${discoveredIssuer}' does not match configured Mock DigiLocker URL '${expectedIssuer}'.`,
+      );
+    }
+
+    const expectedOrigin = new URL(expectedIssuer).origin;
+    if (
+      new URL(metadata.authorization_endpoint).origin !== expectedOrigin ||
+      new URL(metadata.token_endpoint).origin !== expectedOrigin
+    ) {
+      throw new BadRequestException(
+        'Discovered authorization or token endpoint does not match expected Mock DigiLocker origin.',
       );
     }
 
@@ -391,6 +418,7 @@ export class DigiLockerOidcService {
           Accept: 'application/json',
         },
         body: form.toString(),
+        signal: AbortSignal.timeout(10_000),
       });
 
       const tokenJson = (await tokenRes.json().catch(() => ({}))) as Record<
@@ -558,6 +586,7 @@ export class DigiLockerOidcService {
         Authorization: `Bearer ${accessToken}`,
         Accept: 'application/json',
       },
+      signal: AbortSignal.timeout(10_000),
     });
 
     if (res.status === 401 || res.status === 403) {
@@ -684,6 +713,7 @@ export class DigiLockerOidcService {
           method: 'POST',
           headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
           body: form.toString(),
+          signal: AbortSignal.timeout(10_000),
         });
         if (res.ok) {
           const json = (await res.json()) as Record<string, any>;
@@ -757,6 +787,7 @@ export class DigiLockerOidcService {
             method: 'POST',
             headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
             body: form.toString(),
+            signal: AbortSignal.timeout(10_000),
           }).catch(() => undefined);
         }
       }

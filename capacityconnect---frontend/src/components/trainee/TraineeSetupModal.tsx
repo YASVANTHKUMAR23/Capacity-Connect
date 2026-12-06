@@ -762,13 +762,6 @@ export const TraineeSetupModal: React.FC<TraineeSetupModalProps> = ({
                 </> : <p className="text-sm text-amber-700">Assessment questions are loading. Please try again.</p>}
               </div>
 
-              {/* DigiLocker OIDC & Certificate Verification */}
-              <DigiLockerStepPanel
-                latestEvidenceId={uploadedEvidence[0]?.id}
-                showToast={showToast}
-                onVerificationUpdated={() => void refreshTraineeData()}
-              />
-
               {/* Navigation buttons */}
               <div className="flex items-center gap-3">
                 <button

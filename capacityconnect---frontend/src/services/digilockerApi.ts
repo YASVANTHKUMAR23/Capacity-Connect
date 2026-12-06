@@ -56,6 +56,16 @@ export interface CertificateVerificationReportItem {
   matchedFieldsCount: number;
   mismatchedFieldsCount: number;
   missingFieldsCount: number;
+  evidenceRefs?: {
+    uploadedEvidenceId?: string | null;
+    digiLockerDocumentId?: string | null;
+    uploadedFileSha256?: string | null;
+    digiLockerPdfSha256?: string | null;
+    issuerRecordPdfSha256?: string | null;
+    uploadedVsDigiLockerPdfMatch?: boolean | null;
+    uploadedVsIssuerPdfMatch?: boolean | null;
+    digiLockerVsIssuerPdfMatch?: boolean | null;
+  } | null;
   errorDetails: string | null;
   verifiedAt: string;
   fieldResults: VerificationFieldResultItem[];

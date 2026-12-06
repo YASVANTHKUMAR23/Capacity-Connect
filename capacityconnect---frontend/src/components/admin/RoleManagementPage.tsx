@@ -30,6 +30,7 @@ import { ScrollDrivenTable } from './ScrollDrivenTable';
 import { CardSkeleton, TableSkeleton } from '../common/Skeleton';
 import { useRowActionLoading } from '../../hooks/useRowActionLoading';
 import { AdminUserVerificationSummary, digilockerApi } from '../../services/digilockerApi';
+import { adminApi } from '../../services/adminApi';
 
 interface RoleManagementPageProps {
   showToast: (msg: string) => void;
@@ -72,7 +73,7 @@ export const RoleManagementPage: React.FC<RoleManagementPageProps> = ({ showToas
     const loadSummary = async () => {
       setIsLoadingVerification(true);
       try {
-        const data = await digilockerApi.getAdminVerificationSummary(selectedApprovalUser.id);
+        const data = await adminApi.getUserVerificationSummary(selectedApprovalUser.id);
         if (active) setVerificationSummary(data);
       } catch {
         if (active) setVerificationSummary(null);
@@ -636,20 +637,34 @@ export const RoleManagementPage: React.FC<RoleManagementPageProps> = ({ showToas
                   <p className="text-xs text-slate-500">No verification metadata available.</p>
                 ) : (
                   <div className="space-y-3">
-                    {/* Uploaded Certificate Evidence */}
+                    {/* 1. Trainee Uploaded Certificate */}
                     <div className="bg-slate-50 rounded-lg p-2.5 border border-slate-200/70">
                       <span className="text-[10px] font-bold uppercase text-slate-400 block mb-1">
-                        Trainee Uploaded Certificates ({verificationSummary.evidences.length})
+                        1. Trainee Uploaded Certificates ({verificationSummary.evidences.length})
                       </span>
                       {verificationSummary.evidences.length === 0 ? (
-                        <span className="text-[11px] text-slate-500">No certificate uploaded by trainee.</span>
+                        <span className="text-[11px] text-amber-700 font-medium">No certificate uploaded by trainee.</span>
                       ) : (
-                        <div className="space-y-1">
+                        <div className="space-y-1.5">
                           {verificationSummary.evidences.map((ev) => (
                             <div key={ev.id} className="flex items-center justify-between gap-2 text-[11px]">
-                              <span className="font-medium text-slate-800 truncate">
-                                {ev.fileName} ({ev.provider})
-                              </span>
+                              <div className="min-w-0">
+                                <span className="font-medium text-slate-800 block truncate">{ev.fileName}</span>
+                                <span className="text-[10px] text-slate-500">
+                                  Uploaded: {new Date(ev.createdAt).toLocaleDateString()} · Status:{' '}
+                                  <strong
+                                    className={
+                                      ev.verificationStatus === 'VERIFIED'
+                                        ? 'text-emerald-700'
+                                        : ev.verificationStatus === 'REJECTED'
+                                        ? 'text-rose-700'
+                                        : 'text-amber-700'
+                                    }
+                                  >
+                                    {ev.verificationStatus}
+                                  </strong>
+                                </span>
+                              </div>
                               <button
                                 type="button"
                                 onClick={() =>
@@ -668,49 +683,139 @@ export const RoleManagementPage: React.FC<RoleManagementPageProps> = ({ showToas
                       )}
                     </div>
 
-                    {/* Latest Verification Report Details */}
+                    {/* 2. DigiLocker Information */}
+                    {(() => {
+                      const selectedDoc =
+                        verificationSummary.digiLockerDocuments.find((d) => d.isSelected) ||
+                        verificationSummary.digiLockerDocuments[0] ||
+                        null;
+                      const conn = verificationSummary.digiLockerConnection;
+                      return (
+                        <div className="bg-slate-50 rounded-lg p-2.5 border border-slate-200/70 space-y-1.5">
+                          <span className="text-[10px] font-bold uppercase text-slate-400 block">
+                            2. DigiLocker Information
+                          </span>
+                          {!conn || conn.status === 'NOT_CONNECTED' ? (
+                            <span className="text-[11px] text-amber-700">DigiLocker account not connected.</span>
+                          ) : (
+                            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-[11px]">
+                              <div>
+                                <span className="text-[10px] text-slate-400 block">Connected Account</span>
+                                <strong className="text-slate-800">{conn.providerEmail || conn.providerSubject || 'Connected'}</strong>
+                              </div>
+                              <div>
+                                <span className="text-[10px] text-slate-400 block">Provider Name</span>
+                                <strong className="text-slate-800">{conn.providerName || 'Mock DigiLocker'}</strong>
+                              </div>
+                              <div>
+                                <span className="text-[10px] text-slate-400 block">Retrieved Certificate</span>
+                                <strong className="text-slate-800">{selectedDoc?.name || 'None selected'}</strong>
+                              </div>
+                              <div>
+                                <span className="text-[10px] text-slate-400 block">Certificate Number</span>
+                                <strong className="text-slate-800">{selectedDoc?.certificateId || verificationSummary.latestReport?.certificateNumber || 'N/A'}</strong>
+                              </div>
+                              <div>
+                                <span className="text-[10px] text-slate-400 block">Issuer Name</span>
+                                <strong className="text-slate-800">{selectedDoc?.issuerName || verificationSummary.latestReport?.issuerName || 'N/A'}</strong>
+                              </div>
+                              <div>
+                                <span className="text-[10px] text-slate-400 block">Issue Date</span>
+                                <strong className="text-slate-800">{selectedDoc?.issueDate ? selectedDoc.issueDate.slice(0, 10) : 'N/A'}</strong>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })()}
+
+                    {/* 3, 4 & 5. Verification Results, Independent Issuer Info & Summary */}
                     {verificationSummary.latestReport ? (
                       <div className="space-y-2.5">
+                        {/* 4. Independent Issuer Information */}
                         <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-[11px] bg-slate-50 rounded-lg p-2.5 border border-slate-200/70">
                           <div>
-                            <span className="text-[10px] uppercase text-slate-400 block">Issuer</span>
-                            <strong className="text-slate-800">{verificationSummary.latestReport.issuerName || 'N/A'}</strong>
-                          </div>
-                          <div>
-                            <span className="text-[10px] uppercase text-slate-400 block">Certificate No.</span>
-                            <strong className="text-slate-800">{verificationSummary.latestReport.certificateNumber || 'N/A'}</strong>
-                          </div>
-                          <div>
-                            <span className="text-[10px] uppercase text-slate-400 block">Issuer Record</span>
+                            <span className="text-[10px] uppercase text-slate-400 block">4. Issuer Record</span>
                             <strong className={verificationSummary.latestReport.issuerRecordPresent ? 'text-emerald-700' : 'text-amber-700'}>
-                              {verificationSummary.latestReport.issuerRecordPresent
-                                ? `Present (${verificationSummary.latestReport.issuerRecordStatus})`
-                                : 'Missing'}
+                              {verificationSummary.latestReport.issuerRecordPresent ? 'Available' : 'Missing'}
+                            </strong>
+                          </div>
+                          <div>
+                            <span className="text-[10px] uppercase text-slate-400 block">Issuer Cert Status</span>
+                            <strong className={verificationSummary.latestReport.issuerRecordStatus === 'ISSUED' ? 'text-emerald-700' : 'text-rose-700'}>
+                              {verificationSummary.latestReport.issuerRecordStatus || 'UNAVAILABLE'}
                             </strong>
                           </div>
                           <div>
                             <span className="text-[10px] uppercase text-slate-400 block">Revocation Status</span>
-                            <strong className={verificationSummary.latestReport.revocationStatus === 'REVOKED' ? 'text-rose-700' : 'text-slate-800'}>
+                            <strong className={verificationSummary.latestReport.revocationStatus === 'REVOKED' ? 'text-rose-700' : 'text-emerald-700'}>
                               {verificationSummary.latestReport.revocationStatus || 'UNKNOWN'}
-                            </strong>
-                          </div>
-                          <div>
-                            <span className="text-[10px] uppercase text-slate-400 block">PDF Byte Match</span>
-                            <strong className="text-slate-800">
-                              {verificationSummary.latestReport.pdfBytesMatch ? 'Identical' : 'Different bytes'}
-                            </strong>
-                          </div>
-                          <div>
-                            <span className="text-[10px] uppercase text-slate-400 block">Verified At</span>
-                            <strong className="text-slate-800">
-                              {new Date(verificationSummary.latestReport.verifiedAt).toLocaleString()}
                             </strong>
                           </div>
                         </div>
 
-                        <p className="text-[11px] text-slate-700 bg-slate-50 border border-slate-200/60 rounded p-2">
-                          {verificationSummary.latestReport.summary}
-                        </p>
+                        {/* 3. PDF Hash Comparisons */}
+                        {verificationSummary.latestReport.evidenceRefs && (
+                          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-[11px] bg-slate-50 rounded-lg p-2.5 border border-slate-200/70">
+                            <div>
+                              <span className="text-[10px] uppercase text-slate-400 block">Uploaded vs DigiLocker PDF</span>
+                              <strong className={verificationSummary.latestReport.evidenceRefs.uploadedVsDigiLockerPdfMatch ? 'text-emerald-700' : 'text-amber-700'}>
+                                {verificationSummary.latestReport.evidenceRefs.uploadedVsDigiLockerPdfMatch ? 'Exact Hash Match' : 'Hashes Differ'}
+                              </strong>
+                            </div>
+                            <div>
+                              <span className="text-[10px] uppercase text-slate-400 block">Uploaded vs Issuer PDF</span>
+                              <strong className={
+                                verificationSummary.latestReport.evidenceRefs.uploadedVsIssuerPdfMatch === true
+                                  ? 'text-emerald-700'
+                                  : verificationSummary.latestReport.evidenceRefs.uploadedVsIssuerPdfMatch === false
+                                  ? 'text-amber-700'
+                                  : 'text-slate-500'
+                              }>
+                                {verificationSummary.latestReport.evidenceRefs.uploadedVsIssuerPdfMatch === true
+                                  ? 'Exact Hash Match'
+                                  : verificationSummary.latestReport.evidenceRefs.uploadedVsIssuerPdfMatch === false
+                                  ? 'Hashes Differ'
+                                  : 'Unavailable'}
+                              </strong>
+                            </div>
+                            <div>
+                              <span className="text-[10px] uppercase text-slate-400 block">DigiLocker vs Issuer PDF</span>
+                              <strong className={
+                                verificationSummary.latestReport.evidenceRefs.digiLockerVsIssuerPdfMatch === true
+                                  ? 'text-emerald-700'
+                                  : verificationSummary.latestReport.evidenceRefs.digiLockerVsIssuerPdfMatch === false
+                                  ? 'text-rose-700'
+                                  : 'text-slate-500'
+                              }>
+                                {verificationSummary.latestReport.evidenceRefs.digiLockerVsIssuerPdfMatch === true
+                                  ? 'Exact Hash Match'
+                                  : verificationSummary.latestReport.evidenceRefs.digiLockerVsIssuerPdfMatch === false
+                                  ? 'Hash Mismatch'
+                                  : 'Unavailable'}
+                              </strong>
+                            </div>
+                          </div>
+                        )}
+
+                        {/* 5. Verification Summary */}
+                        <div className="bg-slate-50 border border-slate-200/70 rounded-lg p-2.5 space-y-1.5 text-[11px]">
+                          <div className="flex items-center justify-between flex-wrap gap-2">
+                            <span className="text-[10px] font-bold uppercase text-slate-400">5. Verification Summary</span>
+                            <div className="flex items-center gap-2">
+                              <span className="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 font-semibold">
+                                Matched: {verificationSummary.latestReport.matchedFieldsCount}
+                              </span>
+                              <span className="px-1.5 py-0.5 rounded bg-rose-50 text-rose-700 font-semibold">
+                                Mismatched: {verificationSummary.latestReport.mismatchedFieldsCount}
+                              </span>
+                              <span className="px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 font-semibold">
+                                Missing: {verificationSummary.latestReport.missingFieldsCount}
+                              </span>
+                            </div>
+                          </div>
+                          <p className="text-slate-700">{verificationSummary.latestReport.summary}</p>
+                        </div>
 
                         {verificationSummary.latestReport.digiLockerDocumentId && (
                           <div className="flex items-center gap-3 text-[11px]">
@@ -768,7 +873,7 @@ export const RoleManagementPage: React.FC<RoleManagementPageProps> = ({ showToas
                                               ? 'bg-emerald-50 text-emerald-700'
                                               : f.status === 'MISMATCHED'
                                               ? 'bg-rose-50 text-rose-700'
-                                              : 'bg-slate-100 text-slate-600'
+                                              : 'bg-amber-50 text-amber-800'
                                           }`}
                                         >
                                           {f.status}
@@ -782,7 +887,7 @@ export const RoleManagementPage: React.FC<RoleManagementPageProps> = ({ showToas
                           )}
                       </div>
                     ) : (
-                      <p className="text-[11px] text-slate-500">
+                      <p className="text-[11px] text-amber-700">
                         No DigiLocker verification report has been generated for this trainee yet.
                       </p>
                     )}

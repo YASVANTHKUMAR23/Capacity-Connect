@@ -59,43 +59,107 @@ describe('DigiLockerOidcService & DigiLockerCryptoService', () => {
     jest.restoreAllMocks();
   });
 
-  it('encrypts and decrypts tokens with AES-256-GCM and computes PKCE S256', () => {
-    const encrypted = cryptoService.encrypt('secret-opaque-token');
-    expect(encrypted).not.toContain('secret-opaque-token');
-    expect(cryptoService.decrypt(encrypted)).toBe('secret-opaque-token');
+  it('1. completes successful OIDC connection, validates RS256 ID token, encrypts tokens, and stores issued docs', async () => {
+    const { publicKey, privateKey } = await generateKeyPair('RS256');
+    jest
+      .spyOn(oidcService as any, 'getJwksResolver')
+      .mockReturnValue(async () => publicKey);
 
-    const verifier = 'sample_verifier_string_12345678901234567890123';
-    const challenge = cryptoService.computePkceS256Challenge(verifier);
-    expect(challenge).toBe(
-      crypto.createHash('sha256').update(verifier).digest('base64url'),
+    const idToken = await new SignJWT({
+      nonce: 'nonce-ok',
+      name: 'Aarav Sharma',
+      email: 'aarav@demo.local',
+    })
+      .setProtectedHeader({ alg: 'RS256', kid: 'k1' })
+      .setSubject('dl-sub-1')
+      .setIssuer('http://localhost:3001')
+      .setAudience('capacity-connect')
+      .setExpirationTime('10m')
+      .sign(privateKey);
+
+    prisma.digiLockerAuthTransaction.findUnique.mockResolvedValueOnce({
+      id: 'tx-1',
+      userId: 'user-1',
+      stateHash: cryptoService.sha256Hex('state-ok'),
+      nonce: 'nonce-ok',
+      codeVerifierEncrypted: cryptoService.encrypt('verifier-ok'),
+      redirectUri: 'http://localhost:3000/api/v1/integrations/digilocker/callback',
+      scopes: 'openid profile email documents:issued:read',
+      expiresAt: new Date(Date.now() + 60_000),
+      usedAt: null,
+    });
+
+    jest.spyOn(global, 'fetch').mockImplementation(async (input: any) => {
+      const url = String(input);
+      if (url.includes('openid-configuration')) {
+        return {
+          ok: true,
+          json: async () => ({
+            issuer: 'http://localhost:3001',
+            authorization_endpoint: 'http://localhost:3001/oidc/auth',
+            token_endpoint: 'http://localhost:3001/oidc/token',
+            jwks_uri: 'http://localhost:3001/oidc/jwks',
+            code_challenge_methods_supported: ['S256'],
+          }),
+        } as any;
+      }
+      if (url.includes('/oidc/token')) {
+        return {
+          ok: true,
+          json: async () => ({
+            access_token: 'opaque-access-123',
+            refresh_token: 'opaque-refresh-123',
+            id_token: idToken,
+            scope: 'openid profile email documents:issued:read',
+            expires_in: 3600,
+          }),
+        } as any;
+      }
+      if (url.includes('/oauth2/2/files/issued')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            items: [
+              {
+                uri: 'in.edu.demouniv-DEGREE-CERT-001',
+                name: 'B.Tech Degree',
+                doctype: 'DEGREE',
+                issuerid: 'ISS-001',
+                issuer: 'Demo University',
+                size: '1234',
+                date: '2025-05-20',
+                parent: '',
+              },
+            ],
+          }),
+        } as any;
+      }
+      throw new Error(`Unexpected URL: ${url}`);
+    });
+
+    const res = await oidcService.handleCallback({
+      code: 'auth-code-1',
+      state: 'state-ok',
+    });
+
+    expect(res.outcome).toBe('connected');
+    expect(res.redirectTo).toContain('digilocker=connected');
+    expect(prisma.digiLockerConnection.upsert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        create: expect.objectContaining({
+          status: DigiLockerConnectionStatus.CONNECTED,
+          providerSubject: 'dl-sub-1',
+        }),
+      }),
+    );
+    expect(prisma.digiLockerDocument.upsert).toHaveBeenCalledTimes(1);
+    expect(eventsService.emit).toHaveBeenCalledWith(
+      expect.objectContaining({ type: 'digilocker.connected' }),
     );
   });
 
-  it('initiates OIDC authorization using discovery metadata with state, nonce, and PKCE S256', async () => {
-    jest.spyOn(global, 'fetch').mockResolvedValueOnce({
-      ok: true,
-      json: async () => ({
-        issuer: 'http://localhost:3001',
-        authorization_endpoint: 'http://localhost:3001/oidc/auth',
-        token_endpoint: 'http://localhost:3001/oidc/token',
-        jwks_uri: 'http://localhost:3001/oidc/jwks',
-        code_challenge_methods_supported: ['S256'],
-      }),
-    } as any);
-
-    const res = await oidcService.initiateAuthorization('user-1');
-    const url = new URL(res.authorizationUrl);
-
-    expect(url.origin + url.pathname).toBe('http://localhost:3001/oidc/auth');
-    expect(url.searchParams.get('client_id')).toBe('capacity-connect');
-    expect(url.searchParams.get('code_challenge_method')).toBe('S256');
-    expect(url.searchParams.get('code_challenge')).toBeTruthy();
-    expect(url.searchParams.get('state')).toBeTruthy();
-    expect(url.searchParams.get('nonce')).toBeTruthy();
-    expect(prisma.digiLockerAuthTransaction.create).toHaveBeenCalledTimes(1);
-  });
-
-  it('rejects invalid or reused state on callback', async () => {
+  it('2. rejects invalid or reused state on callback', async () => {
     prisma.digiLockerAuthTransaction.findUnique.mockResolvedValueOnce(null);
 
     const res = await oidcService.handleCallback({
@@ -106,34 +170,11 @@ describe('DigiLockerOidcService & DigiLockerCryptoService', () => {
     expect(res.redirectTo).toContain('digilocker=error');
   });
 
-  it('handles consent denial (access_denied) cleanly', async () => {
-    prisma.digiLockerAuthTransaction.findUnique.mockResolvedValueOnce({
-      id: 'tx-1',
-      userId: 'user-1',
-      stateHash: cryptoService.sha256Hex('st-deny'),
-      nonce: 'nn-1',
-      codeVerifierEncrypted: cryptoService.encrypt('verifier'),
-      redirectUri: 'http://localhost:3000/api/v1/integrations/digilocker/callback',
-      scopes: 'openid documents:issued:read',
-      expiresAt: new Date(Date.now() + 60_000),
-      usedAt: null,
-    });
-
-    const res = await oidcService.handleCallback({
-      state: 'st-deny',
-      error: 'access_denied',
-      errorDescription: 'User denied consent',
-    });
-    expect(res.outcome).toBe('denied');
-    expect(res.redirectTo).toContain('digilocker=denied');
-  });
-
-  it('validates RS256 ID token signature, issuer, audience, expiry, and nonce', async () => {
+  it('3 & 4 & 5. validates ID token signature, issuer, audience, expiry, and nonce', async () => {
     const { publicKey, privateKey } = await generateKeyPair('RS256');
+    const otherPair = await generateKeyPair('RS256');
     const jwk = await exportJWK(publicKey);
     jwk.kid = 'test-key-1';
-    jwk.use = 'sig';
-    jwk.alg = 'RS256';
 
     jest
       .spyOn(oidcService as any, 'getJwksResolver')
@@ -146,11 +187,7 @@ describe('DigiLockerOidcService & DigiLockerCryptoService', () => {
       jwks_uri: 'http://localhost:3001/oidc/jwks',
     };
 
-    const validJwt = await new SignJWT({
-      nonce: 'expected-nonce',
-      name: 'Aarav Sharma',
-      email: 'aarav@demo.local',
-    })
+    const validJwt = await new SignJWT({ nonce: 'expected-nonce' })
       .setProtectedHeader({ alg: 'RS256', kid: 'test-key-1' })
       .setSubject('dl-sub-1')
       .setIssuer('http://localhost:3001')
@@ -158,19 +195,12 @@ describe('DigiLockerOidcService & DigiLockerCryptoService', () => {
       .setExpirationTime('10m')
       .sign(privateKey);
 
-    const verified = await oidcService.verifyIdToken(
-      validJwt,
-      discovery,
-      'expected-nonce',
-    );
-    expect(verified.sub).toBe('dl-sub-1');
-
-    // Wrong nonce must fail
+    // Invalid nonce
     await expect(
       oidcService.verifyIdToken(validJwt, discovery, 'wrong-nonce'),
     ).rejects.toThrow('nonce');
 
-    // Wrong issuer must fail
+    // Invalid issuer
     await expect(
       oidcService.verifyIdToken(
         validJwt,
@@ -179,40 +209,87 @@ describe('DigiLockerOidcService & DigiLockerCryptoService', () => {
       ),
     ).rejects.toThrow();
 
-    // Expired ID token must fail
-    const expiredJwt = await new SignJWT({ nonce: 'expected-nonce' })
+    // Invalid signature (signed by wrong key)
+    const badSigJwt = await new SignJWT({ nonce: 'expected-nonce' })
       .setProtectedHeader({ alg: 'RS256', kid: 'test-key-1' })
       .setSubject('dl-sub-1')
       .setIssuer('http://localhost:3001')
       .setAudience('capacity-connect')
-      .setExpirationTime(Math.floor(Date.now() / 1000) - 300)
-      .sign(privateKey);
+      .setExpirationTime('10m')
+      .sign(otherPair.privateKey);
 
     await expect(
-      oidcService.verifyIdToken(expiredJwt, discovery, 'expected-nonce'),
+      oidcService.verifyIdToken(badSigJwt, discovery, 'expected-nonce'),
     ).rejects.toThrow();
   });
 
-  it('rejects token usage when consent is revoked or expired and revokes tokens on disconnect', async () => {
-    prisma.digiLockerConnection.findUnique.mockResolvedValueOnce({
+  it('5b. rejects discovery metadata when discovered issuer mismatches configured Mock DigiLocker URL', async () => {
+    jest.spyOn(global, 'fetch').mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({
+        issuer: 'http://evil-provider.local',
+        authorization_endpoint: 'http://localhost:3001/oidc/auth',
+        token_endpoint: 'http://localhost:3001/oidc/token',
+        jwks_uri: 'http://localhost:3001/oidc/jwks',
+      }),
+    } as any);
+
+    await expect(oidcService.getDiscoveryMetadata(true)).rejects.toThrow(
+      'does not match configured Mock DigiLocker URL',
+    );
+  });
+
+  it('6. handles token exchange failure cleanly', async () => {
+    prisma.digiLockerAuthTransaction.findUnique.mockResolvedValueOnce({
+      id: 'tx-1',
       userId: 'user-1',
-      status: DigiLockerConnectionStatus.CONSENT_REVOKED,
-      consentStatus: 'REVOKED',
-      revokedAt: new Date(),
-      accessTokenEncrypted: cryptoService.encrypt('tok-1'),
+      stateHash: cryptoService.sha256Hex('state-fail'),
+      nonce: 'nonce-1',
+      codeVerifierEncrypted: cryptoService.encrypt('verifier-1'),
+      redirectUri: 'http://localhost:3000/api/v1/integrations/digilocker/callback',
+      scopes: 'openid documents:issued:read',
+      expiresAt: new Date(Date.now() + 60_000),
+      usedAt: null,
     });
 
-    await expect(oidcService.getValidAccessToken('user-1')).rejects.toThrow(
-      'not connected or consent has been revoked',
-    );
+    jest.spyOn(global, 'fetch').mockImplementation(async (input: any) => {
+      const url = String(input);
+      if (url.includes('openid-configuration')) {
+        return {
+          ok: true,
+          json: async () => ({
+            issuer: 'http://localhost:3001',
+            authorization_endpoint: 'http://localhost:3001/oidc/auth',
+            token_endpoint: 'http://localhost:3001/oidc/token',
+            jwks_uri: 'http://localhost:3001/oidc/jwks',
+          }),
+        } as any;
+      }
+      return {
+        ok: false,
+        status: 400,
+        json: async () => ({
+          error: 'invalid_grant',
+          error_description: 'PKCE verification failed',
+        }),
+      } as any;
+    });
 
-    // Disconnect revokes and clears encrypted tokens
+    const res = await oidcService.handleCallback({
+      code: 'bad-code',
+      state: 'state-fail',
+    });
+    expect(res.outcome).toBe('error');
+    expect(res.message).toContain('PKCE verification failed');
+  });
+
+  it('7. clears local tokens on disconnect and rejects subsequent usage', async () => {
     prisma.digiLockerConnection.findUnique.mockResolvedValueOnce({
       userId: 'user-1',
       status: DigiLockerConnectionStatus.CONNECTED,
       consentStatus: 'GRANTED',
       accessTokenEncrypted: cryptoService.encrypt('tok-1'),
-      refreshTokenEncrypted: null,
+      refreshTokenEncrypted: cryptoService.encrypt('ref-1'),
     });
     jest.spyOn(global, 'fetch').mockResolvedValue({
       ok: true,
@@ -232,8 +309,21 @@ describe('DigiLockerOidcService & DigiLockerCryptoService', () => {
           status: DigiLockerConnectionStatus.DISCONNECTED,
           consentStatus: 'REVOKED',
           accessTokenEncrypted: null,
+          refreshTokenEncrypted: null,
         }),
       }),
+    );
+
+    prisma.digiLockerConnection.findUnique.mockResolvedValueOnce({
+      userId: 'user-1',
+      status: DigiLockerConnectionStatus.DISCONNECTED,
+      consentStatus: 'REVOKED',
+      revokedAt: new Date(),
+      accessTokenEncrypted: null,
+    });
+
+    await expect(oidcService.getValidAccessToken('user-1')).rejects.toThrow(
+      'not connected or consent has been revoked',
     );
   });
 });

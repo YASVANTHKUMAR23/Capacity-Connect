@@ -1,4 +1,5 @@
 import { authFetch } from './authApi';
+import type { AdminUserVerificationSummary } from './digilockerApi';
 
 export interface AdminCourseDetails {
   id: string;
@@ -377,5 +378,13 @@ export const adminApi = {
       body: JSON.stringify({ question, history }),
     });
     return res.data;
+  },
+
+  // 10. DigiLocker Trainee Verification Summary
+  async getUserVerificationSummary(userId: string): Promise<AdminUserVerificationSummary> {
+    const res = await authFetch<AdminUserVerificationSummary>(
+      `/admin/users/${encodeURIComponent(userId)}/verification-summary`,
+    );
+    return res.data!;
   },
 };

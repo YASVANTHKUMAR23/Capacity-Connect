@@ -42,9 +42,14 @@ describe('DigiLockerVerificationService & DigiLockerService', () => {
     certId?: string;
     marksTotal?: string;
     grade?: string;
+    issueDate?: string;
   } = {}) {
+    const issueDateAttr =
+      overrides.issueDate === ''
+        ? ''
+        : `issueDate="${overrides.issueDate ?? '2025-05-20'}"`;
     return `<?xml version="1.0" encoding="UTF-8"?>
-      <Certificate name="Bachelor of Technology" type="DEGREE" number="001" certificateId="${overrides.certId ?? 'CERT-001'}" issueDate="2025-05-20" status="${overrides.status ?? 'A'}">
+      <Certificate name="Bachelor of Technology" type="DEGREE" number="001" certificateId="${overrides.certId ?? 'CERT-001'}" ${issueDateAttr} status="${overrides.status ?? 'A'}">
         <IssuedBy><Organization name="Demo University (Simulated)" code="ISS-001"/></IssuedBy>
         <IssuedTo><Person name="${overrides.name ?? 'Aarav Sharma'}" dob="15-05-2001"/></IssuedTo>
         <CertificateData>
@@ -54,15 +59,21 @@ describe('DigiLockerVerificationService & DigiLockerService', () => {
       </Certificate>`;
   }
 
-  function buildPullDocXml(academicXml: string | null) {
+  const validPdfBuffer = Buffer.from('%PDF-1.4\n%simulated\n%%EOF');
+  const differentPdfBuffer = Buffer.from('%PDF-1.4\n%different-bytes-copy\n%%EOF');
+
+  function buildPullDocXml(
+    academicXml: string | null,
+    pdfBuffer: Buffer = validPdfBuffer,
+  ) {
     if (!academicXml) {
       return `<?xml version="1.0" encoding="UTF-8"?><PullDocResponse><ResponseStatus Status="0" ts="2025-05-20" txn="1"/></PullDocResponse>`;
     }
-    const b64 = Buffer.from(academicXml, 'utf8').toString('base64');
-    return `<?xml version="1.0" encoding="UTF-8"?><PullDocResponse><ResponseStatus Status="1" ts="2025-05-20" txn="1"/><DocDetails><DataContent>${b64}</DataContent></DocDetails></PullDocResponse>`;
+    const dataB64 = Buffer.from(academicXml, 'utf8').toString('base64');
+    const docB64 = pdfBuffer.toString('base64');
+    return `<?xml version="1.0" encoding="UTF-8"?><PullDocResponse><ResponseStatus Status="1" ts="2025-05-20" txn="1"/><DocDetails><DocContent>${docB64}</DocContent><DataContent>${dataB64}</DataContent></DocDetails></PullDocResponse>`;
   }
 
-  const validPdfBuffer = Buffer.from('%PDF-1.4\n%simulated\n%%EOF');
   const matchingPdfText = [
     'Demo University (Simulated)',
     'Bachelor of Technology',
@@ -140,48 +151,65 @@ describe('DigiLockerVerificationService & DigiLockerService', () => {
     jest.restoreAllMocks();
   });
 
-  function mockProviderCalls(xml: string | null, pullDocXml: string) {
+  function mockProviderCalls(options: {
+    pdfStatus?: number;
+    pdfBuffer?: Buffer;
+    xmlStatus?: number;
+    xmlBody?: string | null;
+    pullDocXml?: string;
+  }) {
     jest.spyOn(global, 'fetch').mockImplementation(async (input: any) => {
       const url = String(input);
       if (url.includes('/oauth2/1/file/')) {
+        const status = options.pdfStatus ?? 200;
+        if (status !== 200) {
+          return { ok: false, status } as any;
+        }
         return {
           ok: true,
           status: 200,
           headers: new Map([['content-type', 'application/pdf']]),
-          arrayBuffer: async () => validPdfBuffer,
+          arrayBuffer: async () => options.pdfBuffer ?? validPdfBuffer,
         } as any;
       }
       if (url.includes('/oauth2/1/xml/')) {
-        if (xml === null) {
+        const status = options.xmlStatus ?? (options.xmlBody === null ? 404 : 200);
+        if (status === 404) {
           return {
             ok: false,
             status: 404,
             text: async () => JSON.stringify({ error: 'issuer_record_not_found' }),
           } as any;
         }
+        if (status >= 400) {
+          return {
+            ok: false,
+            status,
+            text: async () => JSON.stringify({ error: 'provider_error' }),
+          } as any;
+        }
         return {
           ok: true,
           status: 200,
-          text: async () => xml,
+          text: async () => options.xmlBody ?? buildAcademicXml(),
         } as any;
       }
       if (url.includes('/issuer/pulldoc')) {
         return {
           ok: true,
           status: 200,
-          text: async () => pullDocXml,
+          text: async () =>
+            options.pullDocXml ?? buildPullDocXml(options.xmlBody ?? buildAcademicXml()),
         } as any;
       }
       throw new Error(`Unexpected fetch URL: ${url}`);
     });
   }
 
-  it('returns VERIFIED_EXACT_MATCH when uploaded PDF, DigiLocker PDF/XML, and issuer record match', async () => {
-    jest
-      .spyOn(verificationService, 'extractPdfText')
-      .mockResolvedValue(matchingPdfText);
+  it('1. verifies a valid matching certificate (VERIFIED_EXACT_MATCH)', async () => {
+    jest.spyOn(verificationService, 'extractPdfText').mockResolvedValue(matchingPdfText);
     const xml = buildAcademicXml();
-    mockProviderCalls(xml, buildPullDocXml(xml));
+    mockProviderCalls({ xmlBody: xml, pullDocXml: buildPullDocXml(xml) });
 
     const report = await verificationService.verifyDocument('user-1', 'doc-1');
     expect(report.status).toBe(DigiLockerVerificationStatus.VERIFIED_EXACT_MATCH);
@@ -193,56 +221,51 @@ describe('DigiLockerVerificationService & DigiLockerService', () => {
     );
   });
 
-  it('returns VERIFIED_FIELDS_MATCH_DIFFERENT_PDF when PDF bytes differ but academic fields & issuer record match', async () => {
-    storage.getObjectBuffer.mockResolvedValueOnce(
-      Buffer.from('%PDF-1.4\n%different-bytes-copy\n%%EOF'),
-    );
-    jest
-      .spyOn(verificationService, 'extractPdfText')
-      .mockResolvedValue(matchingPdfText);
-    const xml = buildAcademicXml();
-    mockProviderCalls(xml, buildPullDocXml(xml));
-
-    const report = await verificationService.verifyDocument('user-1', 'doc-1');
-    expect(report.status).toBe(
-      DigiLockerVerificationStatus.VERIFIED_FIELDS_MATCH_DIFFERENT_PDF,
-    );
-    expect(report.pdfBytesMatch).toBe(false);
-    expect(report.academicFieldsMatch).toBe(true);
-  });
-
-  it('detects modified marks as MISMATCH_DETECTED', async () => {
-    const tamperedPdfText = matchingPdfText.replace('875 / 1000', '990 / 1000');
-    jest
-      .spyOn(verificationService, 'extractPdfText')
-      .mockResolvedValue(tamperedPdfText);
-    const xml = buildAcademicXml({ marksTotal: '740' });
-    mockProviderCalls(xml, buildPullDocXml(xml));
+  it('2. fails verification when uploaded certificate is missing', async () => {
+    prisma.profileEvidence.findFirst.mockResolvedValueOnce(null);
 
     const report = await verificationService.verifyDocument('user-1', 'doc-1');
     expect(report.status).toBe(DigiLockerVerificationStatus.MISMATCH_DETECTED);
-    expect(report.mismatchedFieldsCount).toBeGreaterThan(0);
+    expect(report.errorDetails).toBe('UPLOADED_CERTIFICATE_MISSING');
   });
 
-  it('detects incorrect student name as IDENTITY_MISMATCH', async () => {
+  it('3. fails verification when uploaded certificate is unreadable', async () => {
+    storage.getObjectBuffer.mockResolvedValueOnce(null);
+
+    const report = await verificationService.verifyDocument('user-1', 'doc-1');
+    expect(report.status).toBe(DigiLockerVerificationStatus.PARSE_ERROR);
+    expect(report.errorDetails).toBe('UPLOADED_FILE_UNREADABLE');
+  });
+
+  it('4. fails verification when mandatory academic fields are missing', async () => {
+    const noIssueDatePdf = matchingPdfText.replace('Issue Date: 2025-05-20\n', '');
+    jest.spyOn(verificationService, 'extractPdfText').mockResolvedValue(noIssueDatePdf);
+    const xmlNoDate = buildAcademicXml({ issueDate: '' });
+    mockProviderCalls({
+      xmlBody: xmlNoDate,
+      pullDocXml: buildPullDocXml(xmlNoDate),
+    });
+
+    const report = await verificationService.verifyDocument('user-1', 'doc-1');
+    expect(report.status).toBe(DigiLockerVerificationStatus.MISMATCH_DETECTED);
+    expect(report.summary).toContain('mandatory field');
+  });
+
+  it('5. detects student name mismatch (IDENTITY_MISMATCH)', async () => {
     const wrongNameText = matchingPdfText.replace('Aarav Sharma', 'Wrong Name');
-    jest
-      .spyOn(verificationService, 'extractPdfText')
-      .mockResolvedValue(wrongNameText);
+    jest.spyOn(verificationService, 'extractPdfText').mockResolvedValue(wrongNameText);
     const xml = buildAcademicXml({ name: 'Aarav Sharma' });
-    mockProviderCalls(xml, buildPullDocXml(xml));
+    mockProviderCalls({ xmlBody: xml, pullDocXml: buildPullDocXml(xml) });
 
     const report = await verificationService.verifyDocument('user-1', 'doc-1');
     expect(report.status).toBe(DigiLockerVerificationStatus.IDENTITY_MISMATCH);
   });
 
-  it('detects incorrect certificate number as CERTIFICATE_NUMBER_MISMATCH', async () => {
+  it('6. detects certificate number mismatch (CERTIFICATE_NUMBER_MISMATCH)', async () => {
     const wrongCertText = matchingPdfText.replace('CERT-001', 'CERT-999-WRONG');
-    jest
-      .spyOn(verificationService, 'extractPdfText')
-      .mockResolvedValue(wrongCertText);
+    jest.spyOn(verificationService, 'extractPdfText').mockResolvedValue(wrongCertText);
     const xml = buildAcademicXml({ certId: 'CERT-001' });
-    mockProviderCalls(xml, buildPullDocXml(xml));
+    mockProviderCalls({ xmlBody: xml, pullDocXml: buildPullDocXml(xml) });
 
     const report = await verificationService.verifyDocument('user-1', 'doc-1');
     expect(report.status).toBe(
@@ -250,12 +273,63 @@ describe('DigiLockerVerificationService & DigiLockerService', () => {
     );
   });
 
-  it('flags revoked certificates as CERTIFICATE_REVOKED', async () => {
-    jest
-      .spyOn(verificationService, 'extractPdfText')
-      .mockResolvedValue(matchingPdfText);
+  it('7. detects marks mismatch (MISMATCH_DETECTED)', async () => {
+    const tamperedPdfText = matchingPdfText.replace('875 / 1000', '990 / 1000');
+    jest.spyOn(verificationService, 'extractPdfText').mockResolvedValue(tamperedPdfText);
+    const xml = buildAcademicXml({ marksTotal: '740' });
+    mockProviderCalls({ xmlBody: xml, pullDocXml: buildPullDocXml(xml) });
+
+    const report = await verificationService.verifyDocument('user-1', 'doc-1');
+    expect(report.status).toBe(DigiLockerVerificationStatus.MISMATCH_DETECTED);
+    expect(report.mismatchedFieldsCount).toBeGreaterThan(0);
+  });
+
+  it('8. reports VERIFIED_FIELDS_MATCH_DIFFERENT_PDF when PDF hashes differ but academic fields match', async () => {
+    storage.getObjectBuffer.mockResolvedValueOnce(differentPdfBuffer);
+    jest.spyOn(verificationService, 'extractPdfText').mockResolvedValue(matchingPdfText);
+    const xml = buildAcademicXml();
+    mockProviderCalls({ xmlBody: xml, pullDocXml: buildPullDocXml(xml) });
+
+    const report = await verificationService.verifyDocument('user-1', 'doc-1');
+    expect(report.status).toBe(
+      DigiLockerVerificationStatus.VERIFIED_FIELDS_MATCH_DIFFERENT_PDF,
+    );
+    expect(report.summary).toBe(
+      'PDF files differ, but the available certificate fields match.',
+    );
+    expect(report.pdfBytesMatch).toBe(false);
+    expect(report.academicFieldsMatch).toBe(true);
+  });
+
+  it('9. detects issuer PDF hash mismatch against DigiLocker PDF', async () => {
+    jest.spyOn(verificationService, 'extractPdfText').mockResolvedValue(matchingPdfText);
+    const xml = buildAcademicXml();
+    mockProviderCalls({
+      xmlBody: xml,
+      pullDocXml: buildPullDocXml(xml, differentPdfBuffer),
+    });
+
+    const report = await verificationService.verifyDocument('user-1', 'doc-1');
+    expect(report.status).toBe(DigiLockerVerificationStatus.MISMATCH_DETECTED);
+    expect((report.evidenceRefs as any).digiLockerVsIssuerPdfMatch).toBe(false);
+  });
+
+  it('10. never marks missing issuer record as verified (ISSUER_RECORD_MISSING)', async () => {
+    jest.spyOn(verificationService, 'extractPdfText').mockResolvedValue(matchingPdfText);
+    mockProviderCalls({ xmlBody: null, pullDocXml: buildPullDocXml(null) });
+
+    const report = await verificationService.verifyDocument('user-1', 'doc-1');
+    expect(report.status).toBe(
+      DigiLockerVerificationStatus.ISSUER_RECORD_MISSING,
+    );
+    expect(report.summary).toBe('Independent issuer verification record is unavailable.');
+    expect(report.issuerRecordPresent).toBe(false);
+  });
+
+  it('11. flags revoked certificates (CERTIFICATE_REVOKED)', async () => {
+    jest.spyOn(verificationService, 'extractPdfText').mockResolvedValue(matchingPdfText);
     const xml = buildAcademicXml({ status: 'R' });
-    mockProviderCalls(xml, buildPullDocXml(xml));
+    mockProviderCalls({ xmlBody: xml, pullDocXml: buildPullDocXml(xml) });
 
     const report = await verificationService.verifyDocument('user-1', 'doc-1');
     expect(report.status).toBe(DigiLockerVerificationStatus.CERTIFICATE_REVOKED);
@@ -264,33 +338,29 @@ describe('DigiLockerVerificationService & DigiLockerService', () => {
     );
   });
 
-  it('never marks missing issuer record as verified (ISSUER_RECORD_MISSING)', async () => {
-    jest
-      .spyOn(verificationService, 'extractPdfText')
-      .mockResolvedValue(matchingPdfText);
-    mockProviderCalls(null, buildPullDocXml(null));
+  it('12. handles DigiLocker PDF retrieval failure (PROVIDER_ERROR)', async () => {
+    jest.spyOn(verificationService, 'extractPdfText').mockResolvedValue(matchingPdfText);
+    mockProviderCalls({ pdfStatus: 502 });
 
     const report = await verificationService.verifyDocument('user-1', 'doc-1');
-    expect(report.status).toBe(
-      DigiLockerVerificationStatus.ISSUER_RECORD_MISSING,
-    );
-    expect(report.issuerRecordPresent).toBe(false);
+    expect(report.status).toBe(DigiLockerVerificationStatus.PROVIDER_ERROR);
   });
 
-  it('returns PARSE_ERROR on malformed XML or PDF parse error', async () => {
-    jest
-      .spyOn(verificationService, 'extractPdfText')
-      .mockResolvedValue(matchingPdfText);
-    mockProviderCalls('<NotCertificate></NotCertificate>', buildPullDocXml(null));
+  it('13. handles XML endpoint HTTP 500 explicitly (PROVIDER_ERROR)', async () => {
+    jest.spyOn(verificationService, 'extractPdfText').mockResolvedValue(matchingPdfText);
+    mockProviderCalls({ xmlStatus: 500 });
 
-    const xmlErrReport = await verificationService.verifyDocument('user-1', 'doc-1');
-    expect(xmlErrReport.status).toBe(DigiLockerVerificationStatus.PARSE_ERROR);
+    const report = await verificationService.verifyDocument('user-1', 'doc-1');
+    expect(report.status).toBe(DigiLockerVerificationStatus.PROVIDER_ERROR);
+    expect(report.summary).toContain('HTTP 500');
+  });
 
-    jest
-      .spyOn(verificationService, 'extractPdfText')
-      .mockRejectedValueOnce(new Error('Corrupted PDF'));
-    const pdfErrReport = await verificationService.verifyDocument('user-1', 'doc-1');
-    expect(pdfErrReport.status).toBe(DigiLockerVerificationStatus.PARSE_ERROR);
+  it('14. handles invalid XML response (PARSE_ERROR)', async () => {
+    jest.spyOn(verificationService, 'extractPdfText').mockResolvedValue(matchingPdfText);
+    mockProviderCalls({ xmlStatus: 200, xmlBody: '<NotCertificate></NotCertificate>' });
+
+    const report = await verificationService.verifyDocument('user-1', 'doc-1');
+    expect(report.status).toBe(DigiLockerVerificationStatus.PARSE_ERROR);
   });
 
   it('blocks cross-trainee access to verification reports and retrieved PDFs', async () => {
@@ -298,7 +368,6 @@ describe('DigiLockerVerificationService & DigiLockerService', () => {
       id: 'rep-1',
       userId: 'other-trainee',
     });
-
     await expect(
       digiLockerService.getVerificationReport('trainee-1', Role.TRAINEE, 'rep-1'),
     ).rejects.toThrow(ForbiddenException);
@@ -308,7 +377,6 @@ describe('DigiLockerVerificationService & DigiLockerService', () => {
       userId: 'other-trainee',
       pdfStorageKey: 'digilocker/other/doc.pdf',
     });
-
     await expect(
       digiLockerService.getDocumentPdfBuffer('trainee-1', Role.TRAINEE, 'doc-1'),
     ).rejects.toThrow(ForbiddenException);

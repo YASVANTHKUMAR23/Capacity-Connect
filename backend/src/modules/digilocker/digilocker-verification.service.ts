@@ -32,11 +32,14 @@ interface ParsedCertificateFields {
 interface FieldComparisonInput {
   fieldName: string;
   fieldLabel: string;
+  mandatory: boolean;
   uploadedValue?: string | null;
   digiLockerPdfValue?: string | null;
   digiLockerXmlValue?: string | null;
   issuerRecordValue?: string | null;
 }
+
+const REQUEST_TIMEOUT_MS = 10_000;
 
 @Injectable()
 export class DigiLockerVerificationService {
@@ -54,6 +57,16 @@ export class DigiLockerVerificationService {
     private readonly oidcService: DigiLockerOidcService,
     private readonly eventsService: EventsService,
   ) {}
+
+  private escapeXml(value: string | number | undefined | null): string {
+    if (value === undefined || value === null) return '';
+    return String(value)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&apos;');
+  }
 
   private normalizeVal(val?: string | null): string {
     return (val || '').replace(/\s+/g, ' ').trim().toLowerCase();
@@ -92,21 +105,24 @@ export class DigiLockerVerificationService {
     const grade = extract(/Grade\s*[:#]\s*([^\r\n]+)/i);
     const status = extract(/(?:Recorded\s*)?Status\s*[:#]\s*([^\r\n]+)/i);
 
-    // Heuristic for institution & qualification lines in simulated certificates
     const lines = text
       .split(/\r?\n/)
       .map((l) => l.trim())
       .filter(Boolean);
-    const instLine = lines.find((l) =>
-      /(university|institute|college|department)/i.test(l) &&
-      !/^Note:/i.test(l) &&
-      !/^Simulated/i.test(l),
+    const instLine = lines.find(
+      (l) =>
+        /(university|institute|college|department)/i.test(l) &&
+        !/^Note:/i.test(l) &&
+        !/^Simulated/i.test(l),
     );
-    const qualLine = lines.find((l) =>
-      /(bachelor|diploma|certificate|master|b\.tech|b\.sc|technician|competency)/i.test(l) &&
-      !/^MOCK DIGILOCKER/i.test(l) &&
-      !/^Certificate\s*(?:ID|Type)/i.test(l) &&
-      !/^Note:/i.test(l),
+    const qualLine = lines.find(
+      (l) =>
+        /(bachelor|diploma|certificate|master|b\.tech|b\.sc|technician|competency)/i.test(
+          l,
+        ) &&
+        !/^MOCK DIGILOCKER/i.test(l) &&
+        !/^Certificate\s*(?:ID|Type)/i.test(l) &&
+        !/^Note:/i.test(l),
     );
 
     const marksNormalized = marksRaw
@@ -132,7 +148,9 @@ export class DigiLockerVerificationService {
     const parsed = this.xmlParser.parse(xmlText);
     const cert = parsed?.Certificate;
     if (!cert || typeof cert !== 'object') {
-      throw new Error('Missing <Certificate> root element in AcademicCertificate XML.');
+      throw new Error(
+        'Missing <Certificate> root element in AcademicCertificate XML.',
+      );
     }
 
     const org = cert?.IssuedBy?.Organization || {};
@@ -176,12 +194,18 @@ export class DigiLockerVerificationService {
     error?: string;
   }> {
     const pullDocUrl = `${baseUrl}/issuer/pulldoc`;
+    const ts = this.escapeXml(new Date().toISOString());
+    const txn = this.escapeXml(`cc-${Date.now()}`);
+    const escapedOrgId = this.escapeXml(issuerId);
+    const escapedUri = this.escapeXml(uri);
+    const escapedSubject = this.escapeXml(digiLockerSubject);
+
     const xmlBody = [
       '<?xml version="1.0" encoding="UTF-8"?>',
-      `<PullDocRequest ver="1.0" ts="${new Date().toISOString()}" txn="cc-${Date.now()}" orgId="${issuerId}" format="both">`,
+      `<PullDocRequest ver="1.0" ts="${ts}" txn="${txn}" orgId="${escapedOrgId}" format="both">`,
       '  <DocDetails>',
-      `    <URI>${uri}</URI>`,
-      `    <DigiLockerId>${digiLockerSubject}</DigiLockerId>`,
+      `    <URI>${escapedUri}</URI>`,
+      `    <DigiLockerId>${escapedSubject}</DigiLockerId>`,
       '  </DocDetails>',
       '</PullDocRequest>',
     ].join('\n');
@@ -194,6 +218,7 @@ export class DigiLockerVerificationService {
           Accept: 'application/xml',
         },
         body: xmlBody,
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       });
       if (!res.ok) {
         return { present: false, error: `Issuer endpoint HTTP ${res.status}` };
@@ -211,9 +236,10 @@ export class DigiLockerVerificationService {
 
       let fields: ParsedCertificateFields | undefined;
       if (dataContentB64) {
-        const decodedXml = Buffer.from(String(dataContentB64), 'base64').toString(
-          'utf8',
-        );
+        const decodedXml = Buffer.from(
+          String(dataContentB64),
+          'base64',
+        ).toString('utf8');
         fields = this.parseAcademicXml(decodedXml);
       }
 
@@ -237,44 +263,45 @@ export class DigiLockerVerificationService {
     status: VerificationFieldStatus;
     notes: string;
   } {
-    const candidates = [
+    const allValues = [
       input.uploadedValue,
       input.digiLockerPdfValue,
       input.digiLockerXmlValue,
       input.issuerRecordValue,
     ].filter((v): v is string => Boolean(v && v.trim()));
 
-    if (candidates.length === 0) {
+    if (allValues.length === 0) {
       return {
         status: VerificationFieldStatus.MISSING,
-        notes: 'Field absent in all available sources.',
+        notes: input.mandatory
+          ? 'Mandatory field is missing across all certificate sources.'
+          : 'Not applicable or unavailable in certificate sources.',
       };
     }
 
-    const core = [
-      input.digiLockerPdfValue,
+    const authoritativeValues = [
       input.digiLockerXmlValue,
       input.issuerRecordValue,
     ].filter((v): v is string => Boolean(v && v.trim()));
 
-    if (core.length === 0) {
+    if (input.mandatory && authoritativeValues.length === 0) {
       return {
         status: VerificationFieldStatus.MISSING,
-        notes: 'Field missing from DigiLocker / issuer evidence.',
+        notes: 'Mandatory field is missing from DigiLocker XML / issuer record.',
       };
     }
 
-    const normalizedSet = new Set(candidates.map((c) => this.normalizeVal(c)));
-    if (normalizedSet.size === 1) {
+    if (allValues.length < 2) {
       return {
-        status: VerificationFieldStatus.MATCHED,
-        notes: 'Consistent across available sources.',
+        status: VerificationFieldStatus.MISSING,
+        notes: input.mandatory
+          ? 'Insufficient sources to confirm mandatory field.'
+          : 'Available in only one source; cannot cross-verify.',
       };
     }
 
-    // Special handling for marks like "875/1000" vs "875 / 1000"
     const compactSet = new Set(
-      candidates.map((c) => this.normalizeVal(c).replace(/\s+/g, '')),
+      allValues.map((c) => this.normalizeVal(c).replace(/\s+/g, '')),
     );
     if (compactSet.size === 1) {
       return {
@@ -309,7 +336,7 @@ export class DigiLockerVerificationService {
       this.configService.get<string>('digilocker.baseUrl') ||
       'http://localhost:3001';
 
-    // Locate trainee's uploaded certificate evidence (Input A)
+    // 1. Validate trainee's uploaded certificate (Input A - mandatory)
     const evidence = evidenceId
       ? await this.prisma.profileEvidence.findFirst({
           where: { id: evidenceId, userId },
@@ -319,32 +346,74 @@ export class DigiLockerVerificationService {
           orderBy: { createdAt: 'desc' },
         });
 
+    if (!evidence || !evidence.fileUrl) {
+      return this.persistFailureReport({
+        userId,
+        doc,
+        status: DigiLockerVerificationStatus.MISMATCH_DETECTED,
+        summary:
+          'Uploaded certificate is missing. Please upload your certificate in Step 2 before running verification.',
+        errorDetails: 'UPLOADED_CERTIFICATE_MISSING',
+      });
+    }
+
+    let uploadedBuffer: Buffer | null = null;
+    try {
+      uploadedBuffer = await this.storage.getObjectBuffer(evidence.fileUrl);
+    } catch (err: any) {
+      return this.persistFailureReport({
+        userId,
+        evidenceId: evidence.id,
+        doc,
+        uploadedFileName: evidence.fileName,
+        status: DigiLockerVerificationStatus.PARSE_ERROR,
+        summary: 'Uploaded certificate file could not be read from storage.',
+        errorDetails: err?.message || 'UPLOADED_FILE_UNREADABLE',
+      });
+    }
+
+    if (!uploadedBuffer || uploadedBuffer.length === 0) {
+      return this.persistFailureReport({
+        userId,
+        evidenceId: evidence.id,
+        doc,
+        uploadedFileName: evidence.fileName,
+        status: DigiLockerVerificationStatus.PARSE_ERROR,
+        summary: 'Uploaded certificate file is missing or empty in storage.',
+        errorDetails: 'UPLOADED_FILE_UNREADABLE',
+      });
+    }
+
+    const uploadedSha256 = this.crypto.sha256Hex(uploadedBuffer);
+    let uploadedFields: ParsedCertificateFields = {};
+    const looksLikePdf =
+      uploadedBuffer.subarray(0, 5).toString('ascii') === '%PDF-' ||
+      evidence.fileName.toLowerCase().endsWith('.pdf');
+
+    if (looksLikePdf) {
+      try {
+        const uploadedText = await this.extractPdfText(uploadedBuffer);
+        uploadedFields = this.parsePdfFields(uploadedText);
+      } catch (err: any) {
+        return this.persistFailureReport({
+          userId,
+          evidenceId: evidence.id,
+          doc,
+          uploadedFileName: evidence.fileName,
+          uploadedSha256,
+          status: DigiLockerVerificationStatus.PARSE_ERROR,
+          summary: 'Uploaded certificate PDF is unreadable or corrupted.',
+          errorDetails: err?.message || 'UPLOADED_PDF_PARSE_ERROR',
+        });
+      }
+    }
+
     const user = await this.prisma.user.findUnique({
       where: { id: userId },
       select: { fullName: true, email: true },
     });
 
-    let uploadedBuffer: Buffer | null = null;
-    let uploadedSha256: string | null = null;
-    let uploadedFields: ParsedCertificateFields = {};
-    if (evidence?.fileUrl) {
-      try {
-        uploadedBuffer = await this.storage.getObjectBuffer(evidence.fileUrl);
-        if (uploadedBuffer) {
-          uploadedSha256 = this.crypto.sha256Hex(uploadedBuffer);
-          if (uploadedBuffer.subarray(0, 5).toString('ascii') === '%PDF-') {
-            const uploadedText = await this.extractPdfText(uploadedBuffer);
-            uploadedFields = this.parsePdfFields(uploadedText);
-          }
-        }
-      } catch (err: any) {
-        this.logger.warn(
-          `Could not parse uploaded evidence ${evidence.id}: ${err?.message}`,
-        );
-      }
-    }
-
-    // Retrieve DigiLocker PDF (Input B - PDF)
+    // 2. Retrieve DigiLocker PDF (Input B - PDF)
     let dlPdfBuffer: Buffer;
     let dlPdfSha256: string;
     let dlPdfText = '';
@@ -355,13 +424,14 @@ export class DigiLockerVerificationService {
       const pdfUrl = `${baseUrl}/oauth2/1/file/${encodeURIComponent(doc.providerUri)}`;
       const pdfRes = await fetch(pdfUrl, {
         headers: { Authorization: `Bearer ${accessToken}` },
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       });
       if (!pdfRes.ok) {
         return this.persistFailureReport({
           userId,
-          evidenceId: evidence?.id,
+          evidenceId: evidence.id,
           doc,
-          uploadedFileName: evidence?.fileName,
+          uploadedFileName: evidence.fileName,
           uploadedSha256,
           status: DigiLockerVerificationStatus.PROVIDER_ERROR,
           summary: `Mock DigiLocker PDF retrieval failed with HTTP ${pdfRes.status}.`,
@@ -373,9 +443,9 @@ export class DigiLockerVerificationService {
       if (!contentType.toLowerCase().includes('pdf')) {
         return this.persistFailureReport({
           userId,
-          evidenceId: evidence?.id,
+          evidenceId: evidence.id,
           doc,
-          uploadedFileName: evidence?.fileName,
+          uploadedFileName: evidence.fileName,
           uploadedSha256,
           status: DigiLockerVerificationStatus.PARSE_ERROR,
           summary: `Unexpected content-type '${contentType}' returned for DigiLocker PDF.`,
@@ -385,7 +455,9 @@ export class DigiLockerVerificationService {
 
       dlPdfBuffer = Buffer.from(await pdfRes.arrayBuffer());
       if (dlPdfBuffer.length > 10 * 1024 * 1024) {
-        throw new BadRequestException('Retrieved DigiLocker PDF exceeds 10 MB limit.');
+        throw new BadRequestException(
+          'Retrieved DigiLocker PDF exceeds 10 MB limit.',
+        );
       }
       dlPdfSha256 = this.crypto.sha256Hex(dlPdfBuffer);
 
@@ -395,9 +467,9 @@ export class DigiLockerVerificationService {
       } catch (parseErr: any) {
         return this.persistFailureReport({
           userId,
-          evidenceId: evidence?.id,
+          evidenceId: evidence.id,
           doc,
-          uploadedFileName: evidence?.fileName,
+          uploadedFileName: evidence.fileName,
           uploadedSha256,
           status: DigiLockerVerificationStatus.PARSE_ERROR,
           summary: 'Failed to parse DigiLocker PDF document.',
@@ -405,7 +477,6 @@ export class DigiLockerVerificationService {
         });
       }
 
-      // Persist retrieved PDF in object storage if configured
       try {
         const key = `digilocker/${userId}/${doc.id}-${dlPdfSha256.slice(0, 12)}.pdf`;
         const stored = await this.storage.uploadBuffer(
@@ -422,9 +493,9 @@ export class DigiLockerVerificationService {
     } catch (err: any) {
       return this.persistFailureReport({
         userId,
-        evidenceId: evidence?.id,
+        evidenceId: evidence.id,
         doc,
-        uploadedFileName: evidence?.fileName,
+        uploadedFileName: evidence.fileName,
         uploadedSha256,
         status: DigiLockerVerificationStatus.PROVIDER_ERROR,
         summary: 'Unable to retrieve certificate PDF from Mock DigiLocker.',
@@ -432,11 +503,10 @@ export class DigiLockerVerificationService {
       });
     }
 
-    // Retrieve DigiLocker XML (Input B - XML)
+    // 3. Retrieve DigiLocker XML (Input B - XML) with explicit status handling
     let dlXmlText: string | null = null;
     let dlXmlFields: ParsedCertificateFields = {};
     let xmlMissingIssuerRecord = false;
-    let xmlParseError: string | null = null;
 
     try {
       const xmlUrl = `${baseUrl}/oauth2/1/xml/${encodeURIComponent(doc.providerUri)}`;
@@ -445,26 +515,78 @@ export class DigiLockerVerificationService {
           Authorization: `Bearer ${accessToken}`,
           Accept: 'application/xml, application/json',
         },
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       });
 
       if (xmlRes.status === 404) {
         const errBody = await xmlRes.text();
         if (errBody.includes('issuer_record_not_found')) {
           xmlMissingIssuerRecord = true;
+        } else {
+          return this.persistFailureReport({
+            userId,
+            evidenceId: evidence.id,
+            doc,
+            uploadedFileName: evidence.fileName,
+            uploadedSha256,
+            status: DigiLockerVerificationStatus.ISSUER_RECORD_MISSING,
+            summary: 'DigiLocker XML document or issuer record was not found (HTTP 404).',
+            errorDetails: 'HTTP 404 on /oauth2/1/xml',
+          });
         }
-      } else if (xmlRes.ok) {
+      } else if (xmlRes.status === 401 || xmlRes.status === 403) {
+        return this.persistFailureReport({
+          userId,
+          evidenceId: evidence.id,
+          doc,
+          uploadedFileName: evidence.fileName,
+          uploadedSha256,
+          status: DigiLockerVerificationStatus.PROVIDER_ERROR,
+          summary: `Authentication or permission error while retrieving DigiLocker XML (HTTP ${xmlRes.status}).`,
+          errorDetails: `HTTP ${xmlRes.status} on /oauth2/1/xml`,
+        });
+      } else if (!xmlRes.ok) {
+        return this.persistFailureReport({
+          userId,
+          evidenceId: evidence.id,
+          doc,
+          uploadedFileName: evidence.fileName,
+          uploadedSha256,
+          status: DigiLockerVerificationStatus.PROVIDER_ERROR,
+          summary: `Mock DigiLocker XML endpoint returned server error (HTTP ${xmlRes.status}).`,
+          errorDetails: `HTTP ${xmlRes.status} on /oauth2/1/xml`,
+        });
+      } else {
         dlXmlText = await xmlRes.text();
         try {
           dlXmlFields = this.parseAcademicXml(dlXmlText);
         } catch (err: any) {
-          xmlParseError = err?.message || 'Invalid AcademicCertificate XML';
+          return this.persistFailureReport({
+            userId,
+            evidenceId: evidence.id,
+            doc,
+            uploadedFileName: evidence.fileName,
+            uploadedSha256,
+            status: DigiLockerVerificationStatus.PARSE_ERROR,
+            summary: 'Retrieved DigiLocker XML could not be parsed cleanly.',
+            errorDetails: err?.message || 'Invalid AcademicCertificate XML',
+          });
         }
       }
     } catch (err: any) {
-      xmlParseError = err?.message || 'XML retrieval error';
+      return this.persistFailureReport({
+        userId,
+        evidenceId: evidence.id,
+        doc,
+        uploadedFileName: evidence.fileName,
+        uploadedSha256,
+        status: DigiLockerVerificationStatus.PROVIDER_ERROR,
+        summary: 'Unable to retrieve certificate XML from Mock DigiLocker.',
+        errorDetails: err?.message || 'XML retrieval error',
+      });
     }
 
-    // Retrieve Independent Issuer Verification Record (Input C)
+    // 4. Retrieve Independent Issuer Verification Record (Input C)
     const issuerLookup = await this.fetchIndependentIssuerRecord(
       baseUrl,
       doc.providerUri,
@@ -473,10 +595,11 @@ export class DigiLockerVerificationService {
     );
 
     const issuerPresent =
-      issuerLookup.present && !xmlMissingIssuerRecord && Boolean(issuerLookup.fields);
+      issuerLookup.present &&
+      !xmlMissingIssuerRecord &&
+      Boolean(issuerLookup.fields);
     const issuerFields = issuerLookup.fields || {};
 
-    // Update cached document artifacts
     await this.prisma.digiLockerDocument.update({
       where: { id: doc.id },
       data: {
@@ -492,24 +615,23 @@ export class DigiLockerVerificationService {
       },
     });
 
-    if (xmlParseError && !xmlMissingIssuerRecord) {
-      return this.persistFailureReport({
-        userId,
-        evidenceId: evidence?.id,
-        doc,
-        uploadedFileName: evidence?.fileName,
-        uploadedSha256,
-        status: DigiLockerVerificationStatus.PARSE_ERROR,
-        summary: 'Retrieved DigiLocker XML could not be parsed cleanly.',
-        errorDetails: xmlParseError,
-      });
-    }
+    // 5. Three-way PDF SHA-256 hash comparison
+    const uploadedVsDigiLockerPdfMatch = Boolean(
+      uploadedSha256 && dlPdfSha256 && uploadedSha256 === dlPdfSha256,
+    );
+    const uploadedVsIssuerPdfMatch = issuerLookup.pdfSha256
+      ? uploadedSha256 === issuerLookup.pdfSha256
+      : null;
+    const digiLockerVsIssuerPdfMatch = issuerLookup.pdfSha256
+      ? dlPdfSha256 === issuerLookup.pdfSha256
+      : null;
 
-    // Field-by-field comparison across Inputs A, B (PDF & XML), and C (Issuer Record)
+    // 6. Field-by-field comparison across Inputs A, B, and C
     const comparisons: FieldComparisonInput[] = [
       {
         fieldName: 'studentName',
         fieldLabel: 'Student Full Name',
+        mandatory: true,
         uploadedValue: uploadedFields.studentName || user?.fullName || null,
         digiLockerPdfValue: dlPdfFields.studentName || null,
         digiLockerXmlValue: dlXmlFields.studentName || null,
@@ -518,30 +640,48 @@ export class DigiLockerVerificationService {
       {
         fieldName: 'certificateNumber',
         fieldLabel: 'Certificate Number / ID',
+        mandatory: true,
         uploadedValue: uploadedFields.certificateNumber || null,
-        digiLockerPdfValue: dlPdfFields.certificateNumber || doc.certificateId || null,
+        digiLockerPdfValue:
+          dlPdfFields.certificateNumber || doc.certificateId || null,
         digiLockerXmlValue: dlXmlFields.certificateNumber || null,
         issuerRecordValue: issuerFields.certificateNumber || null,
       },
       {
         fieldName: 'issuerName',
         fieldLabel: 'Institution / Issuer Name',
-        uploadedValue: uploadedFields.issuerName || (evidence?.provider && evidence.provider !== 'Not provided' ? evidence.provider : null),
+        mandatory: true,
+        uploadedValue:
+          uploadedFields.issuerName ||
+          (evidence.provider && evidence.provider !== 'Not provided'
+            ? evidence.provider
+            : null),
         digiLockerPdfValue: dlPdfFields.issuerName || doc.issuerName || null,
         digiLockerXmlValue: dlXmlFields.issuerName || null,
         issuerRecordValue: issuerFields.issuerName || null,
       },
       {
         fieldName: 'qualification',
-        fieldLabel: 'Qualification',
+        fieldLabel: 'Qualification / Course',
+        mandatory: true,
         uploadedValue: uploadedFields.qualification || null,
         digiLockerPdfValue: dlPdfFields.qualification || doc.name || null,
         digiLockerXmlValue: dlXmlFields.qualification || null,
         issuerRecordValue: issuerFields.qualification || null,
       },
       {
+        fieldName: 'issueDate',
+        fieldLabel: 'Issue Date',
+        mandatory: true,
+        uploadedValue: uploadedFields.issueDate || null,
+        digiLockerPdfValue: dlPdfFields.issueDate || null,
+        digiLockerXmlValue: dlXmlFields.issueDate || null,
+        issuerRecordValue: issuerFields.issueDate || null,
+      },
+      {
         fieldName: 'marks',
         fieldLabel: 'Marks',
+        mandatory: false,
         uploadedValue: uploadedFields.marks || null,
         digiLockerPdfValue: dlPdfFields.marks || null,
         digiLockerXmlValue: dlXmlFields.marks || null,
@@ -550,6 +690,7 @@ export class DigiLockerVerificationService {
       {
         fieldName: 'cgpa',
         fieldLabel: 'CGPA',
+        mandatory: false,
         uploadedValue: uploadedFields.cgpa || null,
         digiLockerPdfValue: dlPdfFields.cgpa || null,
         digiLockerXmlValue: dlXmlFields.cgpa || null,
@@ -558,24 +699,22 @@ export class DigiLockerVerificationService {
       {
         fieldName: 'grade',
         fieldLabel: 'Grade',
+        mandatory: false,
         uploadedValue: uploadedFields.grade || null,
         digiLockerPdfValue: dlPdfFields.grade || null,
         digiLockerXmlValue: dlXmlFields.grade || null,
         issuerRecordValue: issuerFields.grade || null,
       },
       {
-        fieldName: 'issueDate',
-        fieldLabel: 'Issue Date',
-        uploadedValue: uploadedFields.issueDate || null,
-        digiLockerPdfValue: dlPdfFields.issueDate || null,
-        digiLockerXmlValue: dlXmlFields.issueDate || null,
-        issuerRecordValue: issuerFields.issueDate || null,
-      },
-      {
         fieldName: 'documentStatus',
         fieldLabel: 'Document Status',
-        uploadedValue: uploadedFields.status ? this.normalizeStatus(uploadedFields.status) : null,
-        digiLockerPdfValue: dlPdfFields.status ? this.normalizeStatus(dlPdfFields.status) : null,
+        mandatory: false,
+        uploadedValue: uploadedFields.status
+          ? this.normalizeStatus(uploadedFields.status)
+          : null,
+        digiLockerPdfValue: dlPdfFields.status
+          ? this.normalizeStatus(dlPdfFields.status)
+          : null,
         digiLockerXmlValue: dlXmlFields.status || null,
         issuerRecordValue: issuerFields.status || null,
       },
@@ -599,14 +738,22 @@ export class DigiLockerVerificationService {
     const missingFieldsCount = fieldResults.filter(
       (f) => f.status === VerificationFieldStatus.MISSING,
     ).length;
+    const mandatoryMissingFields = fieldResults.filter(
+      (f, idx) =>
+        comparisons[idx].mandatory &&
+        f.status === VerificationFieldStatus.MISSING,
+    );
 
     const effectiveStatus = this.normalizeStatus(
-      issuerFields.status || dlXmlFields.status || dlPdfFields.status || doc.providerStatus,
+      issuerFields.status ||
+        dlXmlFields.status ||
+        dlPdfFields.status ||
+        doc.providerStatus,
     );
     const isRevoked = effectiveStatus === 'REVOKED';
 
     const pdfBytesMatch =
-      Boolean(uploadedSha256 && dlPdfSha256 && uploadedSha256 === dlPdfSha256);
+      uploadedVsDigiLockerPdfMatch && uploadedVsIssuerPdfMatch !== false;
 
     const nameMismatch =
       fieldResults.find((f) => f.fieldName === 'studentName')?.status ===
@@ -620,42 +767,55 @@ export class DigiLockerVerificationService {
 
     if (isRevoked) {
       finalStatus = DigiLockerVerificationStatus.CERTIFICATE_REVOKED;
-      summary = 'Certificate has been REVOKED by the issuing institution.';
+      summary = 'The issuing institution has revoked this certificate.';
     } else if (!issuerPresent) {
       finalStatus = DigiLockerVerificationStatus.ISSUER_RECORD_MISSING;
+      summary = 'Independent issuer verification record is unavailable.';
+    } else if (digiLockerVsIssuerPdfMatch === false) {
+      finalStatus = DigiLockerVerificationStatus.MISMATCH_DETECTED;
       summary =
-        'Independent issuer verification record is missing. Cannot confirm authenticity.';
+        'DigiLocker PDF hash does not match the independent issuer PDF hash.';
     } else if (nameMismatch) {
       finalStatus = DigiLockerVerificationStatus.IDENTITY_MISMATCH;
-      summary = 'Student identity/name mismatch detected across certificate sources.';
+      summary =
+        'Student identity/name mismatch detected across certificate sources.';
     } else if (certNoMismatch) {
       finalStatus = DigiLockerVerificationStatus.CERTIFICATE_NUMBER_MISMATCH;
       summary = 'Certificate ID / number mismatch detected across sources.';
     } else if (mismatchedFieldsCount > 0) {
       finalStatus = DigiLockerVerificationStatus.MISMATCH_DETECTED;
       summary = `Academic field discrepancy detected (${mismatchedFieldsCount} mismatched field(s)).`;
+    } else if (mandatoryMissingFields.length > 0) {
+      finalStatus = DigiLockerVerificationStatus.MISMATCH_DETECTED;
+      summary = `Incomplete evidence: mandatory field(s) missing (${mandatoryMissingFields
+        .map((f) => f.fieldLabel)
+        .join(', ')}).`;
     } else if (pdfBytesMatch) {
       finalStatus = DigiLockerVerificationStatus.VERIFIED_EXACT_MATCH;
       summary =
         'Exact document match: uploaded PDF, DigiLocker PDF/XML, and independent issuer record match.';
     } else {
-      finalStatus = DigiLockerVerificationStatus.VERIFIED_FIELDS_MATCH_DIFFERENT_PDF;
-      summary =
-        'Academic fields match across DigiLocker PDF, XML, and independent issuer record (PDF byte digest differs from uploaded file).';
+      finalStatus =
+        DigiLockerVerificationStatus.VERIFIED_FIELDS_MATCH_DIFFERENT_PDF;
+      summary = 'PDF files differ, but the available certificate fields match.';
     }
 
     const academicFieldsMatch =
-      issuerPresent && !isRevoked && mismatchedFieldsCount === 0;
+      issuerPresent &&
+      !isRevoked &&
+      mismatchedFieldsCount === 0 &&
+      mandatoryMissingFields.length === 0 &&
+      digiLockerVsIssuerPdfMatch !== false;
 
     const report = await this.prisma.$transaction(async (prisma) => {
       const created = await prisma.certificateVerificationReport.create({
         data: {
           userId,
-          evidenceId: evidence?.id || null,
+          evidenceId: evidence.id,
           digiLockerDocumentId: doc.id,
           status: finalStatus,
           summary,
-          uploadedFileName: evidence?.fileName || null,
+          uploadedFileName: evidence.fileName,
           uploadedFileSha256: uploadedSha256,
           digiLockerUri: doc.providerUri,
           certificateNumber:
@@ -676,11 +836,15 @@ export class DigiLockerVerificationService {
           mismatchedFieldsCount,
           missingFieldsCount,
           evidenceRefs: {
-            uploadedEvidenceId: evidence?.id || null,
+            uploadedEvidenceId: evidence.id,
             digiLockerDocumentId: doc.id,
             digiLockerPdfStorageKey: dlPdfStorageKey,
+            uploadedFileSha256: uploadedSha256,
             digiLockerPdfSha256: dlPdfSha256,
             issuerRecordPdfSha256: issuerLookup.pdfSha256 || null,
+            uploadedVsDigiLockerPdfMatch,
+            uploadedVsIssuerPdfMatch,
+            digiLockerVsIssuerPdfMatch,
           },
           fieldResults: {
             create: fieldResults.map((f) => ({
@@ -708,6 +872,7 @@ export class DigiLockerVerificationService {
             documentUri: doc.providerUri,
             issuerRecordPresent: issuerPresent,
             mismatchedFieldsCount,
+            missingFieldsCount,
           },
         },
       });
