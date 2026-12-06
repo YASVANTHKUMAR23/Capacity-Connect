@@ -159,13 +159,32 @@ export class DigiLockerOidcService {
     }
 
     const expectedOrigin = new URL(expectedIssuer).origin;
-    if (
-      new URL(metadata.authorization_endpoint).origin !== expectedOrigin ||
-      new URL(metadata.token_endpoint).origin !== expectedOrigin
-    ) {
-      throw new BadRequestException(
-        'Discovered authorization or token endpoint does not match expected Mock DigiLocker origin.',
-      );
+    const endpointsToValidate: Array<[string, string]> = [
+      ['authorization_endpoint', metadata.authorization_endpoint],
+      ['token_endpoint', metadata.token_endpoint],
+      ['jwks_uri', metadata.jwks_uri],
+    ];
+    if (metadata.revocation_endpoint) {
+      endpointsToValidate.push([
+        'revocation_endpoint',
+        metadata.revocation_endpoint,
+      ]);
+    }
+
+    for (const [name, endpointUrl] of endpointsToValidate) {
+      let endpointOrigin: string;
+      try {
+        endpointOrigin = new URL(endpointUrl).origin;
+      } catch {
+        throw new BadRequestException(
+          `Discovered ${name} is not a valid URL.`,
+        );
+      }
+      if (endpointOrigin !== expectedOrigin) {
+        throw new BadRequestException(
+          `Discovered ${name} does not match expected Mock DigiLocker origin.`,
+        );
+      }
     }
 
     if (

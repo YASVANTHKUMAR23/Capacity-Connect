@@ -386,15 +386,25 @@ export class DigiLockerVerificationService {
 
     const uploadedSha256 = this.crypto.sha256Hex(uploadedBuffer);
     let uploadedFields: ParsedCertificateFields = {};
-    const looksLikePdf =
-      uploadedBuffer.subarray(0, 5).toString('ascii') === '%PDF-' ||
-      evidence.fileName.toLowerCase().endsWith('.pdf');
+    const isPdfSignature =
+      uploadedBuffer.subarray(0, 5).toString('ascii') === '%PDF-';
 
-    if (looksLikePdf) {
-      try {
-        const uploadedText = await this.extractPdfText(uploadedBuffer);
-        uploadedFields = this.parsePdfFields(uploadedText);
-      } catch (err: any) {
+    if (!isPdfSignature) {
+      return this.persistFailureReport({
+        userId,
+        evidenceId: evidence.id,
+        doc,
+        uploadedFileName: evidence.fileName,
+        uploadedSha256,
+        status: DigiLockerVerificationStatus.PARSE_ERROR,
+        summary: 'Uploaded certificate must be a valid PDF file.',
+        errorDetails: 'UPLOADED_INVALID_PDF',
+      });
+    }
+
+    try {
+      const uploadedText = await this.extractPdfText(uploadedBuffer);
+      if (!uploadedText || !uploadedText.trim()) {
         return this.persistFailureReport({
           userId,
           evidenceId: evidence.id,
@@ -402,10 +412,22 @@ export class DigiLockerVerificationService {
           uploadedFileName: evidence.fileName,
           uploadedSha256,
           status: DigiLockerVerificationStatus.PARSE_ERROR,
-          summary: 'Uploaded certificate PDF is unreadable or corrupted.',
-          errorDetails: err?.message || 'UPLOADED_PDF_PARSE_ERROR',
+          summary: 'Uploaded certificate PDF contains no readable text.',
+          errorDetails: 'UPLOADED_PDF_EMPTY_TEXT',
         });
       }
+      uploadedFields = this.parsePdfFields(uploadedText);
+    } catch (err: any) {
+      return this.persistFailureReport({
+        userId,
+        evidenceId: evidence.id,
+        doc,
+        uploadedFileName: evidence.fileName,
+        uploadedSha256,
+        status: DigiLockerVerificationStatus.PARSE_ERROR,
+        summary: 'Uploaded certificate PDF is unreadable or corrupted.',
+        errorDetails: err?.message || 'UPLOADED_PDF_PARSE_ERROR',
+      });
     }
 
     const user = await this.prisma.user.findUnique({
@@ -753,7 +775,9 @@ export class DigiLockerVerificationService {
     const isRevoked = effectiveStatus === 'REVOKED';
 
     const pdfBytesMatch =
-      uploadedVsDigiLockerPdfMatch && uploadedVsIssuerPdfMatch !== false;
+      uploadedVsDigiLockerPdfMatch &&
+      uploadedVsIssuerPdfMatch === true &&
+      digiLockerVsIssuerPdfMatch === true;
 
     const nameMismatch =
       fieldResults.find((f) => f.fieldName === 'studentName')?.status ===
@@ -797,7 +821,9 @@ export class DigiLockerVerificationService {
     } else {
       finalStatus =
         DigiLockerVerificationStatus.VERIFIED_FIELDS_MATCH_DIFFERENT_PDF;
-      summary = 'PDF files differ, but the available certificate fields match.';
+      summary = !issuerLookup.pdfSha256
+        ? 'Certificate fields match, but exact PDF byte-level match could not be confirmed because the independent issuer PDF hash is unavailable.'
+        : 'PDF files differ, but the available certificate fields match.';
     }
 
     const academicFieldsMatch =

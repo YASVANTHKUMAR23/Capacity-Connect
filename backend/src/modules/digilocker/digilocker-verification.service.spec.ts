@@ -381,4 +381,57 @@ describe('DigiLockerVerificationService & DigiLockerService', () => {
       digiLockerService.getDocumentPdfBuffer('trainee-1', Role.TRAINEE, 'doc-1'),
     ).rejects.toThrow(ForbiddenException);
   });
+
+  it('15. fails when uploaded certificate is missing', async () => {
+    prisma.profileEvidence.findFirst.mockResolvedValueOnce(null);
+
+    const report = await verificationService.verifyDocument('user-1', 'doc-1');
+    expect(report.status).toBe(DigiLockerVerificationStatus.MISMATCH_DETECTED);
+    expect(report.summary).toContain('Uploaded certificate is missing');
+  });
+
+  it('16. fails with PARSE_ERROR when uploaded certificate is unavailable in storage', async () => {
+    storage.getObjectBuffer.mockRejectedValueOnce(new Error('Storage object not found'));
+
+    const report = await verificationService.verifyDocument('user-1', 'doc-1');
+    expect(report.status).toBe(DigiLockerVerificationStatus.PARSE_ERROR);
+    expect(report.summary).toContain('could not be read from storage');
+  });
+
+  it('17. fails with PARSE_ERROR when uploaded certificate is not a valid PDF', async () => {
+    storage.getObjectBuffer.mockResolvedValueOnce(Buffer.from('not-a-pdf-file'));
+
+    const report = await verificationService.verifyDocument('user-1', 'doc-1');
+    expect(report.status).toBe(DigiLockerVerificationStatus.PARSE_ERROR);
+    expect(report.summary).toContain('must be a valid PDF file');
+  });
+
+  it('18. fails with PARSE_ERROR when uploaded PDF contains empty or unreadable text', async () => {
+    jest.spyOn(verificationService, 'extractPdfText').mockResolvedValueOnce('   \n  ');
+
+    const report = await verificationService.verifyDocument('user-1', 'doc-1');
+    expect(report.status).toBe(DigiLockerVerificationStatus.PARSE_ERROR);
+    expect(report.summary).toContain('no readable text');
+  });
+
+  it('19. does not report VERIFIED_EXACT_MATCH when issuer PDF hash is unavailable', async () => {
+    jest.spyOn(verificationService, 'extractPdfText').mockResolvedValue(matchingPdfText);
+    mockProviderCalls({});
+    const origFetchIssuer = (verificationService as any).fetchIndependentIssuerRecord.bind(
+      verificationService,
+    );
+    jest
+      .spyOn(verificationService as any, 'fetchIndependentIssuerRecord')
+      .mockImplementationOnce(async (...args: any[]) => {
+        const res = await origFetchIssuer(...args);
+        return { ...res, pdfSha256: undefined };
+      });
+
+    const report = await verificationService.verifyDocument('user-1', 'doc-1');
+    expect(report.status).toBe(
+      DigiLockerVerificationStatus.VERIFIED_FIELDS_MATCH_DIFFERENT_PDF,
+    );
+    expect(report.pdfBytesMatch).toBe(false);
+    expect(report.summary).toContain('independent issuer PDF hash is unavailable');
+  });
 });

@@ -326,4 +326,69 @@ describe('DigiLockerOidcService & DigiLockerCryptoService', () => {
       'not connected or consent has been revoked',
     );
   });
+
+  it('8. accepts valid discovery metadata when all endpoints match configured origin', async () => {
+    jest.spyOn(global, 'fetch').mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({
+        issuer: 'http://localhost:3001',
+        authorization_endpoint: 'http://localhost:3001/oidc/auth',
+        token_endpoint: 'http://localhost:3001/oidc/token',
+        jwks_uri: 'http://localhost:3001/oidc/jwks',
+        revocation_endpoint: 'http://localhost:3001/oidc/revoke',
+      }),
+    } as any);
+
+    const metadata = await oidcService.getDiscoveryMetadata(true);
+    expect(metadata.jwks_uri).toBe('http://localhost:3001/oidc/jwks');
+    expect(metadata.revocation_endpoint).toBe('http://localhost:3001/oidc/revoke');
+  });
+
+  it('9. rejects discovery metadata when jwks_uri origin mismatches configured origin', async () => {
+    jest.spyOn(global, 'fetch').mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({
+        issuer: 'http://localhost:3001',
+        authorization_endpoint: 'http://localhost:3001/oidc/auth',
+        token_endpoint: 'http://localhost:3001/oidc/token',
+        jwks_uri: 'http://evil-jwks.local/oidc/jwks',
+      }),
+    } as any);
+
+    await expect(oidcService.getDiscoveryMetadata(true)).rejects.toThrow(
+      'Discovered jwks_uri does not match expected Mock DigiLocker origin',
+    );
+  });
+
+  it('10. rejects discovery metadata when optional revocation_endpoint origin mismatches configured origin', async () => {
+    jest.spyOn(global, 'fetch').mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({
+        issuer: 'http://localhost:3001',
+        authorization_endpoint: 'http://localhost:3001/oidc/auth',
+        token_endpoint: 'http://localhost:3001/oidc/token',
+        jwks_uri: 'http://localhost:3001/oidc/jwks',
+        revocation_endpoint: 'http://evil-revoke.local/oidc/revoke',
+      }),
+    } as any);
+
+    await expect(oidcService.getDiscoveryMetadata(true)).rejects.toThrow(
+      'Discovered revocation_endpoint does not match expected Mock DigiLocker origin',
+    );
+  });
+
+  it('11. accepts discovery metadata when optional revocation_endpoint is absent', async () => {
+    jest.spyOn(global, 'fetch').mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({
+        issuer: 'http://localhost:3001',
+        authorization_endpoint: 'http://localhost:3001/oidc/auth',
+        token_endpoint: 'http://localhost:3001/oidc/token',
+        jwks_uri: 'http://localhost:3001/oidc/jwks',
+      }),
+    } as any);
+
+    const metadata = await oidcService.getDiscoveryMetadata(true);
+    expect(metadata.revocation_endpoint).toBeUndefined();
+  });
 });
