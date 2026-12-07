@@ -15,11 +15,11 @@ export const TraineeCourseFeedbackPage: React.FC<TraineeCourseFeedbackPageProps>
   const { submitCourseFeedback, selectedCourseId, courses } = useTraineeData();
   const selectedCourse = courses.find((course) => course.id === selectedCourseId);
 
-  const [overallRating, setOverallRating] = useState(4);
-  const [contentClarity, setContentClarity] = useState(5);
-  const [trainerDelivery, setTrainerDelivery] = useState(4);
-  const [resourceQuality, setResourceQuality] = useState(4);
-  const [paceOfCourse, setPaceOfCourse] = useState(3);
+  const [overallRating, setOverallRating] = useState(5);
+  const [teachingClarity, setTeachingClarity] = useState(5);
+  const [subjectExplanation, setSubjectExplanation] = useState(5);
+  const [practicalExplanation, setPracticalExplanation] = useState(4);
+  const [doubtClarification, setDoubtClarification] = useState(4);
   const [comments, setComments] = useState('');
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -33,10 +33,10 @@ export const TraineeCourseFeedbackPage: React.FC<TraineeCourseFeedbackPageProps>
       selectedCourseId,
       overallRating,
       {
-        contentClarity,
-        trainerDelivery,
-        resourceQuality,
-        paceOfCourse,
+        teachingClarity,
+        subjectExplanation,
+        practicalExplanation,
+        doubtClarification,
       },
       comments
       );
@@ -100,45 +100,40 @@ export const TraineeCourseFeedbackPage: React.FC<TraineeCourseFeedbackPageProps>
           onSubmit={handleSubmit}
           className="lg:col-span-2 p-6 sm:p-8 rounded-[14px] bg-white border border-[#e6e9f2] shadow-2xs space-y-6"
         >
-          {/* Overall Rating */}
           <div>
             <label className="block text-sm font-bold text-[#1c2333] mb-2">
-              Your rating
+              5. Overall trainer rating
             </label>
             {renderStarRow(overallRating, setOverallRating)}
           </div>
 
           <div className="border-t border-slate-100 pt-4 space-y-4">
-            {/* Content clarity */}
             <div className="flex items-center justify-between gap-4">
               <span className="text-xs sm:text-sm font-medium text-[#1c2333]">
-                Content clarity
+                1. Trainer teaching clarity
               </span>
-              {renderStarRow(contentClarity, setContentClarity)}
+              {renderStarRow(teachingClarity, setTeachingClarity)}
             </div>
 
-            {/* Trainer delivery */}
             <div className="flex items-center justify-between gap-4">
               <span className="text-xs sm:text-sm font-medium text-[#1c2333]">
-                Trainer delivery
+                2. Subject explanation
               </span>
-              {renderStarRow(trainerDelivery, setTrainerDelivery)}
+              {renderStarRow(subjectExplanation, setSubjectExplanation)}
             </div>
 
-            {/* Resource quality */}
             <div className="flex items-center justify-between gap-4">
               <span className="text-xs sm:text-sm font-medium text-[#1c2333]">
-                Resource quality
+                3. Practical explanation
               </span>
-              {renderStarRow(resourceQuality, setResourceQuality)}
+              {renderStarRow(practicalExplanation, setPracticalExplanation)}
             </div>
 
-            {/* Pace of the course */}
             <div className="flex items-center justify-between gap-4">
               <span className="text-xs sm:text-sm font-medium text-[#1c2333]">
-                Pace of the course
+                4. Doubt clarification
               </span>
-              {renderStarRow(paceOfCourse, setPaceOfCourse)}
+              {renderStarRow(doubtClarification, setDoubtClarification)}
             </div>
           </div>
 

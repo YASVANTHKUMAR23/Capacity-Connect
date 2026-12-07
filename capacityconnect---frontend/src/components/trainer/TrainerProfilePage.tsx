@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   UserCircle2,
   Award,
@@ -17,6 +17,7 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import { useTrainerData } from '../../context/TrainerDataContext';
+import { trainerApi } from '../../services/trainerApi';
 import { ProfileSkeleton } from '../common/Skeleton';
 
 interface TrainerProfilePageProps {
@@ -35,9 +36,41 @@ export const TrainerProfilePage: React.FC<TrainerProfilePageProps> = ({ showToas
   const [editName, setEditName] = useState(profile.name);
   const [editTitle, setEditTitle] = useState(profile.roleTitle);
   const [editDivision, setEditDivision] = useState(profile.division);
+  const [editOrganization, setEditOrganization] = useState((profile as any).organization || 'India Meteorological Department');
+  const [editQualification, setEditQualification] = useState(profile.qualifications?.[0]?.degree || '');
+  const [editDegreeSpec, setEditDegreeSpec] = useState((profile as any).degreeSpecialization || profile.specialization || '');
+  const [editYearsExp, setEditYearsExp] = useState<string>(String(profile.yearsExperience ?? 0));
+  const [editSubjectExpertise, setEditSubjectExpertise] = useState<string>(
+    Array.isArray((profile as any).subjectExpertise) ? (profile as any).subjectExpertise.join(', ') : '',
+  );
+  const [editCourseName, setEditCourseName] = useState((profile as any).primaryCourseName || '');
+  const [editCourseCategoryId, setEditCourseCategoryId] = useState((profile as any).primaryCourseCategoryId || '');
+  const [categories, setCategories] = useState<{ id: string; name: string; code: string }[]>([]);
   const [editPhone, setEditPhone] = useState(profile.phone);
   const [editOffice, setEditOffice] = useState(profile.officeLocation);
   const [editBio, setEditBio] = useState(profile.bio);
+
+  useEffect(() => {
+    setEditName(profile.name || '');
+    setEditTitle(profile.roleTitle || '');
+    setEditDivision(profile.division || '');
+    setEditOrganization((profile as any).organization || 'India Meteorological Department');
+    setEditQualification(profile.qualifications?.[0]?.degree || '');
+    setEditDegreeSpec((profile as any).degreeSpecialization || profile.specialization || '');
+    setEditYearsExp(String(profile.yearsExperience ?? 0));
+    setEditSubjectExpertise(
+      Array.isArray((profile as any).subjectExpertise) ? (profile as any).subjectExpertise.join(', ') : '',
+    );
+    setEditCourseName((profile as any).primaryCourseName || '');
+    setEditCourseCategoryId((profile as any).primaryCourseCategoryId || '');
+    setEditPhone(profile.phone || '');
+    setEditOffice(profile.officeLocation || '');
+    setEditBio(profile.bio || '');
+  }, [profile]);
+
+  useEffect(() => {
+    trainerApi.getCategories().then(setCategories).catch(() => {});
+  }, []);
 
   // Add competency form
   const [compName, setCompName] = useState('');
@@ -50,14 +83,26 @@ export const TrainerProfilePage: React.FC<TrainerProfilePageProps> = ({ showToas
 
   const handleSaveProfile = (e: React.FormEvent) => {
     e.preventDefault();
+    const expertiseArr = editSubjectExpertise
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
     updateProfile({
       name: editName,
       roleTitle: editTitle,
+      designation: editTitle,
       division: editDivision,
+      organization: editOrganization,
+      qualification: editQualification,
+      degreeSpecialization: editDegreeSpec,
+      yearsExperience: Number(editYearsExp) || 0,
+      subjectExpertise: expertiseArr,
+      primaryCourseName: editCourseName,
+      primaryCourseCategoryId: editCourseCategoryId || undefined,
       phone: editPhone,
       officeLocation: editOffice,
       bio: editBio,
-    });
+    } as any);
     showToast('Trainer profile updated successfully.');
     setIsEditProfileOpen(false);
   };
@@ -324,6 +369,90 @@ export const TrainerProfilePage: React.FC<TrainerProfilePageProps> = ({ showToas
                     onChange={(e) => setEditOffice(e.target.value)}
                     className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl"
                   />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Educational Qualification</label>
+                  <input
+                    type="text"
+                    value={editQualification}
+                    onChange={(e) => setEditQualification(e.target.value)}
+                    className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Degree / Specialization</label>
+                  <input
+                    type="text"
+                    value={editDegreeSpec}
+                    onChange={(e) => setEditDegreeSpec(e.target.value)}
+                    className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Organization</label>
+                  <input
+                    type="text"
+                    value={editOrganization}
+                    onChange={(e) => setEditOrganization(e.target.value)}
+                    className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Experience (Years)</label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={60}
+                    value={editYearsExp}
+                    onChange={(e) => setEditYearsExp(e.target.value)}
+                    className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Subject Expertise (comma separated)
+                </label>
+                <input
+                  type="text"
+                  value={editSubjectExpertise}
+                  onChange={(e) => setEditSubjectExpertise(e.target.value)}
+                  placeholder="Doppler Radar, Tropical Cyclones"
+                  className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Primary Course Name</label>
+                  <input
+                    type="text"
+                    value={editCourseName}
+                    onChange={(e) => setEditCourseName(e.target.value)}
+                    className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Course Category</label>
+                  <select
+                    value={editCourseCategoryId}
+                    onChange={(e) => setEditCourseCategoryId(e.target.value)}
+                    className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl"
+                  >
+                    <option value="">Select category</option>
+                    {categories.map((cat) => (
+                      <option key={cat.id} value={cat.id}>
+                        {cat.name}
+                      </option>
+                    ))}
+                  </select>
                 </div>
               </div>
 

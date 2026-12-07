@@ -3,6 +3,7 @@ import { Eye, EyeOff, Shield, CloudSun } from 'lucide-react';
 import { Screen, UserAccount } from '../../types';
 import { authApi } from '../../services/authApi';
 import { traineeApi } from '../../services/traineeApi';
+import { trainerApi } from '../../services/trainerApi';
 import { TurnstileWidget } from '../common/TurnstileWidget';
 
 interface SignInScreenProps {
@@ -79,8 +80,19 @@ export const SignInScreen: React.FC<SignInScreenProps> = ({
 
       // 2. Trainer Login
       if (role === 'trainer') {
-        showToast(`Welcome, ${account.firstName}. Logged into Trainer Portal.`);
-        onNavigate('trainer-portal');
+        try {
+          const trainerOnboarding = await trainerApi.getOnboardingState();
+          if (trainerOnboarding.completed) {
+            showToast(`Welcome, ${account.firstName}. Logged into Trainer Portal.`);
+            onNavigate('trainer-portal');
+          } else {
+            showToast(`Welcome, ${account.firstName}! Complete your trainer onboarding to continue.`);
+            onNavigate('trainer-setup');
+          }
+        } catch {
+          showToast(`Welcome, ${account.firstName}. Logged into Trainer Portal.`);
+          onNavigate('trainer-portal');
+        }
         return;
       }
 

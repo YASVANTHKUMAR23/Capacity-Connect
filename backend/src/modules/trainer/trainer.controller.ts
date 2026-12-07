@@ -674,7 +674,22 @@ export class TrainerController {
     return { success: true, data: await this.trainerService.markAllNotificationsRead(trainerId) };
   }
 
-  // 8. Profile
+  // 8. Profile & Onboarding
+  @Get('categories')
+  async getCategories() {
+    return { success: true, data: await this.trainerService.getCourseCategories() };
+  }
+
+  @Get('onboarding')
+  async getOnboardingState(@CurrentUser('userId') trainerId: string) {
+    return { success: true, data: await this.trainerService.getOnboardingState(trainerId) };
+  }
+
+  @Post('onboarding')
+  async saveOnboarding(@CurrentUser('userId') trainerId: string, @Body() body: any) {
+    return { success: true, data: await this.trainerService.saveOnboarding(trainerId, body) };
+  }
+
   @Get('profile')
   async getProfile(@CurrentUser('userId') trainerId: string) {
     return { success: true, data: await this.trainerService.getProfile(trainerId) };

@@ -9,6 +9,7 @@ export type Screen =
   | 'access-denied'
   | 'admin-portal'
   | 'trainer-portal'
+  | 'trainer-setup'
   | 'trainee-portal'
   | 'trainee-setup'
   | 'trainee-take-assessment';

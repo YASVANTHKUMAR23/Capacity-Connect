@@ -1,5 +1,6 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useTraineeData } from '../../context/TraineeDataContext';
+import { competencyApi, TrainerRecommendationItem } from '../../services/competencyApi';
 import { TraineeTab, TraineeMentorItem } from '../../types';
 import { CardSkeleton } from '../common/Skeleton';
 import {
@@ -46,6 +47,26 @@ export const TraineeMentorsPage: React.FC<TraineeMentorsPageProps> = ({
 
   // Detail view modal
   const [mentorDetailModal, setMentorDetailModal] = useState<TraineeMentorItem | null>(null);
+  const [recommendedTrainers, setRecommendedTrainers] = useState<TrainerRecommendationItem[]>([]);
+  const [activeAssignments, setActiveAssignments] = useState<any[]>([]);
+  const [awaitingAllocation, setAwaitingAllocation] = useState(false);
+  const [selectedRecommendation, setSelectedRecommendation] = useState<TrainerRecommendationItem | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    competencyApi
+      .getTraineeRecommendations()
+      .then((res) => {
+        if (!active) return;
+        setRecommendedTrainers(res.recommendations || []);
+        setActiveAssignments(res.assignments || []);
+        setAwaitingAllocation(Boolean(res.awaitingAllocation));
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const domains = [
     'All',
@@ -167,6 +188,93 @@ export const TraineeMentorsPage: React.FC<TraineeMentorsPageProps> = ({
           ))}
         </div>
       </div>
+
+      {/* Dual-Competency Recommended Trainers Section */}
+      {(recommendedTrainers.length > 0 || activeAssignments.length > 0 || awaitingAllocation) && (
+        <div className="p-5 sm:p-6 rounded-[16px] bg-white border border-[#e6e9f2] shadow-2xs space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div>
+              <h2 className="text-base font-bold text-[#1c2333]">
+                Competency-Matched Trainers
+              </h2>
+              <p className="text-xs text-[#5b6478] mt-0.5">
+                Ranked by subject alignment, 70:30 trainer suitability, your learning gaps, and mentoring capacity
+              </p>
+            </div>
+            {awaitingAllocation && (
+              <span className="px-3 py-1 rounded-full text-xs font-semibold bg-amber-50 text-amber-800 border border-amber-200">
+                Awaiting trainer availability
+              </span>
+            )}
+          </div>
+
+          {activeAssignments.length > 0 && (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {activeAssignments.map((a) => (
+                <div key={a.id} className="p-4 rounded-xl bg-emerald-50/70 border border-emerald-200 text-xs space-y-1">
+                  <div className="flex items-center justify-between">
+                    <span className="font-bold text-emerald-900">
+                      {a.trainerName || 'Awaiting Trainer'} · {a.subject}
+                    </span>
+                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800">
+                      {a.status}
+                    </span>
+                  </div>
+                  <p className="text-emerald-800 leading-relaxed">{a.matchingExplanation}</p>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {recommendedTrainers.length > 0 && (
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+              {recommendedTrainers.slice(0, 6).map((rec) => (
+                <div
+                  key={`${rec.trainerId}-${rec.subject}`}
+                  className="p-4 rounded-xl border border-slate-200 hover:border-blue-300 bg-slate-50/40 flex flex-col justify-between gap-3 transition-all"
+                >
+                  <div>
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <h3 className="text-sm font-bold text-[#1c2333]">{rec.trainerName}</h3>
+                        <p className="text-xs text-blue-700 font-medium">{rec.designation}</p>
+                        <p className="text-[11px] text-[#5b6478]">{rec.organization}</p>
+                      </div>
+                      <span className="px-2.5 py-1 rounded-full text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 shrink-0">
+                        {Math.round(rec.compatibilityScore)}% Match
+                      </span>
+                    </div>
+
+                    <div className="mt-3 flex flex-wrap gap-1.5 text-[11px]">
+                      <span className="px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 font-semibold border border-blue-100">
+                        Subject: {rec.subject}
+                      </span>
+                      <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 font-medium">
+                        Suitability: {Math.round(rec.trainerSuitabilityScore)}%
+                      </span>
+                      <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 font-medium">
+                        {rec.capacity.availableSeats}/{rec.capacity.maxActiveTrainees} seats open
+                      </span>
+                    </div>
+
+                    <p className="mt-2.5 text-[11.5px] text-slate-600 leading-relaxed line-clamp-3">
+                      {rec.matchingExplanation}
+                    </p>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => setSelectedRecommendation(rec)}
+                    className="w-full py-2 px-3 rounded-lg border border-blue-200 bg-white hover:bg-blue-50 text-blue-700 text-xs font-semibold transition-colors cursor-pointer"
+                  >
+                    Why recommended
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Filter Chips & Search Bar */}
       <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
@@ -488,6 +596,77 @@ export const TraineeMentorsPage: React.FC<TraineeMentorsPageProps> = ({
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Recommendation Explanation Modal */}
+      {selectedRecommendation && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-xs">
+          <div className="w-full max-w-lg bg-white rounded-2xl shadow-2xl border border-slate-200 p-6 space-y-4 text-xs">
+            <div className="flex items-start justify-between pb-3 border-b border-slate-100">
+              <div>
+                <h3 className="text-base font-bold text-[#1c2333]">{selectedRecommendation.trainerName}</h3>
+                <p className="text-xs text-blue-700 font-semibold">
+                  {selectedRecommendation.designation} · {selectedRecommendation.organization}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedRecommendation(null)}
+                className="p-1 text-slate-400 hover:text-slate-600 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-3.5 rounded-xl bg-blue-50 border border-blue-100 space-y-1.5">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-blue-800 block">
+                Why This Trainer Matches You
+              </span>
+              <p className="text-slate-700 leading-relaxed">{selectedRecommendation.matchingExplanation}</p>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div className="p-3 rounded-xl bg-slate-50 border border-slate-100">
+                <span className="text-slate-500 block">Subject & Gap Alignment</span>
+                <span className="font-bold text-slate-900 mt-0.5 block">
+                  {selectedRecommendation.subject} ({selectedRecommendation.traineeGapStatus})
+                </span>
+              </div>
+              <div className="p-3 rounded-xl bg-slate-50 border border-slate-100">
+                <span className="text-slate-500 block">Trainer Suitability (70:30)</span>
+                <span className="font-bold text-slate-900 mt-0.5 block">
+                  {Math.round(selectedRecommendation.trainerSuitabilityScore)}% (Info {Math.round(selectedRecommendation.trainerInformationScore)}%
+                  {selectedRecommendation.trainerFeedbackScore !== null
+                    ? ` · Feedback ${Math.round(selectedRecommendation.trainerFeedbackScore)}%`
+                    : ''}
+                  )
+                </span>
+              </div>
+              <div className="p-3 rounded-xl bg-slate-50 border border-slate-100">
+                <span className="text-slate-500 block">Compatibility Match</span>
+                <span className="font-bold text-emerald-700 mt-0.5 block">
+                  {Math.round(selectedRecommendation.compatibilityScore)}%
+                </span>
+              </div>
+              <div className="p-3 rounded-xl bg-slate-50 border border-slate-100">
+                <span className="text-slate-500 block">Availability</span>
+                <span className="font-bold text-slate-900 mt-0.5 block">
+                  {selectedRecommendation.capacity.availableSeats} of {selectedRecommendation.capacity.maxActiveTrainees} seats available
+                </span>
+              </div>
+            </div>
+
+            <div className="flex justify-end pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => setSelectedRecommendation(null)}
+                className="px-4 py-2 bg-slate-900 text-white rounded-xl font-semibold cursor-pointer"
+              >
+                Close
+              </button>
+            </div>
           </div>
         </div>
       )}

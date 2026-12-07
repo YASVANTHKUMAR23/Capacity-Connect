@@ -19,6 +19,7 @@ import {
   Radio,
 } from 'lucide-react';
 import { useTrainerData } from '../../context/TrainerDataContext';
+import { competencyApi, TrainerCompetencyOverview } from '../../services/competencyApi';
 import { TrainerTab } from '../../types';
 import { DashboardAnnouncementCard } from '../common/DashboardAnnouncementCard';
 import { DashboardSkeleton } from '../common/Skeleton';
@@ -100,6 +101,20 @@ export const TrainerDashboardPage: React.FC<TrainerDashboardPageProps> = ({
   showToast,
 }) => {
   const { trainees, courses, assessments, setSelectedTraineeId, sendReminder, setIsChatbotOpen, notifications, monthlyTrends, dashboardMetrics, isLoading } = useTrainerData();
+  const [mentorshipOverview, setMentorshipOverview] = useState<TrainerCompetencyOverview | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    competencyApi
+      .getTrainerOverview()
+      .then((data) => {
+        if (active) setMentorshipOverview(data);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
   const adminAnnouncements: any[] = [];
   const [showNotice, setShowNotice] = useState(true);
   const [announcementIndex, setAnnouncementIndex] = useState(0);
@@ -298,6 +313,65 @@ export const TrainerDashboardPage: React.FC<TrainerDashboardPageProps> = ({
           </div>
         </div>
       </div>
+
+      {/* Trainer Competency & Capacity Metrics */}
+      {mentorshipOverview && (
+        <div className="bg-white p-4 sm:p-5 rounded-2xl border border-slate-200/90 shadow-2xs">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-3">
+            <div>
+              <h3 className="text-sm font-bold text-slate-900">Mentorship Capacity & Competency Coverage</h3>
+              <p className="text-xs text-slate-500">
+                Suitability Score: <strong className="text-blue-700">{mentorshipOverview.suitabilityScore}%</strong> (Info {mentorshipOverview.informationScore}% · Feedback {mentorshipOverview.feedbackScore !== null ? `${mentorshipOverview.feedbackScore}%` : 'Insufficient Data'})
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => onSelectTab('trainees')}
+              className="text-xs font-semibold text-blue-600 hover:underline self-start sm:self-auto cursor-pointer"
+            >
+              Manage allocated trainees →
+            </button>
+          </div>
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 text-xs">
+            <div className="p-3 rounded-xl bg-slate-50 border border-slate-100">
+              <span className="text-slate-500 block">Assigned Trainees</span>
+              <span className="text-lg font-bold text-slate-900 mt-0.5 block">
+                {mentorshipOverview.totalAssignedTrainees} / {mentorshipOverview.maxActiveTrainees}
+              </span>
+            </div>
+            <div className="p-3 rounded-xl bg-slate-50 border border-slate-100">
+              <span className="text-slate-500 block">Active Learners</span>
+              <span className="text-lg font-bold text-slate-900 mt-0.5 block">
+                {mentorshipOverview.activeLearners}
+              </span>
+            </div>
+            <div className="p-3 rounded-xl bg-emerald-50/70 border border-emerald-100">
+              <span className="text-emerald-700 block">Available Capacity</span>
+              <span className="text-lg font-bold text-emerald-800 mt-0.5 block">
+                {mentorshipOverview.availableCapacity} seats
+              </span>
+            </div>
+            <div className="p-3 rounded-xl bg-amber-50/70 border border-amber-100">
+              <span className="text-amber-700 block">Activities Pending</span>
+              <span className="text-lg font-bold text-amber-800 mt-0.5 block">
+                {mentorshipOverview.learningActivitiesPending}
+              </span>
+            </div>
+            <div className="p-3 rounded-xl bg-blue-50/70 border border-blue-100">
+              <span className="text-blue-700 block">Activities Completed</span>
+              <span className="text-lg font-bold text-blue-800 mt-0.5 block">
+                {mentorshipOverview.learningActivitiesCompleted}
+              </span>
+            </div>
+            <div className="p-3 rounded-xl bg-rose-50/70 border border-rose-100">
+              <span className="text-rose-700 block">Needs Attention</span>
+              <span className="text-lg font-bold text-rose-800 mt-0.5 block">
+                {mentorshipOverview.traineesRequiringAttention}
+              </span>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Middle Grid: Enrollments vs Completions Chart & Performance by Course */}
       {/* Cards expand cleanly on desktop without internal vertical scrollbars */}

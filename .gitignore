@@ -40,3 +40,7 @@ Thumbs.db
 
 # Docker files
 .docker/
+
+# Python cache
+__pycache__/
+*.py[cod]

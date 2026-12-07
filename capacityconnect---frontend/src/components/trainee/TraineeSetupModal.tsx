@@ -44,9 +44,16 @@ export const TraineeSetupModal: React.FC<TraineeSetupModalProps> = ({
   const [highestQualification, setHighestQualification] = useState(
     ''
   );
+  const [degreeSpecialization, setDegreeSpecialization] = useState('');
+  const [academicBackground, setAcademicBackground] = useState('');
   const [workExperience, setWorkExperience] = useState(
     ''
   );
+  const [previousLearningExp, setPreviousLearningExp] = useState('');
+  const [learningGoals, setLearningGoals] = useState('');
+  const [preferredSubjects, setPreferredSubjects] = useState<string[]>([]);
+  const [newPreferredSubject, setNewPreferredSubject] = useState('');
+  const [isAddingPreferredSubject, setIsAddingPreferredSubject] = useState(false);
   const [interests, setInterests] = useState<string[]>([]);
   const [skills, setSkills] = useState<string[]>([]);
   const [newInterest, setNewInterest] = useState('');
@@ -78,7 +85,12 @@ export const TraineeSetupModal: React.FC<TraineeSetupModalProps> = ({
         if (!active) return;
         const savedProfile = state.profile;
         setHighestQualification(savedProfile.qualifications?.[0]?.degree || '');
+        setDegreeSpecialization((savedProfile as any).degreeSpecialization || '');
+        setAcademicBackground((savedProfile as any).academicBackground || '');
         setWorkExperience(savedProfile.workExperience?.[0]?.role || savedProfile.workExperience?.[0]?.organization || '');
+        setPreviousLearningExp((savedProfile as any).previousLearningExp || '');
+        setLearningGoals((savedProfile as any).learningGoals || '');
+        setPreferredSubjects(Array.isArray((savedProfile as any).preferredSubjects) ? (savedProfile as any).preferredSubjects : []);
         setLocation(savedProfile.location || '');
         setPhone(savedProfile.phone || '');
         setInterests(savedProfile.interests || []);
@@ -146,18 +158,35 @@ export const TraineeSetupModal: React.FC<TraineeSetupModalProps> = ({
     }
   };
 
+  const handleAddPreferredSubject = () => {
+    if (newPreferredSubject.trim()) {
+      setPreferredSubjects((prev) =>
+        prev.some((s) => s.toLowerCase() === newPreferredSubject.trim().toLowerCase())
+          ? prev
+          : [...prev, newPreferredSubject.trim()],
+      );
+      setNewPreferredSubject('');
+      setIsAddingPreferredSubject(false);
+    }
+  };
+
   const handleStep1Continue = async () => {
     if (isSavingStep1) return;
     setIsSavingStep1(true);
     try {
       await traineeApi.saveOnboardingProfile({
         qualification: highestQualification,
+        degreeSpecialization,
+        academicBackground,
         location,
         phone,
         workExperience,
+        previousLearningExp,
+        learningGoals,
+        preferredSubjects,
         interests,
         skills,
-      });
+      } as any);
       await refreshTraineeData();
       setCurrentStep(2);
       window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -438,6 +467,33 @@ export const TraineeSetupModal: React.FC<TraineeSetupModalProps> = ({
                   />
                 </div>
 
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-sm font-medium text-slate-800 mb-1.5">
+                      Degree / specialization
+                    </label>
+                    <input
+                      type="text"
+                      value={degreeSpecialization}
+                      onChange={(e) => setDegreeSpecialization(e.target.value)}
+                      placeholder="e.g. Atmospheric Physics"
+                      className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-lg text-slate-900 text-sm placeholder:text-slate-400 focus:outline-hidden focus:ring-2 focus:ring-blue-600/30 focus:border-blue-600 transition-all shadow-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-sm font-medium text-slate-800 mb-1.5">
+                      Academic background
+                    </label>
+                    <input
+                      type="text"
+                      value={academicBackground}
+                      onChange={(e) => setAcademicBackground(e.target.value)}
+                      placeholder="e.g. Physics, Mathematics & Earth Sciences"
+                      className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-lg text-slate-900 text-sm placeholder:text-slate-400 focus:outline-hidden focus:ring-2 focus:ring-blue-600/30 focus:border-blue-600 transition-all shadow-xs"
+                    />
+                  </div>
+                </div>
+
                 <div>
                   <label className="block text-sm font-medium text-slate-800 mb-1.5">
                     Work experience
@@ -449,6 +505,85 @@ export const TraineeSetupModal: React.FC<TraineeSetupModalProps> = ({
                     placeholder="e.g. Scientist B, Regional Met Centre · 6 years"
                     className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-lg text-slate-900 text-sm placeholder:text-slate-400 focus:outline-hidden focus:ring-2 focus:ring-blue-600/30 focus:border-blue-600 transition-all shadow-xs"
                   />
+                </div>
+
+                <div>
+                  <label className="block text-sm font-medium text-slate-800 mb-1.5">
+                    Previous learning experience (optional)
+                  </label>
+                  <input
+                    type="text"
+                    value={previousLearningExp}
+                    onChange={(e) => setPreviousLearningExp(e.target.value)}
+                    placeholder="e.g. Completed basic synoptic chart interpretation workshop"
+                    className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-lg text-slate-900 text-sm placeholder:text-slate-400 focus:outline-hidden focus:ring-2 focus:ring-blue-600/30 focus:border-blue-600 transition-all shadow-xs"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-sm font-medium text-slate-800 mb-1.5">
+                    Learning goals
+                  </label>
+                  <input
+                    type="text"
+                    value={learningGoals}
+                    onChange={(e) => setLearningGoals(e.target.value)}
+                    placeholder="e.g. Master Doppler radar diagnostics and cyclone nowcasting"
+                    className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-lg text-slate-900 text-sm placeholder:text-slate-400 focus:outline-hidden focus:ring-2 focus:ring-blue-600/30 focus:border-blue-600 transition-all shadow-xs"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-sm font-medium text-slate-800 mb-1.5">
+                    Preferred learning subjects
+                  </label>
+                  <div className="flex flex-wrap gap-2 items-center">
+                    {preferredSubjects.map((item, idx) => (
+                      <span
+                        key={idx}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium bg-indigo-600 text-white shadow-2xs"
+                      >
+                        <span>{item}</span>
+                        <button
+                          type="button"
+                          onClick={() => setPreferredSubjects(preferredSubjects.filter((_, i) => i !== idx))}
+                          className="text-indigo-200 hover:text-white transition-colors"
+                          aria-label={`Remove subject ${item}`}
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      </span>
+                    ))}
+                    {isAddingPreferredSubject ? (
+                      <div className="flex items-center gap-1.5">
+                        <input
+                          type="text"
+                          value={newPreferredSubject}
+                          onChange={(e) => setNewPreferredSubject(e.target.value)}
+                          placeholder="Subject name"
+                          autoFocus
+                          onKeyDown={(e) => e.key === 'Enter' && handleAddPreferredSubject()}
+                          className="px-3 py-1 bg-white border border-slate-300 rounded-full text-xs text-slate-900 focus:outline-hidden focus:border-blue-600 w-36 shadow-2xs"
+                        />
+                        <button
+                          type="button"
+                          onClick={handleAddPreferredSubject}
+                          className="text-xs bg-[#1f5eff] text-white px-2.5 py-1 rounded-full font-medium hover:bg-blue-700"
+                        >
+                          Add
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setIsAddingPreferredSubject(true)}
+                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full text-xs font-medium text-slate-700 bg-white border border-slate-200/90 hover:bg-slate-50 hover:border-slate-300 transition-colors cursor-pointer shadow-2xs"
+                      >
+                        <Plus className="w-3 h-3" />
+                        <span>Add subject</span>
+                      </button>
+                    )}
+                  </div>
                 </div>
 
                 <div>

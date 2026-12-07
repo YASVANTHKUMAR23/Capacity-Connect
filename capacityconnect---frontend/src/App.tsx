@@ -18,6 +18,7 @@ import { AccessDeniedScreen } from './components/screens/AccessDeniedScreen';
 import { EmailModal } from './components/EmailModal';
 import { authApi, getAccessToken } from './services/authApi';
 import { traineeApi } from './services/traineeApi';
+import { trainerApi } from './services/trainerApi';
 
 // Admin Portal Pages
 import { AdminLayout } from './components/admin/AdminLayout';
@@ -40,6 +41,7 @@ import { TrainerAssessmentsPage } from './components/trainer/TrainerAssessmentsP
 import { TrainerTraineesPage } from './components/trainer/TrainerTraineesPage';
 import { TrainerFeedbackPage } from './components/trainer/TrainerFeedbackPage';
 import { TrainerProfilePage } from './components/trainer/TrainerProfilePage';
+import { TrainerOnboardingModal } from './components/trainer/TrainerOnboardingModal';
 import { TrainerNotificationsPage } from './components/trainer/TrainerNotificationsPage';
 
 // Trainee Portal Pages (Asha Verma)
@@ -87,6 +89,7 @@ export default function App() {
     const validScreens: Screen[] = [
       'admin-portal',
       'trainer-portal',
+      'trainer-setup',
       'trainee-portal',
       'trainee-setup',
       'pending-approval',
@@ -323,8 +326,19 @@ export default function App() {
             setCurrentScreen('admin-portal');
             localStorage.setItem('cc_active_screen', 'admin-portal');
           } else if (role === 'trainer') {
-            setCurrentScreen('trainer-portal');
-            localStorage.setItem('cc_active_screen', 'trainer-portal');
+            try {
+              const trainerOnboarding = await trainerApi.getOnboardingState();
+              if (trainerOnboarding.completed) {
+                setCurrentScreen('trainer-portal');
+                localStorage.setItem('cc_active_screen', 'trainer-portal');
+              } else {
+                setCurrentScreen('trainer-setup');
+                localStorage.setItem('cc_active_screen', 'trainer-setup');
+              }
+            } catch {
+              setCurrentScreen('trainer-portal');
+              localStorage.setItem('cc_active_screen', 'trainer-portal');
+            }
           } else {
             // Trainee: resolve onboarding state from the authenticated backend profile.
             let onboarding: { completed: boolean };
@@ -359,7 +373,7 @@ export default function App() {
   // Route gating: strictly enforce admin approval before granting dashboard/resource access
   useEffect(() => {
     if (currentUser && currentUser.status === 'pending') {
-      const dashboardScreens: Screen[] = ['trainer-portal', 'trainee-portal', 'trainee-setup', 'trainee-take-assessment', 'admin-portal'];
+      const dashboardScreens: Screen[] = ['trainer-portal', 'trainer-setup', 'trainee-portal', 'trainee-setup', 'trainee-take-assessment', 'admin-portal'];
       if (dashboardScreens.includes(currentScreen)) {
         setCurrentScreen('pending-approval');
         showToast('Your account is awaiting admin approval before accessing dashboard resources.');
@@ -475,6 +489,14 @@ export default function App() {
                 {currentAdminTab === 'settings' && <SettingsPage showToast={showToast} />}
               </AdminLayout>
               </AdminDataProvider>
+            ) : currentScreen === 'trainer-setup' ? (
+              <TrainerOnboardingModal
+                onComplete={() => {
+                  handleNavigate('trainer-portal');
+                }}
+                onSignOut={handleSignOut}
+                showToast={showToast}
+              />
             ) : currentScreen === 'trainee-setup' ? (
               /* Gated 4-Step Trainee Profile Setup Flow (Screens 01-04: No sidebar/navbar) */
               <TraineeDataProvider>

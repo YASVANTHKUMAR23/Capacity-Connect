@@ -16,6 +16,7 @@ import { traineeApi } from '../../services/traineeApi';
 import { getAccessToken } from '../../services/authApi';
 import { TraineeTab } from '../../types';
 import { TableSkeleton } from '../common/Skeleton';
+import { CourseFeedbackModal } from './CourseFeedbackModal';
 
 interface TraineeLibraryPageProps {
   onSelectTab: (tab: TraineeTab) => void;
@@ -47,6 +48,11 @@ export const TraineeLibraryPage: React.FC<TraineeLibraryPageProps> = ({
   const [previewItem, setPreviewItem] = useState<any | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [previewBlobUrl, setPreviewBlobUrl] = useState<string | null>(null);
+  const [libraryFeedbackTarget, setLibraryFeedbackTarget] = useState<{
+    courseId: string;
+    courseTitle: string;
+    trainerName?: string;
+  } | null>(null);
   const requestSeqRef = useRef(0);
 
   useEffect(() => {
@@ -132,6 +138,20 @@ export const TraineeLibraryPage: React.FC<TraineeLibraryPageProps> = ({
       document.body.removeChild(a);
       URL.revokeObjectURL(url);
       await loadLibrary();
+      if (item.courseId) {
+        try {
+          const fbStatus = await traineeApi.getLibraryFeedbackStatus(item.courseId);
+          if (fbStatus?.shouldPromptFeedback && fbStatus.courseId) {
+            setLibraryFeedbackTarget({
+              courseId: fbStatus.courseId,
+              courseTitle: fbStatus.courseTitle || item.courseTitle || 'Active Course',
+              trainerName: fbStatus.trainerName,
+            });
+          }
+        } catch {
+          // Non-blocking feedback prompt check
+        }
+      }
     } catch (err: any) {
       showToast(err?.message || 'Unable to download this material.');
     }
@@ -488,6 +508,19 @@ export const TraineeLibraryPage: React.FC<TraineeLibraryPageProps> = ({
             </div>
           </div>
         </div>
+      )}
+
+      {libraryFeedbackTarget && (
+        <CourseFeedbackModal
+          isOpen={Boolean(libraryFeedbackTarget)}
+          courseId={libraryFeedbackTarget.courseId}
+          courseTitle={libraryFeedbackTarget.courseTitle}
+          trainerName={libraryFeedbackTarget.trainerName}
+          feedbackSource="TRAINER_LIBRARY"
+          subtitle="You have downloaded 70%+ of eligible Trainer Library materials for this course. Please share your feedback."
+          onClose={() => setLibraryFeedbackTarget(null)}
+          showToast={showToast}
+        />
       )}
     </div>
   );

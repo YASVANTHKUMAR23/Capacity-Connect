@@ -1,0 +1,198 @@
+import json
+import os
+import subprocess
+import sys
+import unittest
+
+ANALYSIS_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if ANALYSIS_DIR not in sys.path:
+    sys.path.insert(0, ANALYSIS_DIR)
+
+from trainer.information_analyzer import analyze_trainer_information
+from feedback.feedback_analyzer import analyze_trainer_feedback
+from trainee.competency_analyzer import analyze_trainee_competency
+from matching.trainer_suitability import calculate_trainer_suitability
+from matching.capacity_manager import evaluate_trainer_capacity
+from matching.trainee_trainer_matching import recommend_trainers_for_trainee
+
+
+class TestDualCompetencyEngine(unittest.TestCase):
+    def test_trainer_information_score_and_course_name_rule(self):
+        # Course name alone must NEVER mark a trainer as suitable without expertise/qualification evidence
+        weak_trainer = analyze_trainer_information({
+            "trainerId": "tr-weak",
+            "courseNames": ["Radar Meteorology Masterclass"],
+            "courseCategories": ["Radar Meteorology"],
+            "targetSubjects": [{"subject": "Radar Meteorology", "category": "Radar Meteorology"}],
+        })
+        self.assertEqual(len(weak_trainer["subjects"]), 1)
+        self.assertFalse(weak_trainer["subjects"][0]["suitableToTeach"])
+        self.assertLess(weak_trainer["subjects"][0]["informationScore"], 55.0)
+        self.assertGreater(len(weak_trainer["subjects"][0]["missingInformation"]), 0)
+
+        strong_trainer = analyze_trainer_information({
+            "trainerId": "tr-strong",
+            "qualifications": ["Ph.D. in Atmospheric Sciences"],
+            "degreeSpecialization": "Radar & Tropical Meteorology",
+            "yearsExperience": 14,
+            "organization": "India Meteorological Department",
+            "designation": "Senior Scientist",
+            "subjectExpertise": ["Radar Meteorology", "Tropical Cyclones"],
+            "technicalSkills": ["Doppler Radar", "Radar Calibration", "Python"],
+            "courseNames": ["Radar Meteorology"],
+            "courseCategories": ["Radar Meteorology"],
+            "targetSubjects": [{"subject": "Radar Meteorology", "category": "Radar Meteorology"}],
+        })
+        res = strong_trainer["subjects"][0]
+        self.assertTrue(res["suitableToTeach"])
+        self.assertGreaterEqual(res["informationScore"], 80.0)
+
+    def test_feedback_insufficient_data_and_absa_scoring(self):
+        insufficient = analyze_trainer_feedback({
+            "trainerId": "tr-1",
+            "feedbackItems": [{"rating": 5, "metrics": {"teachingClarity": 5}, "comment": "Great"}],
+        })
+        self.assertEqual(insufficient["overall"]["dataSufficiency"], "INSUFFICIENT_DATA")
+        self.assertIsNone(insufficient["overall"]["feedbackScore"])
+
+        sufficient = analyze_trainer_feedback({
+            "trainerId": "tr-1",
+            "feedbackItems": [
+                {
+                    "rating": 5,
+                    "subject": "Radar Meteorology",
+                    "metrics": {
+                        "teachingClarity": 5,
+                        "subjectExplanation": 5,
+                        "practicalExplanation": 4,
+                        "doubtClarification": 5,
+                    },
+                    "comment": "Very clear explanation with practical radar examples and helpful doubt clarification.",
+                },
+                {
+                    "rating": 4,
+                    "subject": "Radar Meteorology",
+                    "metrics": {
+                        "teachingClarity": 4,
+                        "subjectExplanation": 5,
+                        "practicalExplanation": 4,
+                        "doubtClarification": 4,
+                    },
+                    "comment": "Informative course and clear concepts.",
+                },
+            ],
+        })
+        overall = sufficient["overall"]
+        self.assertEqual(overall["dataSufficiency"], "SUFFICIENT")
+        self.assertIsNotNone(overall["feedbackScore"])
+        self.assertGreaterEqual(overall["feedbackScore"], 80.0)
+        self.assertEqual(overall["teachingClarityLevel"], "Strong")
+
+    def test_trainee_competency_does_not_treat_missing_as_zero_and_caps_onboarding(self):
+        unassessed = analyze_trainee_competency({
+            "traineeId": "te-1",
+            "onboarding": {
+                "qualifications": ["M.Sc Physics"],
+                "preferredSubjects": ["Radar Meteorology"],
+                "interests": ["Radar"],
+            },
+            "entranceAssessment": {"submitted": False},
+            "enrollments": [],
+            "courseAssessments": [],
+            "subjects": [{"subject": "Radar Meteorology", "category": "Radar", "targetScore": 80}],
+        })
+        subj = unassessed["subjects"][0]
+        self.assertEqual(subj["dataSufficiency"], "INSUFFICIENT_DATA")
+        self.assertIsNone(subj["competencyScore"])
+
+        assessed = analyze_trainee_competency({
+            "traineeId": "te-1",
+            "onboarding": {"qualifications": ["M.Sc Meteorology"], "preferredSubjects": ["Radar Meteorology"]},
+            "entranceAssessment": {
+                "submitted": True,
+                "answers": [
+                    {"topic": "Radar Meteorology", "isCorrect": False, "pointsEarned": 0, "pointsPossible": 10},
+                    {"topic": "Radar Meteorology", "isCorrect": True, "pointsEarned": 10, "pointsPossible": 10},
+                ],
+            },
+            "enrollments": [{"courseTitle": "Doppler Radar Basics", "category": "Radar Meteorology", "completionPercentage": 60}],
+            "courseAssessments": [{"courseTitle": "Doppler Radar Basics", "category": "Radar Meteorology", "percentage": 55}],
+            "subjects": [{"subject": "Radar Meteorology", "category": "Radar Meteorology", "targetScore": 80}],
+        })
+        assessed_subj = assessed["subjects"][0]
+        self.assertEqual(assessed_subj["dataSufficiency"], "SUFFICIENT")
+        self.assertLess(assessed_subj["competencyScore"], 80.0)
+        self.assertIn(assessed_subj["proficiencyStatus"], ("MINOR_GAP", "MAJOR_GAP"))
+
+    def test_70_30_suitability_and_capacity_limit_20(self):
+        suit = calculate_trainer_suitability(90.0, 80.0)
+        self.assertEqual(suit["suitabilityScore"], 87.0)  # 90*0.7 + 80*0.3 = 63 + 24 = 87
+
+        cap_full = evaluate_trainer_capacity(20)
+        self.assertFalse(cap_full["canAcceptTrainee"])
+        self.assertTrue(cap_full["atMaxCapacity"])
+        self.assertEqual(cap_full["availableSeats"], 0)
+
+        match_res = recommend_trainers_for_trainee({
+            "traineeId": "te-1",
+            "traineeCompetencies": [{
+                "subject": "Radar Meteorology",
+                "category": "Radar",
+                "competencyScore": 52.0,
+                "proficiencyStatus": "MAJOR_GAP",
+            }],
+            "trainers": [
+                {
+                    "trainerId": "tr-full",
+                    "name": "Full Trainer",
+                    "designation": "Lead",
+                    "organization": "IMD",
+                    "subjectExpertise": ["Radar Meteorology"],
+                    "subjectAnalyses": [{"subject": "Radar Meteorology", "informationScore": 95, "suitableToTeach": True}],
+                    "feedbackScore": 95,
+                    "activeTraineeCount": 20,
+                },
+                {
+                    "trainerId": "tr-open",
+                    "name": "Open Trainer",
+                    "designation": "Senior Scientist",
+                    "organization": "IMD",
+                    "subjectExpertise": ["Radar Meteorology"],
+                    "subjectAnalyses": [{"subject": "Radar Meteorology", "informationScore": 85, "suitableToTeach": True}],
+                    "feedbackScore": 90,
+                    "activeTraineeCount": 5,
+                },
+            ],
+        })
+        self.assertEqual(len(match_res["recommendations"]), 1)
+        self.assertEqual(match_res["recommendations"][0]["trainerId"], "tr-open")
+        self.assertIn("Radar Meteorology", match_res["recommendations"][0]["matchingExplanation"])
+
+    def test_cli_bridge_entrypoint(self):
+        payload = {
+            "task": "trainer_information",
+            "payload": {
+                "trainerId": "tr-cli",
+                "qualifications": ["M.Sc Meteorology"],
+                "yearsExperience": 8,
+                "organization": "IMD",
+                "designation": "Trainer",
+                "subjectExpertise": ["Climatology"],
+                "technicalSkills": ["Climate Modeling"],
+                "targetSubjects": [{"subject": "Climatology", "category": "Climatology"}],
+            },
+        }
+        proc = subprocess.run(
+            [sys.executable, os.path.join(ANALYSIS_DIR, "run_analysis.py")],
+            input=json.dumps(payload),
+            text=True,
+            capture_output=True,
+            check=True,
+        )
+        out = json.loads(proc.stdout)
+        self.assertEqual(out["trainerId"], "tr-cli")
+        self.assertTrue(out["subjects"][0]["suitableToTeach"])
+
+
+if __name__ == "__main__":
+    unittest.main()

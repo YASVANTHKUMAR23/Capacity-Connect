@@ -180,6 +180,17 @@ model User {
   verificationReports      CertificateVerificationReport[]
   digiLockerAuditEvents    DigiLockerAuditEvent[]
 
+  // Dual Competency Engine & Matching Relations
+  materialDownloads          LearningMaterialDownloadEvent[]
+  trainerCompetencyAnalyses  TrainerCompetencyAnalysis[]  @relation("TrainerInfoAnalyses")
+  trainerFeedbackAnalyses    TrainerFeedbackAnalysis[]    @relation("TrainerFeedbackAnalyses")
+  traineeCompetencyAnalyses  TraineeCompetencyAnalysis[]  @relation("TraineeCompetencyAnalyses")
+  trainerAssignments         TrainerTraineeAssignment[]   @relation("AssignedTrainer")
+  traineeAssignments         TrainerTraineeAssignment[]   @relation("AssignedTrainee")
+  assignedLearningActivities LearningActivityAssignment[] @relation("ActivityTrainer")
+  receivedLearningActivities LearningActivityAssignment[] @relation("ActivityTrainee")
+  targetedFeedback           CourseFeedback[]             @relation("FeedbackTargetTrainer")
+
   @@index([email])
   @@index([role])
   @@index([accountStatus])
@@ -299,16 +310,25 @@ model UserProfile {
 }
 
 model TrainerProfile {
-  id              String   @id @default(uuid()) @db.Uuid
-  userId          String   @unique @db.Uuid
-  roleTitle       String   @default("Senior Scientist / Lead Trainer")
-  specialization  String   @default("Tropical Cyclones & Satellite Meteorology")
-  division        String   @default("Cyclone Warning Division")
-  yearsExperience Int      @default(12)
-  profileStrength Int      @default(94)
-  bio             String?
-  createdAt       DateTime @default(now()) @db.Timestamptz(6)
-  updatedAt       DateTime @updatedAt @db.Timestamptz(6)
+  id                      String    @id @default(uuid()) @db.Uuid
+  userId                  String    @unique @db.Uuid
+  roleTitle               String    @default("Senior Scientist / Lead Trainer")
+  specialization          String    @default("Tropical Cyclones & Satellite Meteorology")
+  degreeSpecialization    String?
+  organization            String    @default("India Meteorological Department")
+  division                String    @default("Cyclone Warning Division")
+  yearsExperience         Int       @default(12)
+  profileStrength         Int       @default(94)
+  subjectExpertise        String[]  @default([])
+  primaryCourseName       String?
+  primaryCourseCategoryId String?   @db.Uuid
+  onboardingCompleted     Boolean   @default(false)
+  onboardingCompletedAt   DateTime? @db.Timestamptz(6)
+  maxActiveTrainees       Int       @default(20)
+  targetActiveTrainees    Int       @default(18)
+  bio                     String?
+  createdAt               DateTime  @default(now()) @db.Timestamptz(6)
+  updatedAt               DateTime  @updatedAt @db.Timestamptz(6)
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
@@ -320,6 +340,11 @@ model TraineeProfile {
   userId                String    @unique @db.Uuid
   stationOffice         String    @default("")
   designation           String    @default("")
+  degreeSpecialization  String?
+  academicBackground    String?
+  preferredSubjects     String[]  @default([])
+  learningGoals         String?
+  previousLearningExp   String?
   onboardingCompleted   Boolean   @default(false)
   onboardingStep        Int       @default(1)
   onboardingCompletedAt DateTime? @db.Timestamptz(6)
@@ -864,10 +889,11 @@ model LearningMaterial {
   createdAt    DateTime           @default(now()) @db.Timestamptz(6)
   updatedAt    DateTime           @default(now()) @updatedAt @db.Timestamptz(6)
 
-  course   Course?       @relation(fields: [courseId], references: [id], onDelete: SetNull)
-  module   CourseModule? @relation(fields: [moduleId], references: [id], onDelete: SetNull)
-  lesson   CourseLesson? @relation(fields: [lessonId], references: [id], onDelete: SetNull)
-  uploader User?         @relation("MaterialUploader", fields: [uploaderId], references: [id], onDelete: SetNull)
+  course         Course?                         @relation(fields: [courseId], references: [id], onDelete: SetNull)
+  module         CourseModule?                   @relation(fields: [moduleId], references: [id], onDelete: SetNull)
+  lesson         CourseLesson?                   @relation(fields: [lessonId], references: [id], onDelete: SetNull)
+  uploader       User?                           @relation("MaterialUploader", fields: [uploaderId], references: [id], onDelete: SetNull)
+  downloadEvents LearningMaterialDownloadEvent[]
 
   @@unique([courseId, collection, fileHash])
   @@index([courseId, collection])
@@ -895,18 +921,23 @@ model CourseReview {
 }
 
 model CourseFeedback {
-  id        String          @id @default(uuid()) @db.Uuid
-  courseId  String          @db.Uuid
-  userId    String          @db.Uuid
-  rating    Int             @default(5)
-  metrics   Json? // { clarity: 5, pacing: 4, depth: 5 }
-  comment   String?
-  replies   FeedbackReply[]
-  createdAt DateTime        @default(now()) @db.Timestamptz(6)
+  id             String          @id @default(uuid()) @db.Uuid
+  courseId       String          @db.Uuid
+  userId         String          @db.Uuid
+  trainerId      String?         @db.Uuid
+  feedbackSource String          @default("COURSE_ENROLLMENT")
+  rating         Int             @default(5)
+  metrics        Json? // { teachingClarity, subjectExplanation, practicalExplanation, doubtClarification }
+  comment        String?
+  replies        FeedbackReply[]
+  createdAt      DateTime        @default(now()) @db.Timestamptz(6)
 
-  course Course @relation(fields: [courseId], references: [id], onDelete: Cascade)
-  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  course  Course @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  user    User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  trainer User?  @relation("FeedbackTargetTrainer", fields: [trainerId], references: [id], onDelete: SetNull)
 
+  @@unique([courseId, userId, feedbackSource])
+  @@index([trainerId])
   @@map("course_feedback")
 }
 
@@ -1264,4 +1295,152 @@ model DigiLockerAuditEvent {
 
   @@index([userId, createdAt(sort: Desc)])
   @@map("digilocker_audit_events")
+}
+
+// ----------------------------------------------------
+// MODULE K: DUAL COMPETENCY ENGINE, FEEDBACK & MATCHING
+// ----------------------------------------------------
+
+enum AssignmentStatus {
+  ACTIVE
+  AWAITING_ALLOCATION
+  COMPLETED
+  REASSIGNED
+}
+
+enum LearningActivityStatus {
+  PENDING
+  IN_PROGRESS
+  COMPLETED
+}
+
+model LearningMaterialDownloadEvent {
+  id             String   @id @default(uuid()) @db.Uuid
+  userId         String   @db.Uuid
+  materialId     String   @db.Uuid
+  courseId       String?  @db.Uuid
+  downloadCount  Int      @default(1)
+  firstDownloadAt DateTime @default(now()) @db.Timestamptz(6)
+  lastDownloadAt  DateTime @updatedAt @db.Timestamptz(6)
+
+  user     User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  material LearningMaterial @relation(fields: [materialId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, materialId])
+  @@index([userId, courseId])
+  @@map("learning_material_download_events")
+}
+
+model TrainerCompetencyAnalysis {
+  id                  String   @id @default(uuid()) @db.Uuid
+  trainerId           String   @db.Uuid
+  subject             String
+  category            String   @default("General")
+  informationScore    Float
+  suitableToTeach     Boolean  @default(true)
+  supportingEvidence  Json?
+  missingInformation  String[] @default([])
+  calculatedAt        DateTime @default(now()) @db.Timestamptz(6)
+  updatedAt           DateTime @updatedAt @db.Timestamptz(6)
+
+  trainer User @relation("TrainerInfoAnalyses", fields: [trainerId], references: [id], onDelete: Cascade)
+
+  @@unique([trainerId, subject])
+  @@index([subject])
+  @@map("trainer_competency_analyses")
+}
+
+model TrainerFeedbackAnalysis {
+  id                       String   @id @default(uuid()) @db.Uuid
+  trainerId                String   @db.Uuid
+  subject                  String   @default("ALL")
+  feedbackScore            Float?
+  feedbackCount            Int      @default(0)
+  dataSufficiency          String   @default("INSUFFICIENT_DATA")
+  sentimentBreakdown       Json?
+  aspectScores             Json?
+  teachingClarityLevel     String?
+  subjectExplanationLevel  String?
+  practicalExplanationLevel String?
+  doubtClarificationLevel  String?
+  calculatedAt             DateTime @default(now()) @db.Timestamptz(6)
+  updatedAt                DateTime @updatedAt @db.Timestamptz(6)
+
+  trainer User @relation("TrainerFeedbackAnalyses", fields: [trainerId], references: [id], onDelete: Cascade)
+
+  @@unique([trainerId, subject])
+  @@index([trainerId])
+  @@map("trainer_feedback_analyses")
+}
+
+model TraineeCompetencyAnalysis {
+  id               String   @id @default(uuid()) @db.Uuid
+  traineeId        String   @db.Uuid
+  subject          String
+  category         String   @default("General")
+  competencyScore  Float?
+  targetScore      Float    @default(80)
+  proficiencyStatus String  @default("INSUFFICIENT_DATA")
+  knowledgeLevel   String   @default("Beginner")
+  strengths        String[] @default([])
+  competencyGaps   String[] @default([])
+  learningProgress Float    @default(0)
+  evidenceUsed     Json?
+  dataSufficiency  String   @default("INSUFFICIENT_DATA")
+  calculatedAt     DateTime @default(now()) @db.Timestamptz(6)
+  updatedAt        DateTime @updatedAt @db.Timestamptz(6)
+
+  trainee User @relation("TraineeCompetencyAnalyses", fields: [traineeId], references: [id], onDelete: Cascade)
+
+  @@unique([traineeId, subject])
+  @@index([subject])
+  @@map("trainee_competency_analyses")
+}
+
+model TrainerTraineeAssignment {
+  id                       String           @id @default(uuid()) @db.Uuid
+  trainerId                String?          @db.Uuid
+  traineeId                String           @db.Uuid
+  subject                  String
+  category                 String           @default("General")
+  trainerInformationScore  Float?
+  trainerFeedbackScore     Float?
+  trainerSuitabilityScore  Float?
+  traineeCompetencyScore   Float?
+  compatibilityScore       Float?
+  matchingExplanation      String
+  status                   AssignmentStatus @default(ACTIVE)
+  assignedAt               DateTime         @default(now()) @db.Timestamptz(6)
+  reassignedAt             DateTime?        @db.Timestamptz(6)
+  createdAt                DateTime         @default(now()) @db.Timestamptz(6)
+  updatedAt                DateTime         @updatedAt @db.Timestamptz(6)
+
+  trainer User? @relation("AssignedTrainer", fields: [trainerId], references: [id], onDelete: SetNull)
+  trainee User  @relation("AssignedTrainee", fields: [traineeId], references: [id], onDelete: Cascade)
+
+  @@index([trainerId, status])
+  @@index([traineeId, subject, status])
+  @@map("trainer_trainee_assignments")
+}
+
+model LearningActivityAssignment {
+  id          String                 @id @default(uuid()) @db.Uuid
+  trainerId   String                 @db.Uuid
+  traineeId   String                 @db.Uuid
+  courseId    String?                @db.Uuid
+  materialId  String?                @db.Uuid
+  title       String
+  description String?
+  dueDate     DateTime?              @db.Timestamptz(6)
+  status      LearningActivityStatus @default(PENDING)
+  completedAt DateTime?              @db.Timestamptz(6)
+  createdAt   DateTime               @default(now()) @db.Timestamptz(6)
+  updatedAt   DateTime               @updatedAt @db.Timestamptz(6)
+
+  trainer User @relation("ActivityTrainer", fields: [trainerId], references: [id], onDelete: Cascade)
+  trainee User @relation("ActivityTrainee", fields: [traineeId], references: [id], onDelete: Cascade)
+
+  @@index([trainerId, status])
+  @@index([traineeId, status])
+  @@map("learning_activity_assignments")
 }

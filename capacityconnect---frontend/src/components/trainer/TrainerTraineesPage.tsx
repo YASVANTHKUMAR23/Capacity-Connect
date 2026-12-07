@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import { useTrainerData } from '../../context/TrainerDataContext';
 import { trainerApi } from '../../services/trainerApi';
+import { AssignedTraineeItem, competencyApi, TrainerCompetencyOverview } from '../../services/competencyApi';
 import { TrainerTrainee } from '../../types';
 import { TableSkeleton } from '../common/Skeleton';
 
@@ -49,6 +50,71 @@ export const TrainerTraineesPage: React.FC<TrainerTraineesPageProps> = ({ showTo
   const [isSavingNote, setIsSavingNote] = useState(false);
   const [isLoadingNotes, setIsLoadingNotes] = useState(false);
   const [noteCourseId, setNoteCourseId] = useState('');
+
+  // Allocated trainees & learning activity state
+  const [rosterSection, setRosterSection] = useState<'enrollments' | 'allocated'>('allocated');
+  const [allocatedTrainees, setAllocatedTrainees] = useState<AssignedTraineeItem[]>([]);
+  const [trainerOverview, setTrainerOverview] = useState<TrainerCompetencyOverview | null>(null);
+  const [selectedAllocated, setSelectedAllocated] = useState<AssignedTraineeItem | null>(null);
+  const [libraryItems, setLibraryItems] = useState<any[]>([]);
+  const [isActivityModalOpen, setIsActivityModalOpen] = useState(false);
+  const [activityTitle, setActivityTitle] = useState('');
+  const [activityDesc, setActivityDesc] = useState('');
+  const [activityCourseId, setActivityCourseId] = useState('');
+  const [activityMaterialId, setActivityMaterialId] = useState('');
+  const [activityDueDate, setActivityDueDate] = useState('');
+  const [isAssigningActivity, setIsAssigningActivity] = useState(false);
+
+  const loadAllocatedData = async () => {
+    try {
+      const [assigned, ov, lib] = await Promise.all([
+        competencyApi.getTrainerAssignedTrainees(),
+        competencyApi.getTrainerOverview(),
+        trainerApi.getLibrary().catch(() => ({ items: [] })),
+      ]);
+      setAllocatedTrainees(assigned);
+      setTrainerOverview(ov);
+      setLibraryItems(Array.isArray(lib) ? lib : Array.isArray((lib as any)?.items) ? (lib as any).items : []);
+      if (selectedAllocated) {
+        const refreshed = assigned.find((a) => a.assignmentId === selectedAllocated.assignmentId);
+        if (refreshed) setSelectedAllocated(refreshed);
+      }
+    } catch {
+      // ignore non-fatal background load errors
+    }
+  };
+
+  useEffect(() => {
+    void loadAllocatedData();
+  }, []);
+
+  const handleAssignActivitySubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedAllocated || !activityTitle.trim() || isAssigningActivity) return;
+    setIsAssigningActivity(true);
+    try {
+      await competencyApi.assignLearningActivity({
+        traineeId: selectedAllocated.traineeId,
+        title: activityTitle.trim(),
+        description: activityDesc.trim() || undefined,
+        courseId: activityCourseId || undefined,
+        materialId: activityMaterialId || undefined,
+        dueDate: activityDueDate || undefined,
+      });
+      showToast(`Assigned learning activity to ${selectedAllocated.traineeName}.`);
+      setActivityTitle('');
+      setActivityDesc('');
+      setActivityCourseId('');
+      setActivityMaterialId('');
+      setActivityDueDate('');
+      setIsActivityModalOpen(false);
+      await loadAllocatedData();
+    } catch (err: any) {
+      showToast(err?.message || 'Unable to assign learning activity.');
+    } finally {
+      setIsAssigningActivity(false);
+    }
+  };
 
   // Individual reminder modal state
   const [reminderTargetTrainee, setReminderTargetTrainee] = useState<any | null>(null);
@@ -273,6 +339,30 @@ export const TrainerTraineesPage: React.FC<TrainerTraineesPageProps> = ({ showTo
             </div>
 
             <div className="flex items-center gap-2 self-start sm:self-auto">
+              <div className="bg-slate-100 p-1 rounded-xl flex text-xs font-semibold">
+                <button
+                  type="button"
+                  onClick={() => setRosterSection('allocated')}
+                  className={`px-3 py-1.5 rounded-lg transition-colors cursor-pointer ${
+                    rosterSection === 'allocated'
+                      ? 'bg-white text-slate-900 shadow-2xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  Allocated Trainees ({allocatedTrainees.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setRosterSection('enrollments')}
+                  className={`px-3 py-1.5 rounded-lg transition-colors cursor-pointer ${
+                    rosterSection === 'enrollments'
+                      ? 'bg-white text-slate-900 shadow-2xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  Course Roster ({trainees.length})
+                </button>
+              </div>
               <button
                 type="button"
                 onClick={handleExportCsv}
@@ -285,7 +375,171 @@ export const TrainerTraineesPage: React.FC<TrainerTraineesPageProps> = ({ showTo
             </div>
           </div>
 
-          {/* Filter Bar */}
+          {rosterSection === 'allocated' && (
+            <div className="space-y-4">
+              {trainerOverview && (
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+                  <div className="bg-white p-4 rounded-2xl border border-slate-200/90 shadow-2xs">
+                    <span className="text-slate-500 block">Assigned Trainees</span>
+                    <span className="text-xl font-bold text-slate-900 mt-0.5 block">
+                      {trainerOverview.totalAssignedTrainees} / {trainerOverview.maxActiveTrainees}
+                    </span>
+                  </div>
+                  <div className="bg-white p-4 rounded-2xl border border-slate-200/90 shadow-2xs">
+                    <span className="text-slate-500 block">Available Capacity</span>
+                    <span className="text-xl font-bold text-emerald-700 mt-0.5 block">
+                      {trainerOverview.availableCapacity} seats
+                    </span>
+                  </div>
+                  <div className="bg-white p-4 rounded-2xl border border-slate-200/90 shadow-2xs">
+                    <span className="text-slate-500 block">Activities Pending</span>
+                    <span className="text-xl font-bold text-amber-700 mt-0.5 block">
+                      {trainerOverview.learningActivitiesPending}
+                    </span>
+                  </div>
+                  <div className="bg-white p-4 rounded-2xl border border-slate-200/90 shadow-2xs">
+                    <span className="text-slate-500 block">Activities Completed</span>
+                    <span className="text-xl font-bold text-blue-700 mt-0.5 block">
+                      {trainerOverview.learningActivitiesCompleted}
+                    </span>
+                  </div>
+                </div>
+              )}
+
+              {allocatedTrainees.length === 0 ? (
+                <div className="bg-white p-10 rounded-2xl border border-slate-200/90 text-center text-xs text-slate-500">
+                  No trainees are currently allocated to you via competency matching.
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+                  <div className="lg:col-span-7 space-y-3">
+                    {allocatedTrainees.map((item) => (
+                      <div
+                        key={item.assignmentId}
+                        onClick={() => setSelectedAllocated(item)}
+                        className={`p-4 rounded-2xl bg-white border transition-all cursor-pointer ${
+                          selectedAllocated?.assignmentId === item.assignmentId
+                            ? 'border-blue-500 ring-2 ring-blue-100'
+                            : 'border-slate-200/90 hover:border-blue-300'
+                        }`}
+                      >
+                        <div className="flex items-start justify-between gap-3">
+                          <div>
+                            <h3 className="text-sm font-bold text-slate-900">{item.traineeName}</h3>
+                            <p className="text-xs text-slate-500">
+                              {item.designation} · {item.division}
+                            </p>
+                          </div>
+                          <span className="px-2.5 py-1 rounded-full text-[11px] font-semibold bg-blue-50 text-blue-700 border border-blue-100">
+                            {item.assignedSubject}
+                          </span>
+                        </div>
+                        <div className="mt-3 grid grid-cols-3 gap-2 text-xs">
+                          <div className="p-2 rounded-lg bg-slate-50">
+                            <span className="text-slate-400 block text-[10px]">Competency</span>
+                            <span className="font-bold text-slate-800">
+                              {item.competencyScore !== null ? `${Math.round(item.competencyScore)}%` : item.knowledgeLevel}
+                            </span>
+                          </div>
+                          <div className="p-2 rounded-lg bg-slate-50">
+                            <span className="text-slate-400 block text-[10px]">Progress</span>
+                            <span className="font-bold text-slate-800">{item.learningProgress}%</span>
+                          </div>
+                          <div className="p-2 rounded-lg bg-slate-50">
+                            <span className="text-slate-400 block text-[10px]">Activities</span>
+                            <span className="font-bold text-slate-800">{item.activities.length}</span>
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+
+                  <div className="lg:col-span-5">
+                    {selectedAllocated ? (
+                      <div className="bg-white p-5 rounded-2xl border border-slate-200/90 shadow-2xs space-y-4 text-xs">
+                        <div className="flex items-start justify-between gap-2 pb-3 border-b border-slate-100">
+                          <div>
+                            <h3 className="text-base font-bold text-slate-900">{selectedAllocated.traineeName}</h3>
+                            <p className="text-slate-500">{selectedAllocated.email}</p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setIsActivityModalOpen(true)}
+                            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-semibold cursor-pointer"
+                          >
+                            <Plus className="w-3.5 h-3.5" />
+                            <span>Assign Activity</span>
+                          </button>
+                        </div>
+
+                        <div className="p-3.5 rounded-xl bg-blue-50 border border-blue-100 space-y-1">
+                          <span className="text-[10.5px] font-bold uppercase tracking-wider text-blue-800 block">
+                            Why This Trainee Was Allocated to You
+                          </span>
+                          <p className="text-slate-700 leading-relaxed">{selectedAllocated.allocationReason}</p>
+                        </div>
+
+                        <div>
+                          <h4 className="font-bold text-slate-900 mb-1.5">Current Learning Gaps</h4>
+                          {selectedAllocated.learningGaps.length > 0 ? (
+                            <div className="flex flex-wrap gap-1.5">
+                              {selectedAllocated.learningGaps.map((g, idx) => (
+                                <span key={idx} className="px-2.5 py-1 rounded-full bg-amber-50 text-amber-800 border border-amber-200 text-[11px] font-medium">
+                                  {g}
+                                </span>
+                              ))}
+                            </div>
+                          ) : (
+                            <p className="text-slate-500">No open competency gaps recorded.</p>
+                          )}
+                        </div>
+
+                        <div>
+                          <h4 className="font-bold text-slate-900 mb-1.5">Assigned Learning Activities</h4>
+                          {selectedAllocated.activities.length === 0 ? (
+                            <p className="text-slate-400">No activities assigned yet.</p>
+                          ) : (
+                            <div className="space-y-2">
+                              {selectedAllocated.activities.map((act) => (
+                                <div key={act.id} className="p-2.5 rounded-xl border border-slate-100 bg-slate-50/70 flex items-center justify-between gap-2">
+                                  <div>
+                                    <p className="font-semibold text-slate-800">{act.title}</p>
+                                    {act.dueDate && (
+                                      <p className="text-[11px] text-slate-500">
+                                        Due: {new Date(act.dueDate).toLocaleDateString()}
+                                      </p>
+                                    )}
+                                  </div>
+                                  <span
+                                    className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                                      act.status === 'COMPLETED'
+                                        ? 'bg-emerald-100 text-emerald-800'
+                                        : 'bg-amber-100 text-amber-800'
+                                    }`}
+                                  >
+                                    {act.status}
+                                  </span>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="bg-white p-8 rounded-2xl border border-slate-200/90 text-center text-xs text-slate-400">
+                        Select an allocated trainee to view allocation rationale and assign learning activities.
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {rosterSection === 'enrollments' && (
+          <>
+
+      {/* Filter Bar */}
           <div className="bg-white p-4 rounded-2xl border border-slate-200/90 shadow-2xs space-y-4">
             {/* Tabs with live database counts */}
             <div className="flex items-center gap-1.5 overflow-x-auto pb-1 border-b border-slate-100 text-xs">
@@ -559,6 +813,8 @@ export const TrainerTraineesPage: React.FC<TrainerTraineesPageProps> = ({ showTo
               </div>
             )}
           </div>
+          </>
+          )}
         </div>
       )}
 
@@ -922,6 +1178,103 @@ export const TrainerTraineesPage: React.FC<TrainerTraineesPageProps> = ({ showTo
                 >
                   <Send className="w-3.5 h-3.5" />
                   <span>{isSendingReminder ? 'Sending...' : 'Send reminder'}</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Assign Learning Activity Modal */}
+      {isActivityModalOpen && selectedAllocated && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-xs">
+          <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-md p-6 space-y-4 text-xs">
+            <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+              <h3 className="text-sm font-bold text-slate-900">
+                Assign Learning Activity to {selectedAllocated.traineeName}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setIsActivityModalOpen(false)}
+                className="text-slate-400 hover:text-slate-600 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <form onSubmit={handleAssignActivitySubmit} className="space-y-3.5">
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">Activity Title *</label>
+                <input
+                  type="text"
+                  required
+                  value={activityTitle}
+                  onChange={(e) => setActivityTitle(e.target.value)}
+                  placeholder="e.g. Complete Doppler Radar Reflection Case Study"
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-slate-50"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">Recommend Course (Optional)</label>
+                <select
+                  value={activityCourseId}
+                  onChange={(e) => setActivityCourseId(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-slate-50"
+                >
+                  <option value="">None</option>
+                  {courses.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.title}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">Recommend Library Material (Optional)</label>
+                <select
+                  value={activityMaterialId}
+                  onChange={(e) => setActivityMaterialId(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-slate-50"
+                >
+                  <option value="">None</option>
+                  {libraryItems.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.title}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">Due Date (Optional)</label>
+                <input
+                  type="date"
+                  value={activityDueDate}
+                  onChange={(e) => setActivityDueDate(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-slate-50"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">Instructions / Notes</label>
+                <textarea
+                  rows={2}
+                  value={activityDesc}
+                  onChange={(e) => setActivityDesc(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-slate-50"
+                />
+              </div>
+              <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => setIsActivityModalOpen(false)}
+                  className="px-3 py-2 text-slate-600 cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={isAssigningActivity}
+                  className="px-4 py-2 bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white font-semibold rounded-xl cursor-pointer"
+                >
+                  {isAssigningActivity ? 'Assigning...' : 'Assign Activity'}
                 </button>
               </div>
             </form>

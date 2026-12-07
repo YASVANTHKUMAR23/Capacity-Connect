@@ -14,6 +14,7 @@ import { R2StorageService } from '../../storage/r2-storage.service';
 import { EventsService } from '../events/events.service';
 import { EmailService } from '../email/email.service';
 import { RedisService } from '../redis/redis.service';
+import { TrainerCompetencyService } from '../competency/trainer-competency.service';
 import {
   AssessmentStatus,
   AssessmentType,
@@ -39,6 +40,7 @@ export class TrainerService {
     private readonly redis: RedisService,
     private readonly events: EventsService,
     @Optional() private readonly emailService?: EmailService,
+    @Optional() private readonly trainerCompetency?: TrainerCompetencyService,
   ) {}
 
   // Resolve trainer's courses or all courses if trainer has no specific courses yet
@@ -3448,6 +3450,16 @@ export class TrainerService {
 
     return {
       name: user.fullName,
+      designation: user.trainerProfile?.roleTitle || 'Lead Cyclonic & Satellite Meteorologist',
+      degreeSpecialization: user.trainerProfile?.degreeSpecialization || user.trainerProfile?.specialization || '',
+      organization: user.trainerProfile?.organization || user.organization || 'India Meteorological Department',
+      subjectExpertise: user.trainerProfile?.subjectExpertise || [],
+      technicalSkills: user.skills.filter((s) => !s.isSpecial).map((s) => s.name),
+      relevantSkills: user.skills.filter((s) => s.isSpecial).map((s) => s.name),
+      primaryCourseName: user.trainerProfile?.primaryCourseName || '',
+      primaryCourseCategoryId: user.trainerProfile?.primaryCourseCategoryId || '',
+      onboardingCompleted: user.trainerProfile?.onboardingCompleted ?? false,
+      onboardingCompletedAt: user.trainerProfile?.onboardingCompletedAt?.toISOString() || null,
       roleTitle: user.trainerProfile?.roleTitle || 'Lead Cyclonic & Satellite Meteorologist',
       specialization: user.trainerProfile?.specialization || 'Tropical Cyclones, Radar & Satellite Meteorology',
       division: user.trainerProfile?.division || user.profile?.division?.name || 'Severe Weather Forecasting Centre',
@@ -3455,7 +3467,7 @@ export class TrainerService {
       email: user.email,
       phone: user.profile?.phone || '+91 94370 12345',
       officeLocation: user.profile?.officeLocation || 'IMD Regional Meteorological Centre, Kolkata',
-      yearsExperience: user.trainerProfile?.yearsExperience || 14,
+      yearsExperience: user.trainerProfile?.yearsExperience ?? 0,
       profileStrength: user.trainerProfile?.profileStrength || 92,
       bio:
         user.trainerProfile?.bio ||
@@ -3497,6 +3509,140 @@ export class TrainerService {
     };
   }
 
+  async getCourseCategories() {
+    return this.prisma.courseCategory.findMany({
+      orderBy: { name: 'asc' },
+      select: { id: true, name: true, code: true },
+    });
+  }
+
+  async getOnboardingState(trainerId: string) {
+    const [profile, categories] = await Promise.all([
+      this.getProfile(trainerId),
+      this.getCourseCategories(),
+    ]);
+    return {
+      completed: profile.onboardingCompleted,
+      profile,
+      categories,
+    };
+  }
+
+  async saveOnboarding(trainerId: string, input: any) {
+    const qualification = typeof input.qualification === 'string' ? input.qualification.trim() : '';
+    const degreeSpecialization = typeof input.degreeSpecialization === 'string' ? input.degreeSpecialization.trim() : '';
+    const organization = typeof input.organization === 'string' ? input.organization.trim() : '';
+    const designation = typeof input.designation === 'string' ? input.designation.trim() : '';
+    const yearsExperience = Number(input.yearsExperience ?? 0);
+    const subjectExpertise: string[] = Array.isArray(input.subjectExpertise)
+      ? Array.from(new Set(input.subjectExpertise.map((v: unknown) => String(v).trim()).filter(Boolean)))
+      : [];
+    const technicalSkills: string[] = Array.isArray(input.technicalSkills)
+      ? Array.from(new Set(input.technicalSkills.map((v: unknown) => String(v).trim()).filter(Boolean)))
+      : [];
+    const relevantSkills: string[] = Array.isArray(input.relevantSkills)
+      ? Array.from(new Set(input.relevantSkills.map((v: unknown) => String(v).trim()).filter(Boolean)))
+      : [];
+    const courseName = typeof input.courseName === 'string' ? input.courseName.trim() : '';
+    const courseCategoryId = typeof input.courseCategoryId === 'string' ? input.courseCategoryId.trim() : '';
+
+    if (!qualification) throw new BadRequestException('Educational qualification is required.');
+    if (!degreeSpecialization) throw new BadRequestException('Degree / specialization is required.');
+    if (!organization) throw new BadRequestException('Organization is required.');
+    if (!designation) throw new BadRequestException('Designation is required.');
+    if (Number.isNaN(yearsExperience) || yearsExperience < 0 || yearsExperience > 60) {
+      throw new BadRequestException('Professional experience must be a valid number of years.');
+    }
+    if (subjectExpertise.length === 0) throw new BadRequestException('Add at least one subject expertise.');
+    if (!courseName || !courseCategoryId) {
+      throw new BadRequestException('Course name and course category are required.');
+    }
+
+    const category = await this.prisma.courseCategory.findUnique({ where: { id: courseCategoryId } });
+    if (!category) throw new BadRequestException('Selected course category was not found.');
+
+    await this.prisma.$transaction(async (tx) => {
+      await tx.user.update({
+        where: { id: trainerId },
+        data: { organization },
+      });
+
+      await tx.trainerProfile.upsert({
+        where: { userId: trainerId },
+        create: {
+          userId: trainerId,
+          roleTitle: designation,
+          specialization: subjectExpertise[0] || degreeSpecialization,
+          degreeSpecialization,
+          organization,
+          yearsExperience: Math.round(yearsExperience),
+          subjectExpertise,
+          primaryCourseName: courseName,
+          primaryCourseCategoryId: category.id,
+          onboardingCompleted: true,
+          onboardingCompletedAt: new Date(),
+        },
+        update: {
+          roleTitle: designation,
+          specialization: subjectExpertise[0] || degreeSpecialization,
+          degreeSpecialization,
+          organization,
+          yearsExperience: Math.round(yearsExperience),
+          subjectExpertise,
+          primaryCourseName: courseName,
+          primaryCourseCategoryId: category.id,
+          onboardingCompleted: true,
+          onboardingCompletedAt: new Date(),
+        },
+      });
+
+      const existingQual = await tx.userQualification.findFirst({ where: { userId: trainerId } });
+      if (existingQual) {
+        await tx.userQualification.update({
+          where: { id: existingQual.id },
+          data: { degree: qualification, institution: organization },
+        });
+      } else {
+        await tx.userQualification.create({
+          data: { userId: trainerId, degree: qualification, institution: organization, year: '' },
+        });
+      }
+
+      await tx.userSkill.deleteMany({ where: { userId: trainerId } });
+      for (const sk of technicalSkills) {
+        await tx.userSkill.create({ data: { userId: trainerId, name: sk, isSpecial: false } });
+      }
+      for (const rel of relevantSkills) {
+        await tx.userSkill.create({ data: { userId: trainerId, name: rel, isSpecial: true } });
+      }
+    });
+
+    const existingCourse = await this.prisma.course.findFirst({
+      where: {
+        title: { equals: courseName, mode: 'insensitive' },
+        OR: [{ authorId: trainerId }, { trainers: { some: { userId: trainerId } } }],
+      },
+    });
+    if (!existingCourse) {
+      const code = await this.resolveUniqueCourseCode(undefined);
+      await this.prisma.course.create({
+        data: {
+          code,
+          title: courseName,
+          description: `${courseName} (${category.name})`,
+          categoryId: category.id,
+          authorId: trainerId,
+          institution: organization,
+          status: CourseStatus.DRAFT,
+          trainers: { create: { userId: trainerId, isPrimary: true } },
+        },
+      });
+    }
+
+    await this.trainerCompetency?.safeRecalculateAllForTrainer(trainerId);
+    return this.getOnboardingState(trainerId);
+  }
+
   async updateProfile(trainerId: string, updates: any) {
     if (updates.name) {
       await this.prisma.user.update({
@@ -3523,7 +3669,12 @@ export class TrainerService {
     await this.prisma.trainerProfile.upsert({
       where: { userId: trainerId },
       update: {
-        roleTitle: updates.roleTitle,
+        roleTitle: updates.designation ?? updates.roleTitle,
+        degreeSpecialization: updates.degreeSpecialization,
+        organization: updates.organization,
+        ...(Array.isArray(updates.subjectExpertise) ? { subjectExpertise: Array.from(new Set(updates.subjectExpertise.map((v: unknown) => String(v).trim()).filter(Boolean))) } : {}),
+        ...(updates.primaryCourseName !== undefined ? { primaryCourseName: updates.primaryCourseName } : {}),
+        ...(updates.primaryCourseCategoryId !== undefined ? { primaryCourseCategoryId: updates.primaryCourseCategoryId } : {}),
         yearsExperience: updates.yearsExperience,
         specialization: updates.specialization,
         division: updates.division,
@@ -3539,6 +3690,7 @@ export class TrainerService {
       },
     });
 
+    await this.trainerCompetency?.safeRecalculateAllForTrainer(trainerId);
     return this.getProfile(trainerId);
   }
 
@@ -3550,6 +3702,7 @@ export class TrainerService {
         isSpecial: true,
       },
     });
+    await this.trainerCompetency?.safeRecalculateAllForTrainer(trainerId);
     return this.getProfile(trainerId);
   }
 }

@@ -3,9 +3,10 @@ import { TrainerController } from './trainer.controller';
 import { TrainerService } from './trainer.service';
 import { DatabaseModule } from '../../database/database.module';
 import { EmailModule } from '../email/email.module';
+import { CompetencyModule } from '../competency/competency.module';
 
 @Module({
-  imports: [DatabaseModule, EmailModule],
+  imports: [DatabaseModule, EmailModule, CompetencyModule],
   controllers: [TrainerController],
   providers: [TrainerService],
   exports: [TrainerService],

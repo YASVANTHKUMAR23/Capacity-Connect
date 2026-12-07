@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { useTraineeData } from '../../context/TraineeDataContext';
 import { TraineeTab } from '../../types';
 import { CourseCatalogSkeleton } from '../common/Skeleton';
+import { CourseFeedbackModal } from './CourseFeedbackModal';
 import {
   Search,
   SlidersHorizontal,
@@ -42,6 +43,11 @@ export const TraineeMyCoursesPage: React.FC<TraineeMyCoursesPageProps> = ({
 
   const [filter, setFilter] = useState<'progress' | 'completed' | 'saved'>('progress');
   const [searchQuery, setSearchQuery] = useState('');
+  const [feedbackTargetCourse, setFeedbackTargetCourse] = useState<{
+    id: string;
+    title: string;
+    trainer?: string;
+  } | null>(null);
 
   // Course groupings matching image_ee9f16cc.png
   const inProgressCourses = courses.filter(
@@ -247,6 +253,21 @@ export const TraineeMyCoursesPage: React.FC<TraineeMyCoursesPageProps> = ({
                       <MoreHorizontal className="w-4 h-4" />
                     </button>
 
+                    {filter !== 'saved' && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setFeedbackTargetCourse({
+                            id: c.id,
+                            title: c.title,
+                            trainer: c.trainer,
+                          })
+                        }
+                        className="px-3 py-2 rounded-xl text-xs font-semibold bg-amber-50 hover:bg-amber-100 text-amber-700 border border-amber-200/80 transition-colors cursor-pointer"
+                      >
+                        Feedback
+                      </button>
+                    )}
                     {filter === 'completed' ? (
                       <button
                         type="button"
@@ -403,6 +424,18 @@ export const TraineeMyCoursesPage: React.FC<TraineeMyCoursesPageProps> = ({
           </div>
         </div>
       </div>
+
+      {feedbackTargetCourse && (
+        <CourseFeedbackModal
+          isOpen={Boolean(feedbackTargetCourse)}
+          courseId={feedbackTargetCourse.id}
+          courseTitle={feedbackTargetCourse.title}
+          trainerName={feedbackTargetCourse.trainer}
+          feedbackSource="COURSE_ENROLLMENT"
+          onClose={() => setFeedbackTargetCourse(null)}
+          showToast={showToast}
+        />
+      )}
     </div>
   );
 };

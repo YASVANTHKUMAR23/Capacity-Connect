@@ -451,10 +451,16 @@ export const traineeApi = {
     return res.data;
   },
 
-  async submitCourseFeedback(courseId: string, rating: number, metrics: Record<string, number>, comment: string) {
+  async submitCourseFeedback(
+    courseId: string,
+    rating: number,
+    metrics: Record<string, number>,
+    comment: string,
+    feedbackSource: 'COURSE_ENROLLMENT' | 'TRAINER_LIBRARY' = 'COURSE_ENROLLMENT',
+  ) {
     const res = await authFetch(`/trainee/courses/${encodeURIComponent(courseId)}/feedback`, {
       method: 'POST',
-      body: JSON.stringify({ rating, metrics, comment }),
+      body: JSON.stringify({ rating, metrics, comment, feedbackSource }),
     });
     return res.data;
   },
@@ -593,5 +599,22 @@ export const traineeApi = {
     });
     if (!response.ok) throw new Error('Unable to download this course resource.');
     return response.blob();
+  },
+
+  async getLibraryFeedbackStatus(courseId?: string): Promise<{
+    courseId: string | null;
+    courseTitle?: string;
+    trainerName?: string;
+    categoryName?: string;
+    totalEligibleMaterials: number;
+    distinctDownloadedCount: number;
+    downloadRatio: number;
+    thresholdReached: boolean;
+    alreadySubmitted: boolean;
+    shouldPromptFeedback: boolean;
+  }> {
+    const qs = courseId ? `?courseId=${encodeURIComponent(courseId)}` : '';
+    const res = await authFetch<any>(`/trainee/library/feedback-status${qs}`);
+    return res.data!;
   },
 };

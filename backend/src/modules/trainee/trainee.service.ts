@@ -4,6 +4,7 @@ import {
   ForbiddenException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import {
   AssessmentStatus,
@@ -17,6 +18,8 @@ import { join } from 'path';
 import { PrismaService } from '../../database/prisma.service';
 import { R2StorageService } from '../../storage/r2-storage.service';
 import { RedisService } from '../redis/redis.service';
+import { TraineeCompetencyService } from '../competency/trainee-competency.service';
+import { TrainerCompetencyService } from '../competency/trainer-competency.service';
 import { SubmitAssessmentDto } from './dto/trainee-assessment.dto';
 
 const ONBOARDING_ASSESSMENT_CODE = 'IMD_TRAINEE_ONBOARDING_DIAGNOSTIC_V1';
@@ -41,6 +44,8 @@ export class TraineeService {
     private readonly prisma: PrismaService,
     private readonly storage: R2StorageService,
     private readonly redis: RedisService,
+    @Optional() private readonly traineeCompetency?: TraineeCompetencyService,
+    @Optional() private readonly trainerCompetency?: TrainerCompetencyService,
   ) {}
 
   private isPrismaUniqueViolation(error: unknown): boolean {
@@ -86,6 +91,11 @@ export class TraineeService {
       qualifications: user.qualifications.map(({ id, degree, institution, year }) => ({ id, degree, institution, year })),
       workExperience: user.workExperiences.map(({ id, role, organization, duration }) => ({ id, role, organization, duration })),
       interests: user.traineeProfile?.interests || [],
+      degreeSpecialization: user.traineeProfile?.degreeSpecialization || '',
+      academicBackground: user.traineeProfile?.academicBackground || '',
+      preferredSubjects: user.traineeProfile?.preferredSubjects || [],
+      learningGoals: user.traineeProfile?.learningGoals || '',
+      previousLearningExp: user.traineeProfile?.previousLearningExp || '',
       skills: user.skills.map((skill) => skill.name),
       evidences: user.evidences.map((evidence) => ({
         id: evidence.id,
@@ -166,9 +176,15 @@ export class TraineeService {
       workExperience: experience ? [{ role: experience, organization: location, duration: '' }] : [],
       interests: input.interests || [],
       skills: input.skills || [],
+      degreeSpecialization: typeof input.degreeSpecialization === 'string' ? input.degreeSpecialization.trim() : undefined,
+      academicBackground: typeof input.academicBackground === 'string' ? input.academicBackground.trim() : undefined,
+      preferredSubjects: Array.isArray(input.preferredSubjects) ? input.preferredSubjects : undefined,
+      learningGoals: typeof input.learningGoals === 'string' ? input.learningGoals.trim() : undefined,
+      previousLearningExp: typeof input.previousLearningExp === 'string' ? input.previousLearningExp.trim() : undefined,
       phone: typeof input.phone === 'string' ? input.phone.trim() : '',
     });
     await this.saveOnboardingStep(userId, 2);
+    await this.traineeCompetency?.safeRecalculateForTrainee(userId);
     return saved;
   }
 
@@ -514,6 +530,7 @@ export class TraineeService {
     if ('alreadySubmittedAttemptId' in txResult) {
       return this.getOnboardingDiagnosticResults(userId, txResult.alreadySubmittedAttemptId!);
     }
+    await this.traineeCompetency?.safeRecalculateForTrainee(userId);
     return {
       ...txResult.results,
       recommendations: await this.getOnboardingRecommendations(userId),
@@ -565,6 +582,7 @@ export class TraineeService {
       create: { userId, onboardingStep: 4, onboardingCompleted: true, onboardingCompletedAt: new Date() },
       update: { onboardingStep: 4, onboardingCompleted: true, onboardingCompletedAt: new Date() },
     });
+    await this.traineeCompetency?.safeRecalculateForTrainee(userId);
     return { completed: completedProfile.onboardingCompleted, completedAt: completedProfile.onboardingCompletedAt?.toISOString() || null };
   }
 
@@ -582,6 +600,11 @@ export class TraineeService {
       'workExperience',
       'skills',
       'interests',
+      'degreeSpecialization',
+      'academicBackground',
+      'preferredSubjects',
+      'learningGoals',
+      'previousLearningExp',
     ]);
     for (const key of Object.keys(input)) {
       if (!allowedKeys.has(key)) {
@@ -648,9 +671,21 @@ export class TraineeService {
           },
         });
       }
-      if (input.location !== undefined || input.designation !== undefined || input.interests !== undefined) {
+      if (
+        input.location !== undefined ||
+        input.designation !== undefined ||
+        input.interests !== undefined ||
+        input.degreeSpecialization !== undefined ||
+        input.academicBackground !== undefined ||
+        input.preferredSubjects !== undefined ||
+        input.learningGoals !== undefined ||
+        input.previousLearningExp !== undefined
+      ) {
         const normalizedInterests = Array.isArray(input.interests)
           ? Array.from(new Set(input.interests.map((item: unknown) => String(item).trim()).filter(Boolean)))
+          : undefined;
+        const normalizedPreferred = Array.isArray(input.preferredSubjects)
+          ? Array.from(new Set(input.preferredSubjects.map((item: unknown) => String(item).trim()).filter(Boolean)))
           : undefined;
         await tx.traineeProfile.upsert({
           where: { userId },
@@ -659,11 +694,21 @@ export class TraineeService {
             stationOffice: input.location ? String(input.location).trim() : '',
             designation: input.designation ?? '',
             interests: normalizedInterests ?? [],
+            degreeSpecialization: input.degreeSpecialization ?? null,
+            academicBackground: input.academicBackground ?? null,
+            preferredSubjects: normalizedPreferred ?? [],
+            learningGoals: input.learningGoals ?? null,
+            previousLearningExp: input.previousLearningExp ?? null,
           },
           update: {
             ...(input.location !== undefined ? { stationOffice: String(input.location).trim() } : {}),
             ...(input.designation !== undefined ? { designation: input.designation } : {}),
             ...(normalizedInterests !== undefined ? { interests: normalizedInterests } : {}),
+            ...(input.degreeSpecialization !== undefined ? { degreeSpecialization: input.degreeSpecialization } : {}),
+            ...(input.academicBackground !== undefined ? { academicBackground: input.academicBackground } : {}),
+            ...(normalizedPreferred !== undefined ? { preferredSubjects: normalizedPreferred } : {}),
+            ...(input.learningGoals !== undefined ? { learningGoals: input.learningGoals } : {}),
+            ...(input.previousLearningExp !== undefined ? { previousLearningExp: input.previousLearningExp } : {}),
           },
         });
       }
@@ -1379,28 +1424,61 @@ export class TraineeService {
     });
 
     await this.redis.incrGeneration(`cc:v1:gen:trainee:${userId}`).catch(() => {});
+    await this.traineeCompetency?.safeRecalculateForTrainee(userId);
     return enrollment;
   }
 
   async submitCourseFeedback(
     userId: string,
     courseId: string,
-    input: { rating: number; metrics?: Record<string, number>; comment?: string },
+    input: { rating: number; metrics?: Record<string, number>; comment?: string; feedbackSource?: string },
   ) {
     if (!Number.isInteger(input.rating) || input.rating < 1 || input.rating > 5) {
       throw new BadRequestException('Rating must be an integer from 1 to 5.');
     }
-    const enrollment = await this.prisma.courseEnrollment.findUnique({
-      where: { courseId_userId: { courseId, userId } },
-    });
+    const feedbackSource =
+      input.feedbackSource === 'TRAINER_LIBRARY' ? 'TRAINER_LIBRARY' : 'COURSE_ENROLLMENT';
+
+    const [enrollment, course] = await Promise.all([
+      this.prisma.courseEnrollment.findUnique({
+        where: { courseId_userId: { courseId, userId } },
+      }),
+      this.prisma.course.findUnique({
+        where: { id: courseId },
+        include: { trainers: { orderBy: { isPrimary: 'desc' }, take: 1 } },
+      }),
+    ]);
+    if (!course) throw new NotFoundException('Course not found.');
     if (!enrollment || enrollment.status === 'DROPPED') {
       throw new ForbiddenException('You must be enrolled in this course to submit feedback.');
     }
-    const existing = await this.prisma.courseFeedback.findFirst({ where: { courseId, userId } });
-    const data = { rating: input.rating, metrics: input.metrics || undefined, comment: input.comment?.trim() || null };
-    return existing
-      ? this.prisma.courseFeedback.update({ where: { id: existing.id }, data })
-      : this.prisma.courseFeedback.create({ data: { courseId, userId, ...data } });
+
+    const existing = await this.prisma.courseFeedback.findFirst({
+      where: { courseId, userId, feedbackSource },
+    });
+    if (existing) {
+      throw new ConflictException(
+        `Feedback has already been submitted for this course (${feedbackSource === 'TRAINER_LIBRARY' ? 'Trainer Library' : 'My Courses'}).`,
+      );
+    }
+
+    const trainerId = course.trainers?.[0]?.userId || course.authorId;
+    const saved = await this.prisma.courseFeedback.create({
+      data: {
+        courseId,
+        userId,
+        trainerId,
+        feedbackSource,
+        rating: input.rating,
+        metrics: input.metrics || undefined,
+        comment: input.comment?.trim() || null,
+      },
+    });
+
+    if (trainerId) {
+      await this.trainerCompetency?.recalculateFeedbackForTrainer(trainerId);
+    }
+    return saved;
   }
 
   async updateLessonProgress(
@@ -1472,6 +1550,9 @@ export class TraineeService {
     });
 
     await this.redis.incrGeneration(`cc:v1:gen:trainee:${userId}`).catch(() => {});
+    if (input.isCompleted !== undefined) {
+      await this.traineeCompetency?.safeRecalculateForTrainee(userId);
+    }
     return { ...progress, completionPercentage };
   }
 
@@ -2540,6 +2621,7 @@ export class TraineeService {
       return formatAttemptSummary(txResult.alreadySubmitted);
     }
     this.attemptAutosaveSeq.delete(txResult.submitted.id);
+    await this.traineeCompetency?.safeRecalculateForTrainee(userId);
     return formatAttemptSummary(txResult.submitted);
   }
 
@@ -2911,10 +2993,91 @@ export class TraineeService {
       data: { downloads: { increment: 1 } },
     });
 
+    if (material.courseId) {
+      await this.prisma.learningMaterialDownloadEvent.upsert({
+        where: { userId_materialId: { userId, materialId: id } },
+        create: {
+          userId,
+          materialId: id,
+          courseId: material.courseId,
+          downloadCount: 1,
+        },
+        update: {
+          downloadCount: { increment: 1 },
+          courseId: material.courseId,
+        },
+      });
+    }
+
     return {
       stream,
       mimeType: material.mimeType,
       fileName: material.fileName || `${material.title}.${material.fileFormat.toLowerCase()}`,
+    };
+  }
+
+  async getLibraryFeedbackStatus(userId: string, courseId?: string) {
+    let targetCourseId = courseId;
+    if (!targetCourseId) {
+      const latestEvent = await this.prisma.learningMaterialDownloadEvent.findFirst({
+        where: { userId, courseId: { not: null } },
+        orderBy: { lastDownloadAt: 'desc' },
+      });
+      targetCourseId = latestEvent?.courseId || undefined;
+    }
+
+    if (!targetCourseId) {
+      return {
+        courseId: null,
+        totalEligibleMaterials: 0,
+        distinctDownloadedCount: 0,
+        downloadRatio: 0,
+        thresholdReached: false,
+        alreadySubmitted: false,
+        shouldPromptFeedback: false,
+      };
+    }
+
+    const [course, eligibleMaterials, downloadEvents, existingFeedback] = await Promise.all([
+      this.prisma.course.findUnique({
+        where: { id: targetCourseId },
+        select: { id: true, title: true, author: { select: { fullName: true } }, category: { select: { name: true } } },
+      }),
+      this.prisma.learningMaterial.findMany({
+        where: { courseId: targetCourseId, collection: MaterialCollection.TRAINER_LIBRARY },
+        select: { id: true },
+      }),
+      this.prisma.learningMaterialDownloadEvent.findMany({
+        where: { userId, courseId: targetCourseId },
+        select: { materialId: true },
+      }),
+      this.prisma.courseFeedback.findFirst({
+        where: { userId, courseId: targetCourseId, feedbackSource: 'TRAINER_LIBRARY' },
+        select: { id: true },
+      }),
+    ]);
+
+    const eligibleIds = new Set(eligibleMaterials.map((m) => m.id));
+    const distinctDownloadedCount = new Set(
+      downloadEvents.map((e) => e.materialId).filter((id) => eligibleIds.has(id)),
+    ).size;
+    const totalEligibleMaterials = eligibleIds.size;
+    const downloadRatio =
+      totalEligibleMaterials > 0 ? distinctDownloadedCount / totalEligibleMaterials : 0;
+    const thresholdReached = totalEligibleMaterials > 0 && downloadRatio >= 0.7;
+    const alreadySubmitted = Boolean(existingFeedback);
+
+    return {
+      courseId: targetCourseId,
+      courseTitle: course?.title || '',
+      trainerName: course?.author?.fullName || '',
+      categoryName: course?.category?.name || '',
+      totalEligibleMaterials,
+      distinctDownloadedCount,
+      downloadRatio: Math.round(downloadRatio * 100) / 100,
+      thresholdReached,
+      alreadySubmitted,
+      shouldPromptFeedback: thresholdReached && !alreadySubmitted,
     };
   }
 

@@ -236,7 +236,7 @@ export class TraineeController {
   async submitCourseFeedback(
     @CurrentUser('userId') userId: string,
     @Param('id') courseId: string,
-    @Body() body: { rating: number; metrics?: Record<string, number>; comment?: string },
+    @Body() body: { rating: number; metrics?: Record<string, number>; comment?: string; feedbackSource?: string },
   ) {
     return { success: true, data: await this.traineeService.submitCourseFeedback(userId, courseId, body) };
   }
@@ -437,6 +437,17 @@ export class TraineeController {
     return {
       success: true,
       data: await this.traineeService.getLibrary(userId),
+    };
+  }
+
+  @Get('library/feedback-status')
+  async getLibraryFeedbackStatus(
+    @CurrentUser('userId') userId: string,
+    @Query('courseId') courseId?: string,
+  ) {
+    return {
+      success: true,
+      data: await this.traineeService.getLibraryFeedbackStatus(userId, courseId),
     };
   }
 

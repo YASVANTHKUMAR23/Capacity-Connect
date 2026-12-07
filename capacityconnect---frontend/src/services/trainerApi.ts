@@ -517,13 +517,46 @@ export const trainerApi = {
     return res.data!;
   },
 
-  // 8. Profile
-  async getProfile(): Promise<TrainerProfileData> {
-    const res = await authFetch<TrainerProfileData>('/trainer/profile');
+  // 8. Profile & Onboarding
+  async getCategories(): Promise<{ id: string; name: string; code: string }[]> {
+    const res = await authFetch<{ id: string; name: string; code: string }[]>('/trainer/categories');
+    return res.data || [];
+  },
+
+  async getOnboardingState(): Promise<{
+    completed: boolean;
+    profile: TrainerProfileData & Record<string, any>;
+    categories: { id: string; name: string; code: string }[];
+  }> {
+    const res = await authFetch<any>('/trainer/onboarding');
     return res.data!;
   },
 
-  async updateProfile(updates: Partial<TrainerProfileData>): Promise<TrainerProfileData> {
+  async saveOnboarding(payload: {
+    qualification: string;
+    degreeSpecialization: string;
+    yearsExperience: number;
+    organization: string;
+    designation: string;
+    subjectExpertise: string[];
+    technicalSkills: string[];
+    relevantSkills: string[];
+    courseName: string;
+    courseCategoryId: string;
+  }): Promise<any> {
+    const res = await authFetch<any>('/trainer/onboarding', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    return res.data!;
+  },
+
+  async getProfile(): Promise<TrainerProfileData & Record<string, any>> {
+    const res = await authFetch<TrainerProfileData & Record<string, any>>('/trainer/profile');
+    return res.data!;
+  },
+
+  async updateProfile(updates: Partial<TrainerProfileData> & Record<string, any>): Promise<TrainerProfileData> {
     const res = await authFetch<TrainerProfileData>('/trainer/profile', {
       method: 'PATCH',
       body: JSON.stringify(updates),
