@@ -25,28 +25,40 @@ export const CourseFeedbackModal: React.FC<CourseFeedbackModalProps> = ({
   onSubmitted,
   showToast,
 }) => {
-  const [teachingClarity, setTeachingClarity] = useState(5);
-  const [subjectExplanation, setSubjectExplanation] = useState(5);
-  const [practicalExplanation, setPracticalExplanation] = useState(4);
-  const [doubtClarification, setDoubtClarification] = useState(4);
-  const [overallRating, setOverallRating] = useState(5);
+  const [teachingClarity, setTeachingClarity] = useState<number | null>(null);
+  const [subjectExplanation, setSubjectExplanation] = useState<number | null>(null);
+  const [practicalExplanation, setPracticalExplanation] = useState<number | null>(null);
+  const [doubtClarification, setDoubtClarification] = useState<number | null>(null);
+  const [overallRating, setOverallRating] = useState<number | null>(null);
   const [comment, setComment] = useState('');
+  const [validationError, setValidationError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   if (!isOpen) return null;
 
-  const renderStars = (value: number, onChange: (v: number) => void) => (
+  const allRatingsSelected =
+    teachingClarity !== null &&
+    subjectExplanation !== null &&
+    practicalExplanation !== null &&
+    doubtClarification !== null &&
+    overallRating !== null;
+
+  const renderStars = (value: number | null, onChange: (v: number) => void) => (
     <div className="flex items-center gap-1">
       {[1, 2, 3, 4, 5].map((star) => (
         <button
           key={star}
           type="button"
-          onClick={() => onChange(star)}
+          onClick={() => {
+            onChange(star);
+            setValidationError(null);
+          }}
           className="p-0.5 transition-transform hover:scale-110 cursor-pointer"
+          aria-label={`Rate ${star} out of 5`}
         >
           <Star
             className={`w-4 h-4 sm:w-5 sm:h-5 ${
-              star <= value ? 'fill-amber-400 text-amber-400' : 'text-slate-300'
+              value !== null && star <= value ? 'fill-amber-400 text-amber-400' : 'text-slate-300'
             }`}
           />
         </button>
@@ -57,6 +69,11 @@ export const CourseFeedbackModal: React.FC<CourseFeedbackModalProps> = ({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (isSubmitting || !courseId) return;
+    if (!allRatingsSelected) {
+      setValidationError('Please select a 1–5 rating for all five feedback criteria before submitting.');
+      return;
+    }
+    setValidationError(null);
     setIsSubmitting(true);
     try {
       await traineeApi.submitCourseFeedback(
@@ -107,6 +124,11 @@ export const CourseFeedbackModal: React.FC<CourseFeedbackModalProps> = ({
         </div>
 
         <form onSubmit={handleSubmit} className="mt-4 space-y-4">
+          {validationError && (
+            <div className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs">
+              {validationError}
+            </div>
+          )}
           <div className="space-y-3">
             <div className="flex items-center justify-between gap-4">
               <span className="text-xs sm:text-sm font-medium text-slate-800">
@@ -167,7 +189,7 @@ export const CourseFeedbackModal: React.FC<CourseFeedbackModalProps> = ({
             </button>
             <button
               type="submit"
-              disabled={isSubmitting}
+              disabled={isSubmitting || !allRatingsSelected}
               className="inline-flex items-center gap-1.5 px-4 py-2 bg-[#1f5eff] hover:bg-blue-700 disabled:opacity-60 text-white text-xs font-semibold rounded-xl shadow-xs cursor-pointer"
             >
               {isSubmitting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}

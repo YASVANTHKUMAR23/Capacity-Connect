@@ -167,6 +167,7 @@ export const competencyApi = {
     trainerId?: string | null;
     subject: string;
     category?: string;
+    overrideReason?: string;
   }) {
     const res = await authFetch('/competency/admin/assign', {
       method: 'POST',

@@ -148,8 +148,8 @@ class TestDualCompetencyEngine(unittest.TestCase):
                     "designation": "Lead",
                     "organization": "IMD",
                     "subjectExpertise": ["Radar Meteorology"],
-                    "subjectAnalyses": [{"subject": "Radar Meteorology", "informationScore": 95, "suitableToTeach": True}],
-                    "feedbackScore": 95,
+                    "subjectAnalyses": [{"subject": "Radar Meteorology", "category": "Radar", "informationScore": 95, "suitableToTeach": True}],
+                    "subjectFeedbackAnalyses": [{"subject": "Radar Meteorology", "feedbackScore": 95, "dataSufficiency": "SUFFICIENT"}],
                     "activeTraineeCount": 20,
                 },
                 {
@@ -158,8 +158,8 @@ class TestDualCompetencyEngine(unittest.TestCase):
                     "designation": "Senior Scientist",
                     "organization": "IMD",
                     "subjectExpertise": ["Radar Meteorology"],
-                    "subjectAnalyses": [{"subject": "Radar Meteorology", "informationScore": 85, "suitableToTeach": True}],
-                    "feedbackScore": 90,
+                    "subjectAnalyses": [{"subject": "Radar Meteorology", "category": "Radar", "informationScore": 85, "suitableToTeach": True}],
+                    "subjectFeedbackAnalyses": [{"subject": "Radar Meteorology", "feedbackScore": 90, "dataSufficiency": "SUFFICIENT"}],
                     "activeTraineeCount": 5,
                 },
             ],
@@ -167,6 +167,52 @@ class TestDualCompetencyEngine(unittest.TestCase):
         self.assertEqual(len(match_res["recommendations"]), 1)
         self.assertEqual(match_res["recommendations"][0]["trainerId"], "tr-open")
         self.assertIn("Radar Meteorology", match_res["recommendations"][0]["matchingExplanation"])
+
+    def test_subject_mismatch_and_subject_specific_feedback_only(self):
+        # Trainer suitable ONLY for Climatology must NOT be recommended for Radar Meteorology,
+        # and overall ALL feedback must NOT substitute for insufficient subject-specific feedback.
+        match_res = recommend_trainers_for_trainee({
+            "traineeId": "te-2",
+            "traineeCompetencies": [
+                {
+                    "subject": "Radar Meteorology",
+                    "category": "Radar",
+                    "competencyScore": 50.0,
+                    "proficiencyStatus": "MAJOR_GAP",
+                },
+                {
+                    "subject": "Climatology",
+                    "category": "Climate",
+                    "competencyScore": 60.0,
+                    "proficiencyStatus": "MAJOR_GAP",
+                },
+            ],
+            "trainers": [
+                {
+                    "trainerId": "tr-climate",
+                    "name": "Climate Trainer",
+                    "designation": "Scientist",
+                    "organization": "IMD",
+                    "subjectExpertise": ["Climatology"],
+                    "subjectAnalyses": [
+                        {"subject": "Climatology", "category": "Climate", "informationScore": 90, "suitableToTeach": True},
+                        {"subject": "Radar Meteorology", "category": "Radar", "informationScore": 30, "suitableToTeach": False},
+                    ],
+                    "subjectFeedbackAnalyses": [
+                        {"subject": "ALL", "feedbackScore": 95, "dataSufficiency": "SUFFICIENT"},
+                        {"subject": "Climatology", "feedbackScore": None, "dataSufficiency": "INSUFFICIENT_DATA"},
+                    ],
+                    "activeTraineeCount": 2,
+                },
+            ],
+        })
+        # Should match ONLY Climatology (not Radar Meteorology) and NOT use the ALL=95 feedback score
+        self.assertEqual(len(match_res["recommendations"]), 1)
+        rec = match_res["recommendations"][0]
+        self.assertEqual(rec["subject"], "Climatology")
+        self.assertIsNone(rec["trainerFeedbackScore"])
+        self.assertEqual(rec["feedbackStatus"], "subject_insufficient")
+        self.assertEqual(rec["trainerSuitabilityScore"], 63.0)  # 90 * 0.70 only
 
     def test_cli_bridge_entrypoint(self):
         payload = {

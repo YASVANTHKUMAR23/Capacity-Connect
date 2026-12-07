@@ -5,6 +5,7 @@ import { TrainerCompetencyService } from './trainer-competency.service';
 import { TraineeCompetencyService } from './trainee-competency.service';
 import { MatchingService } from './matching.service';
 import { CompetencyController } from './competency.controller';
+import { TraineeService } from '../trainee/trainee.service';
 import { ROLES_KEY } from '../../common/decorators/roles.decorator';
 
 describe('Dual Competency Engine & Matching Module', () => {
@@ -165,16 +166,17 @@ describe('Dual Competency Engine & Matching Module', () => {
         trainerProfile: { upsert: jest.fn().mockResolvedValue({ userId: 'tr-1' }) },
         $queryRaw: jest.fn().mockResolvedValue([{ id: 'tp-1' }]),
         trainerTraineeAssignment: {
+          findUnique: jest.fn(),
           findFirst: jest.fn().mockResolvedValue(null),
           findMany: jest.fn().mockResolvedValue(activeRows),
           updateMany: jest.fn().mockResolvedValue({ count: 0 }),
           create: jest.fn().mockImplementation(async ({ data }) => ({ id: 'assign-1', ...data })),
         },
         trainerCompetencyAnalysis: {
-          findUnique: jest.fn().mockResolvedValue({ informationScore: 90, category: 'Radar' }),
+          findUnique: jest.fn().mockResolvedValue({ informationScore: 90, suitableToTeach: true, category: 'Radar' }),
         },
         trainerFeedbackAnalysis: {
-          findUnique: jest.fn().mockResolvedValue({ feedbackScore: 80 }),
+          findUnique: jest.fn().mockResolvedValue({ feedbackScore: 80, dataSufficiency: 'SUFFICIENT' }),
         },
         traineeCompetencyAnalysis: {
           findUnique: jest.fn().mockResolvedValue({ competencyScore: 55, category: 'Radar' }),
@@ -188,7 +190,7 @@ describe('Dual Competency Engine & Matching Module', () => {
       const trainerComp: any = { safeRecalculateAllForTrainer: jest.fn() };
       const traineeComp: any = { safeRecalculateForTrainee: jest.fn() };
       const service = new MatchingService(prisma, bridge, trainerComp, traineeComp);
-      return { service, prisma };
+      return { service, prisma, trainerComp };
     };
 
     it('allocates trainee with 70:30 suitability snapshot when seats < 20', async () => {
@@ -249,6 +251,123 @@ describe('Dual Competency Engine & Matching Module', () => {
           title: 'Radar Lab',
         }),
       ).rejects.toThrow(ForbiddenException);
+    });
+
+    it('rejects assignment when trainer competency is missing or unsuitable without overrideReason', async () => {
+      const { service, prisma, trainerComp } = createMatching(2);
+      prisma.trainerCompetencyAnalysis.findUnique.mockResolvedValue(null);
+
+      await expect(
+        service.allocateTrainer({
+          traineeId: 'te-new',
+          trainerId: 'tr-1',
+          subject: 'Radar Meteorology',
+        }),
+      ).rejects.toThrow(BadRequestException);
+      expect(trainerComp.safeRecalculateAllForTrainer).toHaveBeenCalledWith('tr-1');
+    });
+
+    it('allows explicit Admin override without fabricating missing scores', async () => {
+      const { service, prisma } = createMatching(2);
+      prisma.trainerCompetencyAnalysis.findUnique.mockResolvedValue(null);
+      prisma.trainerFeedbackAnalysis.findUnique.mockResolvedValue(null);
+
+      const assigned = await service.allocateTrainer({
+        traineeId: 'te-new',
+        trainerId: 'tr-1',
+        subject: 'Radar Meteorology',
+        overrideReason: 'Emergency coastal roster coverage',
+      });
+      expect(assigned.trainerInformationScore).toBeNull();
+      expect(assigned.trainerFeedbackScore).toBeNull();
+      expect(assigned.trainerSuitabilityScore).toBeNull();
+      expect(assigned.matchingExplanation).toContain('[Admin Override: Emergency coastal roster coverage]');
+    });
+
+    it('preserves existing ACTIVE assignment if reassignment fails inside transaction', async () => {
+      const { service, prisma } = createMatching(20);
+      prisma.trainerTraineeAssignment.findUnique.mockResolvedValue({
+        id: 'assign-old',
+        trainerId: 'tr-old',
+        traineeId: 'te-new',
+        subject: 'Radar Meteorology',
+        category: 'Radar',
+        status: AssignmentStatus.ACTIVE,
+      });
+      prisma.trainerTraineeAssignment.update = jest.fn();
+
+      await expect(service.reassignTrainee('assign-old', 'tr-1')).rejects.toThrow(BadRequestException);
+      expect(prisma.trainerTraineeAssignment.update).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('Feedback validation & 70% Library download threshold', () => {
+    it('rejects feedback submission with missing or invalid aspect ratings', async () => {
+      const prisma: any = {
+        courseEnrollment: { findUnique: jest.fn() },
+        course: { findUnique: jest.fn() },
+      };
+      const traineeService = new TraineeService(prisma, {} as any, {} as any);
+
+      await expect(
+        traineeService.submitCourseFeedback('te-1', 'c-1', {
+          rating: 5,
+          metrics: { teachingClarity: 5 } as any,
+        }),
+      ).rejects.toThrow(BadRequestException);
+
+      await expect(
+        traineeService.submitCourseFeedback('te-1', 'c-1', {
+          rating: 6,
+          metrics: {
+            teachingClarity: 5,
+            subjectExplanation: 5,
+            practicalExplanation: 5,
+            doubtClarification: 5,
+          },
+        }),
+      ).rejects.toThrow(BadRequestException);
+    });
+
+    it('computes 70% distinct Trainer Library material download threshold accurately', async () => {
+      const prisma: any = {
+        course: {
+          findUnique: jest.fn().mockResolvedValue({
+            id: 'c-1',
+            title: 'Doppler Radar',
+            author: { fullName: 'Dr. Menon' },
+            category: { name: 'Radar' },
+          }),
+        },
+        learningMaterial: {
+          findMany: jest.fn().mockResolvedValue([
+            { id: 'm-1' },
+            { id: 'm-2' },
+            { id: 'm-3' },
+            { id: 'm-4' },
+            { id: 'm-5' },
+          ]),
+        },
+        learningMaterialDownloadEvent: {
+          findMany: jest.fn().mockResolvedValue([
+            { materialId: 'm-1' },
+            { materialId: 'm-2' },
+            { materialId: 'm-3' },
+            { materialId: 'm-4' },
+          ]),
+        },
+        courseFeedback: {
+          findFirst: jest.fn().mockResolvedValue(null),
+        },
+      };
+      const traineeService = new TraineeService(prisma, {} as any, {} as any);
+
+      const status = await traineeService.getLibraryFeedbackStatus('te-1', 'c-1');
+      expect(status.totalEligibleMaterials).toBe(5);
+      expect(status.distinctDownloadedCount).toBe(4);
+      expect(status.downloadRatio).toBe(0.8);
+      expect(status.thresholdReached).toBe(true);
+      expect(status.shouldPromptFeedback).toBe(true);
     });
   });
 

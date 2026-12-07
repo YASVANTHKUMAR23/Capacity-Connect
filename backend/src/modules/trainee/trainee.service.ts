@@ -1434,7 +1434,24 @@ export class TraineeService {
     input: { rating: number; metrics?: Record<string, number>; comment?: string; feedbackSource?: string },
   ) {
     if (!Number.isInteger(input.rating) || input.rating < 1 || input.rating > 5) {
-      throw new BadRequestException('Rating must be an integer from 1 to 5.');
+      throw new BadRequestException('Overall trainer rating must be an integer from 1 to 5.');
+    }
+    const requiredAspectKeys = [
+      'teachingClarity',
+      'subjectExplanation',
+      'practicalExplanation',
+      'doubtClarification',
+    ] as const;
+    if (!input.metrics || typeof input.metrics !== 'object') {
+      throw new BadRequestException('All four aspect ratings are required.');
+    }
+    const validatedMetrics: Record<string, number> = {};
+    for (const key of requiredAspectKeys) {
+      const val = Number((input.metrics as any)[key]);
+      if (!Number.isInteger(val) || val < 1 || val > 5) {
+        throw new BadRequestException(`Rating for ${key} must be an integer from 1 to 5.`);
+      }
+      validatedMetrics[key] = val;
     }
     const feedbackSource =
       input.feedbackSource === 'TRAINER_LIBRARY' ? 'TRAINER_LIBRARY' : 'COURSE_ENROLLMENT';
@@ -1470,7 +1487,7 @@ export class TraineeService {
         trainerId,
         feedbackSource,
         rating: input.rating,
-        metrics: input.metrics || undefined,
+        metrics: validatedMetrics,
         comment: input.comment?.trim() || null,
       },
     });

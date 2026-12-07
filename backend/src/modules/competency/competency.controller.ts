@@ -45,6 +45,7 @@ export class CompetencyController {
       trainerId?: string | null;
       subject: string;
       category?: string;
+      overrideReason?: string;
     },
   ) {
     return {
@@ -58,10 +59,11 @@ export class CompetencyController {
   async reassignTrainee(
     @Param('id') assignmentId: string,
     @Body('trainerId') trainerId: string,
+    @Body('overrideReason') overrideReason?: string,
   ) {
     return {
       success: true,
-      data: await this.matchingService.reassignTrainee(assignmentId, trainerId),
+      data: await this.matchingService.reassignTrainee(assignmentId, trainerId, overrideReason),
     };
   }
 

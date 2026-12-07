@@ -3617,28 +3617,6 @@ export class TrainerService {
       }
     });
 
-    const existingCourse = await this.prisma.course.findFirst({
-      where: {
-        title: { equals: courseName, mode: 'insensitive' },
-        OR: [{ authorId: trainerId }, { trainers: { some: { userId: trainerId } } }],
-      },
-    });
-    if (!existingCourse) {
-      const code = await this.resolveUniqueCourseCode(undefined);
-      await this.prisma.course.create({
-        data: {
-          code,
-          title: courseName,
-          description: `${courseName} (${category.name})`,
-          categoryId: category.id,
-          authorId: trainerId,
-          institution: organization,
-          status: CourseStatus.DRAFT,
-          trainers: { create: { userId: trainerId, isPrimary: true } },
-        },
-      });
-    }
-
     await this.trainerCompetency?.safeRecalculateAllForTrainer(trainerId);
     return this.getOnboardingState(trainerId);
   }

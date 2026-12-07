@@ -15,17 +15,27 @@ export const TraineeCourseFeedbackPage: React.FC<TraineeCourseFeedbackPageProps>
   const { submitCourseFeedback, selectedCourseId, courses } = useTraineeData();
   const selectedCourse = courses.find((course) => course.id === selectedCourseId);
 
-  const [overallRating, setOverallRating] = useState(5);
-  const [teachingClarity, setTeachingClarity] = useState(5);
-  const [subjectExplanation, setSubjectExplanation] = useState(5);
-  const [practicalExplanation, setPracticalExplanation] = useState(4);
-  const [doubtClarification, setDoubtClarification] = useState(4);
+  const [overallRating, setOverallRating] = useState<number | null>(null);
+  const [teachingClarity, setTeachingClarity] = useState<number | null>(null);
+  const [subjectExplanation, setSubjectExplanation] = useState<number | null>(null);
+  const [practicalExplanation, setPracticalExplanation] = useState<number | null>(null);
+  const [doubtClarification, setDoubtClarification] = useState<number | null>(null);
   const [comments, setComments] = useState('');
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedCourseId || !courses.some((course) => course.id === selectedCourseId && course.enrolled)) {
       showToast('Select an enrolled course before submitting feedback.');
+      return;
+    }
+    if (
+      overallRating === null ||
+      teachingClarity === null ||
+      subjectExplanation === null ||
+      practicalExplanation === null ||
+      doubtClarification === null
+    ) {
+      showToast('Please select a 1–5 rating for all five feedback criteria.');
       return;
     }
     try {
@@ -48,7 +58,7 @@ export const TraineeCourseFeedbackPage: React.FC<TraineeCourseFeedbackPageProps>
   };
 
   const renderStarRow = (
-    value: number,
+    value: number | null,
     onChange: (val: number) => void
   ) => {
     return (
@@ -62,7 +72,7 @@ export const TraineeCourseFeedbackPage: React.FC<TraineeCourseFeedbackPageProps>
           >
             <Star
               className={`w-4 h-4 sm:w-5 sm:h-5 ${
-                star <= value
+                value !== null && star <= value
                   ? 'fill-amber-400 text-amber-400'
                   : 'text-slate-300'
               }`}

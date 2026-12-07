@@ -35,6 +35,7 @@ export const CompetencyPage: React.FC = () => {
   const [allocTraineeId, setAllocTraineeId] = useState('');
   const [allocTrainerId, setAllocTrainerId] = useState('');
   const [allocSubject, setAllocSubject] = useState('');
+  const [allocOverrideReason, setAllocOverrideReason] = useState('');
   const [allocMessage, setAllocMessage] = useState<string | null>(null);
   const [isAllocating, setIsAllocating] = useState(false);
 
@@ -78,12 +79,14 @@ export const CompetencyPage: React.FC = () => {
         traineeId: allocTraineeId,
         trainerId: allocTrainerId || null,
         subject: allocSubject,
+        overrideReason: allocOverrideReason.trim() || undefined,
       });
       await loadOverview();
       setIsAllocateOpen(false);
       setAllocTraineeId('');
       setAllocTrainerId('');
       setAllocSubject('');
+      setAllocOverrideReason('');
     } catch (err: any) {
       setAllocMessage(err?.message || 'Unable to allocate trainer.');
     } finally {
@@ -694,6 +697,20 @@ export const CompetencyPage: React.FC = () => {
                   ))}
                 </select>
               </div>
+              {allocTrainerId && (
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">
+                    Override Reason (only if bypassing suitability check)
+                  </label>
+                  <input
+                    type="text"
+                    value={allocOverrideReason}
+                    onChange={(e) => setAllocOverrideReason(e.target.value)}
+                    placeholder="Optional admin override reason"
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-slate-50"
+                  />
+                </div>
+              )}
               <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
                 <button type="button" onClick={() => setIsAllocateOpen(false)} className="px-3 py-2 text-slate-600 cursor-pointer">
                   Cancel

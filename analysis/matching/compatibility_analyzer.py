@@ -11,6 +11,7 @@ def compute_compatibility_score(
     trainer_feedback_score: float | None,
     trainee_competency: Dict[str, Any],
     capacity_info: Dict[str, Any],
+    subject_match_mode: str = "exact",
 ) -> Dict[str, Any]:
     if not capacity_info.get("canAcceptTrainee", False):
         return {
@@ -26,7 +27,7 @@ def compute_compatibility_score(
     )
     overlap = keyword_overlap_ratio(subject, trainer_expertise)
     subject_align_pts = 35.0 if direct else round(overlap * 35.0, 2)
-    if trainer_subject_score < 50.0 and subject_align_pts < 15.0:
+    if trainer_subject_score < 55.0 or (not direct and overlap < 0.3 and subject_match_mode == "none"):
         return {
             "eligible": False,
             "compatibilityScore": 0.0,
@@ -40,7 +41,6 @@ def compute_compatibility_score(
     status = str(trainee_competency.get("proficiencyStatus") or "INSUFFICIENT_DATA")
     score = trainee_competency.get("competencyScore")
     if status in ("MAJOR_GAP", "MINOR_GAP"):
-        # Stronger trainer needed for deeper gaps
         gap_need = 1.0 if status == "MAJOR_GAP" else 0.75
         gap_pts = round(20.0 * gap_need * (trainer_suitability / 100.0), 2)
     elif status == "INSUFFICIENT_DATA":
@@ -48,7 +48,7 @@ def compute_compatibility_score(
     else:
         gap_pts = 10.0
 
-    # 4. Capacity headroom bonus (0-10 pts) - prefer trainers with balanced load below operational target
+    # 4. Capacity headroom bonus (0-10 pts)
     available = int(capacity_info.get("availableSeats") or 0)
     max_cap = int(capacity_info.get("maxActiveTrainees") or 20)
     capacity_pts = round((available / max_cap) * 10.0, 2)
@@ -61,12 +61,13 @@ def compute_compatibility_score(
         else f"{subject} learning requirement"
     )
     fb_note = (
-        f" and {round(trainer_feedback_score)}% trainee feedback rating"
+        f" and {round(trainer_feedback_score)}% subject feedback rating"
         if trainer_feedback_score is not None
-        else ""
+        else " (subject feedback insufficient; using verified credentials baseline)"
     )
+    match_note = " (matched via controlled category/keyword overlap)" if subject_match_mode == "controlled_fallback" else ""
     explanation = (
-        f"Recommended because your {gap_desc} matches this trainer's subject expertise "
+        f"Recommended because your {gap_desc} matches this trainer's subject expertise{match_note} "
         f"({round(trainer_suitability)}% suitability{fb_note}), and the trainer has {available} "
         f"of {max_cap} mentoring seats available."
     )
