@@ -109,7 +109,10 @@ export function buildAdminAnalysisAnalytics(
   const filteredAttempts = baseAttempts.filter((a) => isWithinRange(a.submittedAt, start, end));
 
   const filteredFeedbacks: RawFeedbackRecord[] = snapshot.feedbacks.filter(
-    (f) => allowedCourseIds.has(f.courseId) && isWithinRange(f.createdAt, start, end),
+    (f: any) =>
+      allowedCourseIds.has(f.courseId) &&
+      isWithinRange(f.createdAt, start, end) &&
+      matchesDivision(f.user?.profile?.divisionId, f.user?.profile?.division?.name),
   );
 
   // Compute prior period comparison for enrollment & completion trends
@@ -250,12 +253,25 @@ export function buildAdminAnalysisAnalytics(
     })
     .slice(0, 4);
 
+  const hasCourseOrSubjectFilter = Boolean(appliedFilters.courseId || appliedFilters.subject);
+  const scopedTrainerIds = hasCourseOrSubjectFilter
+    ? new Set<string>([
+        ...filteredCourses.map((c: any) => c.authorId).filter(Boolean),
+        ...filteredCourses.flatMap((c: any) => (c.trainers || []).map((t: any) => t.userId)),
+      ])
+    : null;
+
   const activeTrainers = snapshot.users.filter(
     (u) =>
       u.role === 'TRAINER' &&
       u.accountStatus === 'ACTIVE' &&
-      matchesDivision(u.profile?.divisionId, u.profile?.division?.name),
+      matchesDivision(u.profile?.divisionId, u.profile?.division?.name) &&
+      (!scopedTrainerIds || scopedTrainerIds.has(u.id)),
   ).length;
+
+  const cohortTraineeIds = hasCourseOrSubjectFilter
+    ? new Set(baseEnrollments.map((e) => e.userId))
+    : null;
 
   const monthlySeries = buildMonthlyEnrollmentSeries(
     filteredEnrollments,
@@ -271,7 +287,8 @@ export function buildAdminAnalysisAnalytics(
   const filteredCertificates = (snapshot.certificates || []).filter(
     (cert) =>
       matchesDivision(cert.user?.profile?.divisionId, cert.user?.profile?.division?.name) &&
-      isWithinRange(cert.createdAt, start, end),
+      isWithinRange(cert.createdAt, start, end) &&
+      (!cohortTraineeIds || cohortTraineeIds.has(cert.userId)),
   );
 
   return {

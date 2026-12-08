@@ -91,12 +91,23 @@ export function buildAdminDashboardAnalytics(
   const trainers = filteredUsers.filter((u) => u.role === 'TRAINER');
   const trainees = filteredUsers.filter((u) => u.role === 'TRAINEE');
 
+  const filteredCourses = snapshot.courses.filter((c) => allowedCourseIds.has(c.id));
+  const hasCourseOrSubjectFilter = Boolean(appliedFilters.courseId || appliedFilters.subject);
+  const scopedTrainerIds = hasCourseOrSubjectFilter
+    ? new Set<string>([
+        ...filteredCourses.map((c: any) => c.authorId).filter(Boolean),
+        ...filteredCourses.flatMap((c: any) => (c.trainers || []).map((t: any) => t.userId)),
+      ])
+    : null;
+  const scopedTrainers = scopedTrainerIds
+    ? trainers.filter((t) => scopedTrainerIds.has(t.id))
+    : trainers;
+
   const activeUsers = filteredUsers.filter((u) => u.accountStatus === 'ACTIVE').length;
-  const activeTrainers = trainers.filter((u) => u.accountStatus === 'ACTIVE').length;
+  const activeTrainers = scopedTrainers.filter((u) => u.accountStatus === 'ACTIVE').length;
   const activeTrainees = trainees.filter((u) => u.accountStatus === 'ACTIVE').length;
   const pendingApprovals = filteredUsers.filter((u) => u.accountStatus === 'PENDING_APPROVAL').length;
 
-  const filteredCourses = snapshot.courses.filter((c) => allowedCourseIds.has(c.id));
   const activeCourses = filteredCourses.filter((c) => c.status === 'ACTIVE').length;
   const completedEnrollments = mappedEnrollments.filter((e) => e.status === 'COMPLETED').length;
 
@@ -105,8 +116,11 @@ export function buildAdminDashboardAnalytics(
     completedAttempts.map((a) => a.percentage),
     1,
   );
+  const filteredUserIds = new Set(filteredUsers.map((u) => u.id));
   const avgCompetencyScore = calculateAverage(
-    snapshot.competencyScores.map((s) => s.score),
+    snapshot.competencyScores
+      .filter((s) => !normalizedDivisionFilter || filteredUserIds.has(s.userId))
+      .map((s) => s.score),
     1,
   );
 
@@ -126,10 +140,15 @@ export function buildAdminDashboardAnalytics(
     mappedAttempts,
   );
 
+  const cohortTraineeIds = hasCourseOrSubjectFilter
+    ? new Set(mappedEnrollments.map((e) => e.userId))
+    : null;
+
   const filteredCertificates = (snapshot.certificates || []).filter(
     (cert) =>
       matchesDivision(cert.user?.profile?.divisionId, cert.user?.profile?.division?.name) &&
-      isWithinRange(cert.createdAt, start, end),
+      isWithinRange(cert.createdAt, start, end) &&
+      (!cohortTraineeIds || cohortTraineeIds.has(cert.userId)),
   );
 
   return {
@@ -138,7 +157,7 @@ export function buildAdminDashboardAnalytics(
     totals: {
       users: filteredUsers.length,
       activeUsers,
-      trainers: trainers.length,
+      trainers: scopedTrainers.length,
       activeTrainers,
       trainees: trainees.length,
       activeTrainees,

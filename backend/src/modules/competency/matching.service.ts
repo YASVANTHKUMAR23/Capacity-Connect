@@ -76,10 +76,14 @@ export class MatchingService {
     });
 
     const rawCompat = scored?.compatibilityScore ?? null;
+    if (
+      rawCompat !== null &&
+      (typeof rawCompat !== 'number' || !Number.isFinite(rawCompat) || rawCompat < 0 || rawCompat > 100)
+    ) {
+      throw new BadRequestException(`Invalid compatibility score returned: ${rawCompat}`);
+    }
     const compatibilityScore =
-      rawCompat !== null && Number.isFinite(rawCompat)
-        ? Math.min(100, Math.max(0, Math.round(rawCompat * 100) / 100))
-        : null;
+      rawCompat !== null ? Math.round(rawCompat * 100) / 100 : null;
 
     return {
       infoScore: scored?.trainerInformationScore ?? infoScore,
@@ -332,6 +336,14 @@ export class MatchingService {
 
     return this.prisma.$transaction(
       async (tx) => {
+        // Advisory transaction lock on (traineeId, subject) prevents concurrent allocation to different trainers
+        await tx.$queryRaw`
+          SELECT pg_advisory_xact_lock(
+            hashtext(${input.traineeId}),
+            hashtext(${subject})
+          )
+        `;
+
         const trainer = await tx.user.findUnique({
           where: { id: trainerId },
           include: { trainerProfile: true },
@@ -474,11 +486,19 @@ export class MatchingService {
 
     return this.prisma.$transaction(
       async (tx) => {
+        // Consistent lock order: lock (traineeId, subject) first, then destination trainer row
+        await tx.$queryRaw`
+          SELECT pg_advisory_xact_lock(
+            hashtext(${preExisting.traineeId}),
+            hashtext(${preExisting.subject})
+          )
+        `;
+
         const existing = await tx.trainerTraineeAssignment.findUnique({
           where: { id: assignmentId },
         });
         if (!existing || existing.status !== AssignmentStatus.ACTIVE) {
-          throw new BadRequestException('Assignment is no longer active.');
+          throw new ConflictException('Assignment is no longer active.');
         }
 
         const newTrainer = await tx.user.findUnique({
@@ -543,14 +563,20 @@ export class MatchingService {
           isReassignment: true,
         });
 
-        // Only mark old assignment REASSIGNED inside the same transaction AFTER all checks pass
-        await tx.trainerTraineeAssignment.update({
-          where: { id: assignmentId },
+        // Conditionally transition old assignment inside the same transaction AFTER all checks pass
+        const transitioned = await tx.trainerTraineeAssignment.updateMany({
+          where: {
+            id: assignmentId,
+            status: AssignmentStatus.ACTIVE,
+          },
           data: {
             status: AssignmentStatus.REASSIGNED,
             reassignedAt: new Date(),
           },
         });
+        if (transitioned.count !== 1) {
+          throw new ConflictException('Assignment is no longer active.');
+        }
 
         return tx.trainerTraineeAssignment.create({
           data: {

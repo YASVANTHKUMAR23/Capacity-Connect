@@ -13,6 +13,7 @@ from feedback.feedback_analyzer import analyze_trainer_feedback
 from trainee.competency_analyzer import analyze_trainee_competency
 from matching.trainer_suitability import calculate_trainer_suitability
 from matching.capacity_manager import evaluate_trainer_capacity
+from matching.compatibility_analyzer import validate_compatibility_score
 from matching.trainee_trainer_matching import (
     recommend_trainers_for_trainee,
     score_compatibility_pair,
@@ -360,6 +361,29 @@ class TestDualCompetencyEngine(unittest.TestCase):
         # Active Radar Meteorology assignment must be excluded; AWAITING_ALLOCATION Climatology must still appear
         subjects = [r["subject"] for r in res["recommendations"]]
         self.assertEqual(subjects, ["Climatology"])
+
+    def test_override_does_not_manufacture_scores_and_score_bounds_enforced(self):
+        # Trainer has low info score (40) and empty expertise — admin override must NOT bump to 55 or add subject
+        pair_res = score_compatibility_pair({
+            "subject": "Radar Meteorology",
+            "category": "Radar",
+            "subjectExpertise": [],
+            "trainerInformationScore": 40,
+            "trainerFeedbackScore": None,
+            "activeTraineeCount": 2,
+            "overrideReason": "Special field duty assignment",
+            "traineeCompetency": {"competencyScore": 60.0, "proficiencyStatus": "MINOR_GAP"},
+        })
+        self.assertEqual(pair_res["trainerInformationScore"], 40.0)
+        self.assertEqual(pair_res["dimensions"]["subjectAlignment"], 0.0)
+        self.assertIsNotNone(pair_res["compatibilityScore"])
+        self.assertLess(pair_res["compatibilityScore"], 55.0)
+        self.assertIn("[Admin Override: Special field duty assignment]", pair_res["matchingExplanation"])
+
+        with self.assertRaises(ValueError):
+            validate_compatibility_score(105.0)
+        with self.assertRaises(ValueError):
+            validate_compatibility_score(-1.0)
 
 
 if __name__ == "__main__":

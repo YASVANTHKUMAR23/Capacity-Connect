@@ -37,6 +37,7 @@ export class AnalyticsRepository {
         include: {
           category: { select: { name: true } },
           competencies: { include: { competency: { select: { name: true } } } },
+          trainers: { select: { userId: true } },
         },
         orderBy: { title: 'asc' },
       }),
@@ -79,6 +80,7 @@ export class AnalyticsRepository {
           courseId: true,
           rating: true,
           createdAt: true,
+          user: { select: { profile: { select: { divisionId: true, division: { select: { name: true } } } } } },
         },
       }),
       this.prisma.certificate.findMany({

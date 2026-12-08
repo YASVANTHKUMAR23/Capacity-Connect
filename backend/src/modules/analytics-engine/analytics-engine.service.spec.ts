@@ -1,4 +1,4 @@
-import { ForbiddenException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException } from '@nestjs/common';
 import { ROLES_KEY } from '../../common/decorators/roles.decorator';
 import { Role } from '../../common/interfaces/auth.interface';
 import { AnalyticsEngineController } from './analytics-engine.controller';
@@ -7,6 +7,7 @@ import {
   calculateAverage,
   calculatePercentage,
   computeConsecutiveStudyStreak,
+  resolveAnalyticsFilters,
 } from './calculations/math.utils';
 import { buildAdminAnalysisAnalytics } from './dashboards/admin-analysis.builder';
 import { buildAdminDashboardAnalytics } from './dashboards/admin-dashboard.builder';
@@ -22,7 +23,26 @@ describe('AnalyticsEngine Module & Real Calculations', () => {
       expect(calculateAverage([])).toBeNull();
       expect(calculateAverage([null, undefined, Number.NaN])).toBeNull();
       expect(calculatePercentage(3, 4, 1)).toBe(75);
+      expect(calculatePercentage(2, 3)).toBe(66.67);
       expect(calculateAverage([80, 90, null], 1)).toBe(85);
+    });
+
+    it('validates custom date ranges and rejects inverted or invalid dates', () => {
+      expect(() =>
+        resolveAnalyticsFilters({ startDate: 'not-a-date' }),
+      ).toThrow(BadRequestException);
+
+      expect(() =>
+        resolveAnalyticsFilters({ startDate: '2026-12-10', endDate: '2026-12-01' }),
+      ).toThrow(BadRequestException);
+
+      const resolved = resolveAnalyticsFilters({
+        startDate: '2026-12-01',
+        endDate: '2026-12-08',
+      });
+      expect(resolved.timeframe).toBe('custom');
+      expect(resolved.appliedFilters.startDate).toBe('2026-12-01T00:00:00.000Z');
+      expect(resolved.appliedFilters.endDate).toBe('2026-12-08T23:59:59.999Z');
     });
 
     it('computes real consecutive study streaks accurately', () => {

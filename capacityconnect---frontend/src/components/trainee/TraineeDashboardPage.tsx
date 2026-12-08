@@ -120,6 +120,9 @@ export const TraineeDashboardPage: React.FC<TraineeDashboardPageProps> = ({
     return <DashboardSkeleton />;
   }
 
+  const chartMonthlyProgress = traineeAnalytics?.monthlyProgress ?? monthlyProgress;
+  const chartWeeklyEngagement = traineeAnalytics?.weeklyEngagement ?? weeklyEngagement;
+
   return (
     <div className="space-y-6 max-w-7xl mx-auto">
       {analyticsError && (
@@ -304,11 +307,11 @@ export const TraineeDashboardPage: React.FC<TraineeDashboardPageProps> = ({
 
       {/* Middle Row: Two High-Modern Visual Graphs (Max 2 graphs per requirement) */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        {/* Graph 1: High Modern Visual Spline Line Chart rendered dynamically from monthlyProgress */}
+        {/* Graph 1: High Modern Visual Spline Line Chart rendered dynamically from analytics-engine monthlyProgress */}
         {(() => {
-          const maxMod = Math.max(...monthlyProgress.map((m) => m.mod), 16);
-          const xStepProgress = monthlyProgress.length > 1 ? 440 / (monthlyProgress.length - 1) : 88;
-          const splinePoints = monthlyProgress.map((pt, idx) => ({
+          const maxMod = Math.max(...chartMonthlyProgress.map((m) => m.mod), 16);
+          const xStepProgress = chartMonthlyProgress.length > 1 ? 440 / (chartMonthlyProgress.length - 1) : 88;
+          const splinePoints = chartMonthlyProgress.map((pt, idx) => ({
             cx: Math.round(40 + idx * xStepProgress),
             cy: Math.round(120 - (pt.mod / maxMod) * 106),
             m: pt.m,
@@ -346,16 +349,16 @@ export const TraineeDashboardPage: React.FC<TraineeDashboardPageProps> = ({
                 </div>
 
                 {/* Active Hover Month Status Pill */}
-                {hoveredProgressMonth !== null && monthlyProgress[hoveredProgressMonth] && (
+                {hoveredProgressMonth !== null && chartMonthlyProgress[hoveredProgressMonth] && (
                   <div className="mt-3.5 flex items-center justify-between bg-blue-50/60 border border-blue-100 rounded-xl px-3 py-1.5 text-xs">
                     <span className="font-semibold text-slate-700">
-                      {monthlyProgress[hoveredProgressMonth].m} {currentYear}
+                      {chartMonthlyProgress[hoveredProgressMonth].m} {currentYear}
                     </span>
                     <span className="font-bold text-[#1f5eff]">
-                      {monthlyProgress[hoveredProgressMonth].mod} Modules Cleared
+                      {chartMonthlyProgress[hoveredProgressMonth].mod} Modules Cleared
                     </span>
                     <span className="text-emerald-700 font-semibold bg-emerald-100/80 px-2 py-0.5 rounded text-[10.5px]">
-                      Avg Score: {monthlyProgress[hoveredProgressMonth].score ?? 'No attempts'}
+                      Avg Score: {chartMonthlyProgress[hoveredProgressMonth].score ?? 'No attempts'}
                     </span>
                   </div>
                 )}
@@ -450,7 +453,7 @@ export const TraineeDashboardPage: React.FC<TraineeDashboardPageProps> = ({
 
                 {/* X-Axis Months */}
                 <div className="flex items-center justify-between text-[11px] font-medium text-[#5b6478] mt-2 px-3">
-                  {monthlyProgress.map((item, idx) => (
+                  {chartMonthlyProgress.map((item, idx) => (
                     <button
                       key={item.m}
                       type="button"
@@ -470,8 +473,8 @@ export const TraineeDashboardPage: React.FC<TraineeDashboardPageProps> = ({
 
         {/* Graph 2: Weekly Study Hours & Learning Velocity (Requested second graph) */}
         {(() => {
-          const totalWeeklyHours = weeklyEngagement.reduce((sum, item) => sum + item.h, 0).toFixed(1);
-          const maxStudyHours = Math.max(...weeklyEngagement.map((item) => item.h), 3.2);
+          const totalWeeklyHours = chartWeeklyEngagement.reduce((sum, item) => sum + item.h, 0).toFixed(1);
+          const maxStudyHours = Math.max(...chartWeeklyEngagement.map((item) => item.h), 3.2);
           const weeklyPct = Math.round((Number(totalWeeklyHours) / 12) * 100);
           const targetY = Math.round(120 - (2.0 / maxStudyHours) * 105);
 
@@ -493,16 +496,16 @@ export const TraineeDashboardPage: React.FC<TraineeDashboardPageProps> = ({
                 </div>
 
                 {/* Hover Day Detail Info */}
-                {hoveredStudyDay !== null && weeklyEngagement[hoveredStudyDay] && (
+                {hoveredStudyDay !== null && chartWeeklyEngagement[hoveredStudyDay] && (
                   <div className="mt-3.5 flex items-center justify-between bg-emerald-50/70 border border-emerald-100 rounded-xl px-3 py-1.5 text-xs">
                     <span className="font-semibold text-slate-700">
-                      {weeklyEngagement[hoveredStudyDay].d}:
+                      {chartWeeklyEngagement[hoveredStudyDay].d}:
                     </span>
                     <span className="font-bold text-emerald-700">
-                      {weeklyEngagement[hoveredStudyDay].h} Hours
+                      {chartWeeklyEngagement[hoveredStudyDay].h} Hours
                     </span>
                     <span className="text-slate-500 text-[11px] truncate max-w-[170px]">
-                      {weeklyEngagement[hoveredStudyDay].topic}
+                      {chartWeeklyEngagement[hoveredStudyDay].topic}
                     </span>
                   </div>
                 )}
@@ -538,7 +541,7 @@ export const TraineeDashboardPage: React.FC<TraineeDashboardPageProps> = ({
                     </text>
 
                     {/* Daily Bar Capsules rendered dynamically from weeklyEngagement */}
-                    {weeklyEngagement.map((item, idx) => {
+                    {chartWeeklyEngagement.map((item, idx) => {
                       const barX = 45 + idx * 66;
                       const barH = Math.max(8, (item.h / maxStudyHours) * 105);
                       const barY = 120 - barH;
@@ -596,7 +599,7 @@ export const TraineeDashboardPage: React.FC<TraineeDashboardPageProps> = ({
                 </div>
 
                 <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-xs text-[#5b6478]">
-                  <span>{t('trainee.recordedHoursThisWeek')} <strong className="text-slate-800">{weeklyEngagement.reduce((total, item) => total + item.h, 0).toFixed(1)} hrs</strong></span>
+                  <span>{t('trainee.recordedHoursThisWeek')} <strong className="text-slate-800">{totalWeeklyHours} hrs</strong></span>
                   <span className="text-slate-500">{t('trainee.basedOnLoggedActivity')}</span>
                 </div>
               </div>

@@ -1,6 +1,14 @@
 from typing import Any, Dict, List
 from common.scoring_utils import keyword_overlap_ratio
-from common.validation import clamp_score
+
+
+def validate_compatibility_score(score: float | None) -> float | None:
+    if score is None:
+        return None
+    numeric = float(score)
+    if not 0.0 <= numeric <= 100.0:
+        raise ValueError(f"Invalid compatibility score: {numeric}")
+    return round(numeric, 2)
 
 
 def compute_compatibility_score(
@@ -12,25 +20,38 @@ def compute_compatibility_score(
     trainee_competency: Dict[str, Any],
     capacity_info: Dict[str, Any],
     subject_match_mode: str = "exact",
+    allow_override: bool = False,
 ) -> Dict[str, Any]:
     if not capacity_info.get("canAcceptTrainee", False):
         return {
             "eligible": False,
             "compatibilityScore": 0.0,
+            "dimensions": None,
+            "evidenceStatus": "CAPACITY_FULL",
             "reason": "Trainer has reached maximum capacity of 20 active trainees.",
         }
 
-    # 1. Subject alignment (0-35 pts)
+    # 1. Subject alignment (0-35 pts) computed strictly from actual expertise evidence
     direct = any(
         subject.lower() == exp.lower() or subject.lower() in exp.lower() or exp.lower() in subject.lower()
         for exp in trainer_expertise
     )
     overlap = keyword_overlap_ratio(subject, trainer_expertise)
     subject_align_pts = 35.0 if direct else round(overlap * 35.0, 2)
-    if trainer_subject_score < 55.0 or (not direct and overlap < 0.3 and subject_match_mode == "none"):
+    meets_suitability = trainer_subject_score >= 55.0 and (
+        direct or overlap >= 0.3 or subject_match_mode != "none"
+    )
+    if not meets_suitability and not allow_override:
         return {
             "eligible": False,
             "compatibilityScore": 0.0,
+            "dimensions": {
+                "subjectAlignment": subject_align_pts,
+                "trainerSuitability": round((trainer_suitability / 100.0) * 35.0, 2),
+                "gapSupport": 0.0,
+                "capacityAvailability": 0.0,
+            },
+            "evidenceStatus": "INSUFFICIENT_SUITABILITY",
             "reason": f"Trainer does not meet minimum subject suitability threshold for {subject}.",
         }
 
@@ -53,7 +74,13 @@ def compute_compatibility_score(
     max_cap = int(capacity_info.get("maxActiveTrainees") or 20)
     capacity_pts = round((available / max_cap) * 10.0, 2)
 
-    total = clamp_score(subject_align_pts + suitability_pts + gap_pts + capacity_pts)
+    raw_total = subject_align_pts + suitability_pts + gap_pts + capacity_pts
+    total = validate_compatibility_score(raw_total)
+    evidence_status = (
+        "SUFFICIENT"
+        if trainer_feedback_score is not None and score is not None
+        else "PARTIAL_EVIDENCE"
+    )
 
     gap_desc = (
         f"{subject} competency gap ({round(float(score))}%)"
@@ -73,8 +100,15 @@ def compute_compatibility_score(
     )
 
     return {
-        "eligible": True,
+        "eligible": meets_suitability,
         "compatibilityScore": total,
+        "dimensions": {
+            "subjectAlignment": subject_align_pts,
+            "trainerSuitability": suitability_pts,
+            "gapSupport": gap_pts,
+            "capacityAvailability": capacity_pts,
+        },
+        "evidenceStatus": evidence_status,
         "reason": explanation,
         "breakdown": {
             "subjectAlignment": subject_align_pts,

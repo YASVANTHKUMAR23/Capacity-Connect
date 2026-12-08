@@ -795,5 +795,94 @@ describe('Dual Competency Engine & Matching Module', () => {
       await svc.ensureFreshForTrainee('te-stale');
       expect(spy).not.toHaveBeenCalled();
     });
+
+    it('acquires advisory lock & rejects concurrent reassignment when conditional update count is 0', async () => {
+      const prisma: any = {
+        user: {
+          findUnique: jest.fn().mockResolvedValue({
+            id: 'tr-new',
+            role: Role.TRAINER,
+            accountStatus: 'ACTIVE',
+            trainerProfile: { userId: 'tr-new', subjectExpertise: ['Radar Meteorology'] },
+          }),
+        },
+        trainerProfile: { upsert: jest.fn().mockResolvedValue({ userId: 'tr-new' }) },
+        $queryRaw: jest.fn().mockResolvedValue([{ id: 'lock' }]),
+        trainerTraineeAssignment: {
+          findUnique: jest.fn().mockResolvedValue({
+            id: 'assign-race',
+            trainerId: 'tr-old',
+            traineeId: 'te-1',
+            subject: 'Radar Meteorology',
+            category: 'Radar',
+            status: AssignmentStatus.ACTIVE,
+          }),
+          findMany: jest.fn().mockResolvedValue([]),
+          updateMany: jest.fn().mockResolvedValue({ count: 0 }),
+          create: jest.fn(),
+        },
+        trainerCompetencyAnalysis: {
+          findUnique: jest.fn().mockResolvedValue({ informationScore: 90, suitableToTeach: true, category: 'Radar' }),
+        },
+        trainerFeedbackAnalysis: {
+          findUnique: jest.fn().mockResolvedValue({ feedbackScore: 80, dataSufficiency: 'SUFFICIENT' }),
+        },
+        traineeCompetencyAnalysis: {
+          findUnique: jest.fn().mockResolvedValue({ competencyScore: 55, category: 'Radar' }),
+        },
+        $transaction: jest.fn(async (cb: any) => cb(prisma)),
+      };
+
+      const matching = new MatchingService(
+        prisma,
+        bridge,
+        { safeRecalculateAllForTrainer: jest.fn() } as any,
+        { safeRecalculateForTrainee: jest.fn() } as any,
+      );
+
+      await expect(matching.reassignTrainee('assign-race', 'tr-new')).rejects.toThrow(ConflictException);
+      expect(prisma.$queryRaw).toHaveBeenCalledTimes(2); // advisory lock + trainer profile lock
+      expect(prisma.trainerTraineeAssignment.create).not.toHaveBeenCalled();
+    });
+
+    it('throws BadRequestException instead of clamping invalid compatibility scores outside 0-100', async () => {
+      const prisma: any = {
+        user: {
+          findUnique: jest.fn().mockImplementation(async ({ where }: any) => {
+            if (where.id === 'te-1') return { id: 'te-1', role: Role.TRAINEE, accountStatus: 'ACTIVE' };
+            if (where.id === 'tr-1') {
+              return { id: 'tr-1', role: Role.TRAINER, accountStatus: 'ACTIVE', trainerProfile: { userId: 'tr-1', subjectExpertise: ['Radar'] } };
+            }
+            return null;
+          }),
+        },
+        trainerProfile: { upsert: jest.fn().mockResolvedValue({ userId: 'tr-1' }) },
+        $queryRaw: jest.fn().mockResolvedValue([]),
+        trainerTraineeAssignment: {
+          findFirst: jest.fn().mockResolvedValue(null),
+          findMany: jest.fn().mockResolvedValue([]),
+        },
+        trainerCompetencyAnalysis: {
+          findUnique: jest.fn().mockResolvedValue({ informationScore: 90, suitableToTeach: true, category: 'Radar' }),
+        },
+        trainerFeedbackAnalysis: { findUnique: jest.fn().mockResolvedValue(null) },
+        traineeCompetencyAnalysis: { findUnique: jest.fn().mockResolvedValue({ competencyScore: 50, category: 'Radar' }) },
+        $transaction: jest.fn(async (cb: any) => cb(prisma)),
+      };
+      const fakeBridge: any = {
+        runTask: jest.fn().mockResolvedValue({ compatibilityScore: 145 }),
+      };
+
+      const matching = new MatchingService(
+        prisma,
+        fakeBridge,
+        { safeRecalculateAllForTrainer: jest.fn() } as any,
+        { safeRecalculateForTrainee: jest.fn() } as any,
+      );
+
+      await expect(
+        matching.allocateTrainer({ traineeId: 'te-1', trainerId: 'tr-1', subject: 'Radar' }),
+      ).rejects.toThrow(BadRequestException);
+    });
   });
 });

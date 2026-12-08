@@ -1,6 +1,7 @@
+import { BadRequestException } from '@nestjs/common';
 import { AnalyticsFilterParams, AnalyticsTimeframe, AppliedAnalyticsFilters, TrendDelta } from '../analytics.types';
 
-export function roundTo(value: number, decimals = 1): number {
+export function roundTo(value: number, decimals = 2): number {
   const factor = Math.pow(10, decimals);
   return Math.round((value + Number.EPSILON) * factor) / factor;
 }
@@ -9,7 +10,7 @@ export function roundTo(value: number, decimals = 1): number {
  * Returns null whenever the denominator is <= 0 or inputs are non-finite.
  * Never fabricates a fallback percentage such as 50 or 65.
  */
-export function calculatePercentage(part: number, total: number, decimals = 1): number | null {
+export function calculatePercentage(part: number, total: number, decimals = 2): number | null {
   if (!Number.isFinite(part) || !Number.isFinite(total) || total <= 0) {
     return null;
   }
@@ -24,7 +25,7 @@ export function calculateRoundedPercentage(part: number, total: number): number 
 /**
  * Returns null if there are no valid numeric values.
  */
-export function calculateAverage(values: Array<number | null | undefined>, decimals = 1): number | null {
+export function calculateAverage(values: Array<number | null | undefined>, decimals = 2): number | null {
   const valid = values.filter((v): v is number => typeof v === 'number' && Number.isFinite(v));
   if (valid.length === 0) {
     return null;
@@ -100,11 +101,21 @@ export interface ResolvedDateRange {
   appliedFilters: AppliedAnalyticsFilters;
 }
 
+function parseFilterDate(raw: string, boundary: 'start' | 'end'): Date {
+  const trimmed = raw.trim();
+  const isDateOnly = /^\d{4}-\d{2}-\d{2}$/.test(trimmed);
+  const parsed = isDateOnly
+    ? new Date(boundary === 'start' ? `${trimmed}T00:00:00.000Z` : `${trimmed}T23:59:59.999Z`)
+    : new Date(trimmed);
+  if (Number.isNaN(parsed.getTime())) {
+    throw new BadRequestException(`Invalid ${boundary === 'start' ? 'startDate' : 'endDate'} value: ${raw}`);
+  }
+  return parsed;
+}
+
 export function resolveAnalyticsFilters(filters?: AnalyticsFilterParams, now = new Date()): ResolvedDateRange {
-  const rawStart = filters?.startDate ? new Date(filters.startDate) : null;
-  const rawEnd = filters?.endDate ? new Date(filters.endDate) : null;
-  const validStart = rawStart && !Number.isNaN(rawStart.getTime()) ? rawStart : null;
-  const validEnd = rawEnd && !Number.isNaN(rawEnd.getTime()) ? rawEnd : null;
+  const validStart = filters?.startDate?.trim() ? parseFilterDate(filters.startDate, 'start') : null;
+  const validEnd = filters?.endDate?.trim() ? parseFilterDate(filters.endDate, 'end') : null;
 
   let timeframe = normalizeTimeframe(filters?.timeframe);
   if (validStart || validEnd) {
@@ -150,9 +161,7 @@ export function resolveAnalyticsFilters(filters?: AnalyticsFilterParams, now = n
   }
 
   if (start && end && start > end) {
-    const tmp = start;
-    start = end;
-    end = tmp;
+    throw new BadRequestException('startDate must be before or equal to endDate.');
   }
 
   return {

@@ -51,6 +51,8 @@ export const TraineeMentorsPage: React.FC<TraineeMentorsPageProps> = ({
   const [activeAssignments, setActiveAssignments] = useState<any[]>([]);
   const [awaitingAllocation, setAwaitingAllocation] = useState(false);
   const [selectedRecommendation, setSelectedRecommendation] = useState<TrainerRecommendationItem | null>(null);
+  const [selectedTrainerId, setSelectedTrainerId] = useState<string | null>(null);
+  const [isSubmittingBooking, setIsSubmittingBooking] = useState(false);
   const [recLoading, setRecLoading] = useState(true);
   const [recError, setRecError] = useState<string | null>(null);
   const recSeqRef = React.useRef(0);
@@ -134,6 +136,8 @@ export const TraineeMentorsPage: React.FC<TraineeMentorsPageProps> = ({
 
   const handleOpenRequest = (mentor: TraineeMentorItem) => {
     setSelectedMentor(mentor);
+    setSelectedTrainerId(mentor.trainerId || mentor.id);
+    setSelectedRecommendation(null);
     setTopic(mentor.gapMatched ? `${mentor.gapMatched} Guidance & Doubt Clearing` : 'Competency Guidance & Doubt Clearing');
     setSessionTimeSlot(mentor.availableSlot || '');
     setRequestModalOpen(true);
@@ -161,6 +165,8 @@ export const TraineeMentorsPage: React.FC<TraineeMentorsPageProps> = ({
       domain: rec.category,
     };
     setSelectedMentor(virtualMentor);
+    setSelectedTrainerId(rec.trainerId);
+    setSelectedRecommendation(null);
     setTopic(`${rec.subject} — Guided Mentorship Session`);
     setSessionTimeSlot('');
     setRequestModalOpen(true);
@@ -168,15 +174,25 @@ export const TraineeMentorsPage: React.FC<TraineeMentorsPageProps> = ({
 
   const handleSubmitRequest = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedMentor || !topic.trim()) return;
+    if (!selectedMentor || !topic.trim() || isSubmittingBooking) return;
+    const targetId = selectedTrainerId || selectedMentor.trainerId || selectedMentor.id;
+    if (!targetId) {
+      showToast('This recommendation does not correspond to a bookable mentor.');
+      return;
+    }
+    setIsSubmittingBooking(true);
     try {
-      const targetId = selectedMentor.trainerId || selectedMentor.id;
       await requestMentorSession(targetId, topic.trim(), [doubtNotes, sessionTimeSlot, sessionType].filter(Boolean).join(' · '));
       setRequestModalOpen(false);
       setDoubtNotes('');
+      setSelectedTrainerId(null);
+      setSelectedRecommendation(null);
+      reloadRecommendations();
       showToast(`Mentor session request sent to ${selectedMentor.name}.`);
     } catch (error: any) {
       showToast(error?.message || 'Unable to send mentor session request.');
+    } finally {
+      setIsSubmittingBooking(false);
     }
   };
 

@@ -30,6 +30,8 @@ const formatPct = (val: number | null | undefined, emptyLabel = '—'): string =
 export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({ showToast }) => {
   const { subjectScores, isLoading: contextLoading } = useAdminData();
   const [timeframe, setTimeframe] = useState<string>('all');
+  const [startDate, setStartDate] = useState<string>('');
+  const [endDate, setEndDate] = useState<string>('');
   const [divisionId, setDivisionId] = useState<string>('');
   const [courseId, setCourseId] = useState<string>('');
   const [subject, setSubject] = useState<string>('');
@@ -41,12 +43,20 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({ showToast }) => {
   const requestSeqRef = useRef(0);
 
   const loadAnalysis = useCallback(async () => {
+    if (startDate && endDate && startDate > endDate) {
+      setFetchError('Start date must be before or equal to end date.');
+      setIsFetching(false);
+      return;
+    }
+
     const seq = ++requestSeqRef.current;
     setIsFetching(true);
     setFetchError(null);
     try {
       const data = await analyticsApi.getAdminAnalysis({
-        timeframe,
+        timeframe: startDate || endDate ? 'custom' : timeframe,
+        startDate: startDate || undefined,
+        endDate: endDate || undefined,
         divisionId: divisionId || undefined,
         courseId: courseId || undefined,
         subject: subject || undefined,
@@ -63,7 +73,7 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({ showToast }) => {
         setIsFetching(false);
       }
     }
-  }, [timeframe, divisionId, courseId, subject]);
+  }, [timeframe, startDate, endDate, divisionId, courseId, subject]);
 
   useEffect(() => {
     void loadAnalysis();
@@ -168,8 +178,15 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({ showToast }) => {
           <div className="relative">
             <select
               aria-label="Filter timeframe"
-              value={timeframe}
-              onChange={(e) => setTimeframe(e.target.value)}
+              value={startDate || endDate ? 'custom' : timeframe}
+              onChange={(e) => {
+                const next = e.target.value;
+                setTimeframe(next);
+                if (next !== 'custom') {
+                  setStartDate('');
+                  setEndDate('');
+                }
+              }}
               className="appearance-none bg-white border border-slate-200/90 rounded-xl px-3.5 py-2 pr-8 text-xs font-semibold text-slate-800 shadow-2xs focus:outline-hidden cursor-pointer"
             >
               <option value="all">All time</option>
@@ -178,8 +195,48 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({ showToast }) => {
               <option value="90d">Last 90 days</option>
               <option value="6m">Last 6 months</option>
               <option value="1y">This year</option>
+              {(startDate || endDate) && <option value="custom">Custom range</option>}
             </select>
             <ChevronDown className="w-3.5 h-3.5 text-slate-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+          </div>
+
+          <div className="flex items-center gap-1.5">
+            <input
+              aria-label="Start date"
+              type="date"
+              value={startDate}
+              max={endDate || undefined}
+              onChange={(e) => {
+                setStartDate(e.target.value);
+                if (e.target.value) setTimeframe('custom');
+              }}
+              className="bg-white border border-slate-200/90 rounded-xl px-2.5 py-1.5 text-xs font-medium text-slate-700 shadow-2xs focus:outline-hidden"
+            />
+            <span className="text-xs text-slate-400">to</span>
+            <input
+              aria-label="End date"
+              type="date"
+              value={endDate}
+              min={startDate || undefined}
+              onChange={(e) => {
+                setEndDate(e.target.value);
+                if (e.target.value) setTimeframe('custom');
+              }}
+              className="bg-white border border-slate-200/90 rounded-xl px-2.5 py-1.5 text-xs font-medium text-slate-700 shadow-2xs focus:outline-hidden"
+            />
+            {(startDate || endDate) && (
+              <button
+                type="button"
+                onClick={() => {
+                  setStartDate('');
+                  setEndDate('');
+                  setTimeframe('all');
+                }}
+                className="text-xs text-slate-500 hover:text-slate-800 px-2 py-1 rounded-lg border border-slate-200 bg-white cursor-pointer"
+              >
+                Clear
+              </button>
+            )}
           </div>
 
           <div className="relative">

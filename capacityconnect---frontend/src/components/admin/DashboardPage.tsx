@@ -26,6 +26,7 @@ import {
 } from 'lucide-react';
 import { AdminTab } from '../../types';
 import { useAdminData } from '../../context/AdminDataContext';
+import { analyticsApi, AdminDashboardAnalytics } from '../../services/analyticsApi';
 import { ScrollDrivenTable } from './ScrollDrivenTable';
 import { DashboardAnnouncementCard } from '../common/DashboardAnnouncementCard';
 import { ParticipationBubbleChart } from './ParticipationBubbleChart';
@@ -72,6 +73,36 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
     isLoading,
   } = useAdminData();
   const [enrollmentTimeframe, setEnrollmentTimeframe] = useState('This year');
+  const [adminAnalytics, setAdminAnalytics] = useState<AdminDashboardAnalytics | null>(null);
+  const [analyticsError, setAnalyticsError] = useState<string | null>(null);
+  const adminDashSeqRef = React.useRef(0);
+
+  const loadAdminAnalytics = React.useCallback(async () => {
+    const seq = ++adminDashSeqRef.current;
+    setAnalyticsError(null);
+    try {
+      const data = await analyticsApi.getAdminDashboard({ timeframe: enrollmentTimeframe });
+      if (seq === adminDashSeqRef.current) {
+        setAdminAnalytics(data);
+      }
+    } catch (err: any) {
+      if (seq === adminDashSeqRef.current) {
+        setAnalyticsError(err?.message || 'Unable to load dashboard analytics.');
+      }
+    }
+  }, [enrollmentTimeframe]);
+
+  useEffect(() => {
+    void loadAdminAnalytics();
+    const onRefresh = () => {
+      void loadAdminAnalytics();
+    };
+    window.addEventListener('cc_analytics_updated', onRefresh);
+    return () => {
+      adminDashSeqRef.current += 1;
+      window.removeEventListener('cc_analytics_updated', onRefresh);
+    };
+  }, [loadAdminAnalytics]);
   const [enrollmentMenuOpen, setEnrollmentMenuOpen] = useState(false);
   const [competencyTimeframe, setCompetencyTimeframe] = useState('Today');
   const [competencyMenuOpen, setCompetencyMenuOpen] = useState(false);
@@ -113,10 +144,16 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
   const L = 34;
   const B = 28;
   const T = 10;
-  const max = 800;
+  const chartMonthlyEnrollments = adminAnalytics?.monthlyEnrollments ?? monthlyEnrollments;
+  const peakEnrollmentVal = Math.max(
+    1,
+    ...chartMonthlyEnrollments.map((m) => Math.max(m.enrolled, m.completed)),
+  );
+  const max = Math.max(12, Math.ceil(peakEnrollmentVal / 4) * 4);
+  const yAxisTicks = [0, Math.round(max * 0.25), Math.round(max * 0.5), Math.round(max * 0.75)];
   const ph = H - B - T;
   const pw = W - L - 6;
-  const gw = pw / (monthlyEnrollments.length || 1);
+  const gw = pw / (chartMonthlyEnrollments.length || 1);
   const bw = 22;
 
   // Multi-layer radial chart configuration dynamically derived from competency store (top 5 competencies)
@@ -251,6 +288,18 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
 
   return (
     <div className="w-full max-w-full min-w-0 space-y-4 sm:space-y-6">
+      {analyticsError && (
+        <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-800 flex items-center justify-between gap-3">
+          <span>{analyticsError}</span>
+          <button
+            type="button"
+            onClick={() => void loadAdminAnalytics()}
+            className="px-3 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-semibold cursor-pointer shrink-0"
+          >
+            Retry
+          </button>
+        </div>
+      )}
       {/* ======================================================== */}
       {/* 1. TOP SECTION: Announcement Card (Left) + Management (Right) */}
       {/* Layout strictly conforms to Screenshot_2026-10-19_204608_6bbe42ed.png */}
@@ -648,7 +697,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
           <div className="relative pt-2">
             {/* Active Tooltip */}
             {activeTooltipIndex !== null && (() => {
-              const d = monthlyEnrollments[activeTooltipIndex] || monthlyEnrollments[0];
+              const d = chartMonthlyEnrollments[activeTooltipIndex] || chartMonthlyEnrollments[0];
               if (!d) return null;
               const cx = L + gw * activeTooltipIndex + gw / 2;
               const h1 = (ph * d.enrolled) / max;
@@ -675,7 +724,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
 
             <svg viewBox={`0 0 ${W} ${H}`} className="w-full h-auto block overflow-visible">
               {/* Y Axis ticks: 0, 200, 400, 600 */}
-              {[0, 200, 400, 600].map((val) => {
+              {yAxisTicks.map((val) => {
                 const y = T + ph - (ph * val) / max;
                 return (
                   <g key={val}>
@@ -695,7 +744,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
               })}
 
               {/* Monthly Dual Capsule Bars */}
-              {monthlyEnrollments.map((d, i) => {
+              {chartMonthlyEnrollments.map((d, i) => {
                 const cx = L + gw * i + gw / 2;
                 const h1 = (ph * d.enrolled) / max;
                 const h2 = (ph * d.completed) / max;

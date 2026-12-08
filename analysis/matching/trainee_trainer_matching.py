@@ -206,6 +206,8 @@ def score_compatibility_pair(
             "trainerSuitabilityScore": None,
             "traineeCompetencyScore": float(trainee_score) if trainee_score is not None else None,
             "compatibilityScore": None,
+            "dimensions": None,
+            "evidenceStatus": "INSUFFICIENT_DATA",
             "matchingExplanation": (
                 f"{base_msg} [Admin Override: {override_reason}]" if override_reason else base_msg
             ),
@@ -225,6 +227,7 @@ def score_compatibility_pair(
         trainee_competency=trainee_comp,
         capacity_info=cap,
         subject_match_mode=match_mode,
+        allow_override=bool(override_reason),
     )
 
     fb_note = (
@@ -237,25 +240,17 @@ def score_compatibility_pair(
         f"{action_prefix} for {subject}: trainer suitability {round(suitability['suitabilityScore'])}% "
         f"(Info {round(suitability['informationScore'])}%{fb_note}); {seats_after} of {max_cap} seats remaining."
     )
-    compatibility_score: float | None = comp["compatibilityScore"] if comp["eligible"] else None
-
-    if not comp["eligible"] and override_reason and cap.get("canAcceptTrainee", False):
-        forced_comp = compute_compatibility_score(
-            subject=subject,
-            trainer_subject_score=max(info_score, 55.0),
-            trainer_suitability=suitability["suitabilityScore"],
-            trainer_expertise=trainer_expertise or [subject],
-            trainer_feedback_score=suitability["feedbackScore"],
-            trainee_competency=trainee_comp,
-            capacity_info=cap,
-            subject_match_mode=match_mode,
-        )
-        compatibility_score = forced_comp["compatibilityScore"]
-        explanation = f"{base_explanation} [Admin Override: {override_reason}]"
-    elif override_reason:
-        explanation = f"{base_explanation} [Admin Override: {override_reason}]"
-    else:
-        explanation = base_explanation
+    # Never inflate info_score or invent expertise on override — preserve actual computed compatibilityScore
+    compatibility_score: float | None = (
+        comp["compatibilityScore"]
+        if (comp["eligible"] or (override_reason and cap.get("canAcceptTrainee", False)))
+        else None
+    )
+    explanation = (
+        f"{base_explanation} [Admin Override: {override_reason}]"
+        if override_reason
+        else base_explanation
+    )
 
     return {
         "eligible": bool(comp["eligible"]),
@@ -264,6 +259,8 @@ def score_compatibility_pair(
         "trainerSuitabilityScore": suitability["suitabilityScore"],
         "traineeCompetencyScore": float(trainee_score) if trainee_score is not None else None,
         "compatibilityScore": compatibility_score,
+        "dimensions": comp.get("dimensions"),
+        "evidenceStatus": comp.get("evidenceStatus", "SUFFICIENT"),
         "matchingExplanation": explanation,
         "capacity": cap,
         "reason": comp["reason"],

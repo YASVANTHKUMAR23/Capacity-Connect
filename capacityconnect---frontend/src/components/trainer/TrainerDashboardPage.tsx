@@ -179,7 +179,17 @@ export const TrainerDashboardPage: React.FC<TrainerDashboardPageProps> = ({
     return <DashboardSkeleton />;
   }
 
-  // Strictly use authoritative backend analytics (no silent local/enrollment fallbacks)
+  const chartMonthlyTrends =
+    trainerAnalytics?.monthlyTrends.map((m) => ({
+      month: m.month,
+      enr: m.enrolled,
+      comp: m.completed,
+    })) ?? monthlyTrends;
+  const maxTrendVal = Math.max(
+    12,
+    Math.ceil(Math.max(1, ...chartMonthlyTrends.map((d) => Math.max(d.enr, d.comp))) / 4) * 4,
+  );
+  const trendYAxisTicks = [0, Math.round(maxTrendVal * 0.25), Math.round(maxTrendVal * 0.5), Math.round(maxTrendVal * 0.75), maxTrendVal];
   const totalEnrollments = trainerAnalytics ? trainerAnalytics.totalEnrolled : null;
   const activeCoursesCount = trainerAnalytics ? trainerAnalytics.activeCoursesCount : null;
   const avgCompletionRate = trainerAnalytics ? trainerAnalytics.avgCompletion : null;
@@ -453,27 +463,24 @@ export const TrainerDashboardPage: React.FC<TrainerDashboardPageProps> = ({
             {/* Enhanced High-Modern Visual SVG Chart driven by live monthlyTrends */}
             <div className="mt-5 relative">
               {/* Active hover info badge */}
-              {hoveredMonthIndex !== null && monthlyTrends[hoveredMonthIndex] && (
+              {hoveredMonthIndex !== null && chartMonthlyTrends[hoveredMonthIndex] && (
                 <div className="flex items-center justify-between bg-slate-50 border border-slate-200/80 rounded-xl px-3 py-1.5 mb-3 text-xs">
                   <div className="flex items-center gap-2">
                     <span className="font-bold text-slate-800">
-                      {monthlyTrends[hoveredMonthIndex].month} 2026:
+                      {chartMonthlyTrends[hoveredMonthIndex].month} {new Date().getFullYear()}:
                     </span>
                     <span className="text-blue-600 font-semibold">
-                      {monthlyTrends[hoveredMonthIndex].enr} Enrolled
+                      {chartMonthlyTrends[hoveredMonthIndex].enr} Enrolled
                     </span>
                     <span className="text-slate-300">|</span>
                     <span className="text-emerald-600 font-semibold">
-                      {monthlyTrends[hoveredMonthIndex].comp} Completed
+                      {chartMonthlyTrends[hoveredMonthIndex].comp} Completed
                     </span>
                   </div>
                   <span className="font-semibold text-emerald-700 bg-emerald-100/70 px-2 py-0.5 rounded-md text-[11px]">
-                    {Math.round(
-                      (monthlyTrends[hoveredMonthIndex].comp /
-                        (monthlyTrends[hoveredMonthIndex].enr || 1)) *
-                        100
-                    )}
-                    % Completion Rate
+                    {chartMonthlyTrends[hoveredMonthIndex].enr > 0
+                      ? `${Math.round((chartMonthlyTrends[hoveredMonthIndex].comp / chartMonthlyTrends[hoveredMonthIndex].enr) * 100)}% Completion Rate`
+                      : 'No enrollments'}
                   </span>
                 </div>
               )}
@@ -499,8 +506,8 @@ export const TrainerDashboardPage: React.FC<TrainerDashboardPageProps> = ({
                   </defs>
 
                   {/* Horizontal Grid Lines */}
-                  {[0, 60, 120, 180, 240].map((val) => {
-                    const y = 170 - (val / 240) * 140;
+                  {trendYAxisTicks.map((val) => {
+                    const y = 170 - (val / maxTrendVal) * 140;
                     return (
                       <g key={val}>
                         <line
@@ -526,11 +533,11 @@ export const TrainerDashboardPage: React.FC<TrainerDashboardPageProps> = ({
                     );
                   })}
 
-                  {/* Monthly Dual Columns & Smooth Interpolations from live application data */}
-                  {monthlyTrends.map((d, i) => {
+                  {/* Monthly Dual Columns & Smooth Interpolations from analytics-engine */}
+                  {chartMonthlyTrends.map((d, i) => {
                     const colX = 55 + i * 85;
-                    const enrH = Math.min(140, (d.enr / 240) * 140);
-                    const compH = Math.min(140, (d.comp / 240) * 140);
+                    const enrH = Math.min(140, (d.enr / maxTrendVal) * 140);
+                    const compH = Math.min(140, (d.comp / maxTrendVal) * 140);
                     const isHovered = hoveredMonthIndex === i;
 
                     return (
@@ -597,7 +604,7 @@ export const TrainerDashboardPage: React.FC<TrainerDashboardPageProps> = ({
           </div>
 
           <div className="pt-3.5 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500 mt-4">
-            <span>Overall completion velocity: <strong className="text-slate-800 font-semibold">+14%</strong> since Q2</span>
+            <span>Overall completion velocity: <strong className="text-slate-800 font-semibold">{trainerAnalytics?.completionTrend.label || 'No prior baseline'}</strong></span>
             <button
               type="button"
               onClick={() => onSelectTab('my-courses')}
