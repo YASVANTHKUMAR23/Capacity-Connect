@@ -107,6 +107,9 @@ def recommend_trainers_for_trainee(
             if not trainer_id:
                 continue
 
+            if (trainer_id, subject.lower()) in assigned_pairs:
+                continue
+
             subj_analyses = trainer.get("subjectAnalyses") or []
             matched_subj, match_mode = _resolve_subject_analysis(subj_analyses, subject, category)
             if not matched_subj or not matched_subj.get("suitableToTeach", False):

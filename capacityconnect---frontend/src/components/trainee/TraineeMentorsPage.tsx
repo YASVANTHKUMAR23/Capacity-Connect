@@ -51,41 +51,46 @@ export const TraineeMentorsPage: React.FC<TraineeMentorsPageProps> = ({
   const [activeAssignments, setActiveAssignments] = useState<any[]>([]);
   const [awaitingAllocation, setAwaitingAllocation] = useState(false);
   const [selectedRecommendation, setSelectedRecommendation] = useState<TrainerRecommendationItem | null>(null);
+  const [recLoading, setRecLoading] = useState(true);
+  const [recError, setRecError] = useState<string | null>(null);
+  const recSeqRef = React.useRef(0);
 
-  const reloadRecommendations = () => {
+  const reloadRecommendations = React.useCallback(() => {
+    const seq = ++recSeqRef.current;
+    setRecLoading(true);
+    setRecError(null);
     competencyApi
       .getTraineeRecommendations()
       .then((res) => {
+        if (seq !== recSeqRef.current) return;
         setRecommendedTrainers(res.recommendations || []);
         setActiveAssignments(res.assignments || []);
         setAwaitingAllocation(Boolean(res.awaitingAllocation));
       })
-      .catch(() => {});
-  };
+      .catch((err: any) => {
+        if (seq !== recSeqRef.current) return;
+        setRecError(err?.message || 'Unable to load competency recommendations right now.');
+      })
+      .finally(() => {
+        if (seq === recSeqRef.current) {
+          setRecLoading(false);
+        }
+      });
+  }, []);
 
   useEffect(() => {
-    let active = true;
-    competencyApi
-      .getTraineeRecommendations()
-      .then((res) => {
-        if (!active) return;
-        setRecommendedTrainers(res.recommendations || []);
-        setActiveAssignments(res.assignments || []);
-        setAwaitingAllocation(Boolean(res.awaitingAllocation));
-      })
-      .catch(() => {});
-
+    reloadRecommendations();
     const onRealtimeSync = () => {
-      if (active) reloadRecommendations();
+      reloadRecommendations();
     };
     window.addEventListener('cc_competency_updated', onRealtimeSync);
     window.addEventListener('cc_trainer_assigned', onRealtimeSync);
     return () => {
-      active = false;
+      recSeqRef.current += 1;
       window.removeEventListener('cc_competency_updated', onRealtimeSync);
       window.removeEventListener('cc_trainer_assigned', onRealtimeSync);
     };
-  }, []);
+  }, [reloadRecommendations]);
 
   const domains = [
     'All',
@@ -264,45 +269,83 @@ export const TraineeMentorsPage: React.FC<TraineeMentorsPageProps> = ({
       </div>
 
       {/* Dual-Competency Recommended Trainers Section */}
-      {(recommendedTrainers.length > 0 || activeAssignments.length > 0 || awaitingAllocation) && (
-        <div className="p-5 sm:p-6 rounded-[16px] bg-white border border-[#e6e9f2] shadow-2xs space-y-4">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-            <div>
-              <h2 className="text-base font-bold text-[#1c2333]">
-                Competency-Matched Trainers
-              </h2>
-              <p className="text-xs text-[#5b6478] mt-0.5">
-                Ranked by subject alignment, 70:30 trainer suitability, your learning gaps, and mentoring capacity
-              </p>
-            </div>
+      <div className="p-5 sm:p-6 rounded-[16px] bg-white border border-[#e6e9f2] shadow-2xs space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div>
+            <h2 className="text-base font-bold text-[#1c2333]">
+              Competency-Matched Trainers
+            </h2>
+            <p className="text-xs text-[#5b6478] mt-0.5">
+              Ranked by subject alignment, 70:30 trainer suitability, your learning gaps, and mentoring capacity
+            </p>
+          </div>
+          <div className="flex items-center gap-2 self-start sm:self-auto">
             {awaitingAllocation && (
               <span className="px-3 py-1 rounded-full text-xs font-semibold bg-amber-50 text-amber-800 border border-amber-200">
                 Awaiting trainer availability
               </span>
             )}
+            <button
+              type="button"
+              onClick={reloadRecommendations}
+              disabled={recLoading}
+              className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-50 text-slate-700 text-xs font-semibold cursor-pointer"
+            >
+              {recLoading ? 'Refreshing...' : 'Refresh'}
+            </button>
           </div>
+        </div>
 
-          {activeAssignments.length > 0 && (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-              {activeAssignments.map((a) => (
-                <div key={a.id} className="p-4 rounded-xl bg-emerald-50/70 border border-emerald-200 text-xs space-y-1">
-                  <div className="flex items-center justify-between">
-                    <span className="font-bold text-emerald-900">
-                      {a.trainerName || 'Awaiting Trainer'} · {a.subject}
-                    </span>
-                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800">
-                      {a.status}
-                    </span>
+        {recError ? (
+          <div className="p-4 rounded-xl bg-rose-50 border border-rose-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-rose-800">
+            <span>{recError}</span>
+            <button
+              type="button"
+              onClick={reloadRecommendations}
+              className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-semibold cursor-pointer self-start sm:self-auto"
+            >
+              Retry
+            </button>
+          </div>
+        ) : recLoading && recommendedTrainers.length === 0 && activeAssignments.length === 0 ? (
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+            <CardSkeleton className="h-44" />
+            <CardSkeleton className="h-44" />
+            <CardSkeleton className="h-44" />
+          </div>
+        ) : (
+          <>
+            {activeAssignments.length > 0 && (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {activeAssignments.map((a) => (
+                  <div key={a.id} className="p-4 rounded-xl bg-emerald-50/70 border border-emerald-200 text-xs space-y-1">
+                    <div className="flex items-center justify-between">
+                      <span className="font-bold text-emerald-900">
+                        {a.trainerName || 'Awaiting Trainer'} · {a.subject}
+                      </span>
+                      <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800">
+                        {a.status}
+                      </span>
+                    </div>
+                    <p className="text-emerald-800 leading-relaxed">{a.matchingExplanation}</p>
                   </div>
-                  <p className="text-emerald-800 leading-relaxed">{a.matchingExplanation}</p>
-                </div>
-              ))}
-            </div>
-          )}
+                ))}
+              </div>
+            )}
 
-          {recommendedTrainers.length > 0 && (
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-              {recommendedTrainers.slice(0, 6).map((rec) => (
+            {recommendedTrainers.length === 0 && !awaitingAllocation && (
+              <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-600">
+                {competencies.length === 0
+                  ? 'No competency baseline recorded yet. Complete your onboarding diagnostic or assessments to unlock personalized trainer recommendations.'
+                  : activeAssignments.length > 0
+                    ? 'All your current subject gaps are already matched with active trainers above.'
+                    : 'No eligible trainers with open mentoring capacity are currently available for your subject gaps.'}
+              </div>
+            )}
+
+            {recommendedTrainers.length > 0 && (
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                {recommendedTrainers.slice(0, 6).map((rec) => (
                 <div
                   key={`${rec.trainerId}-${rec.subject}`}
                   className="p-4 rounded-xl border border-slate-200 hover:border-blue-300 bg-slate-50/40 flex flex-col justify-between gap-3 transition-all"
@@ -357,8 +400,9 @@ export const TraineeMentorsPage: React.FC<TraineeMentorsPageProps> = ({
               ))}
             </div>
           )}
-        </div>
-      )}
+          </>
+        )}
+      </div>
 
       {/* Filter Chips & Search Bar */}
       <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">

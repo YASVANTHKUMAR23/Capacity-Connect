@@ -330,6 +330,37 @@ class TestDualCompetencyEngine(unittest.TestCase):
         self.assertLessEqual(pair_res["compatibilityScore"], 100)
         self.assertIn("0 of 20 seats remaining", pair_res["matchingExplanation"])
 
+    def test_excludes_active_assigned_trainer_subject_from_recommendations(self):
+        res = recommend_trainers_for_trainee({
+            "traineeId": "te-excl",
+            "traineeCompetencies": [
+                {"subject": "Radar Meteorology", "category": "Radar", "competencyScore": 55.0, "proficiencyStatus": "MINOR_GAP"},
+                {"subject": "Climatology", "category": "Climate", "competencyScore": 50.0, "proficiencyStatus": "MAJOR_GAP"},
+            ],
+            "existingAssignments": [
+                {"trainerId": "tr-1", "subject": "Radar Meteorology", "status": "ACTIVE"},
+                {"trainerId": "tr-1", "subject": "Climatology", "status": "AWAITING_ALLOCATION"},
+            ],
+            "trainers": [
+                {
+                    "trainerId": "tr-1",
+                    "name": "Dr. Rao",
+                    "designation": "Scientist",
+                    "organization": "IMD",
+                    "subjectExpertise": ["Radar Meteorology", "Climatology"],
+                    "subjectAnalyses": [
+                        {"subject": "Radar Meteorology", "category": "Radar", "informationScore": 90, "suitableToTeach": True},
+                        {"subject": "Climatology", "category": "Climate", "informationScore": 85, "suitableToTeach": True},
+                    ],
+                    "subjectFeedbackAnalyses": [],
+                    "activeTraineeCount": 5,
+                }
+            ],
+        })
+        # Active Radar Meteorology assignment must be excluded; AWAITING_ALLOCATION Climatology must still appear
+        subjects = [r["subject"] for r in res["recommendations"]]
+        self.assertEqual(subjects, ["Climatology"])
+
 
 if __name__ == "__main__":
     unittest.main()
