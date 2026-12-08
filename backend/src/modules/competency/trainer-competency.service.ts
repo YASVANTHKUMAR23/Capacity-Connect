@@ -16,6 +16,7 @@ const LEGACY_DEFAULT_ORGS = new Set(['India Meteorological Department']);
 @Injectable()
 export class TrainerCompetencyService {
   private readonly logger = new Logger(TrainerCompetencyService.name);
+  private readonly inFlightRecalc = new Map<string, Promise<void>>();
 
   constructor(
     private readonly prisma: PrismaService,
@@ -285,12 +286,111 @@ export class TrainerCompetencyService {
     return saved;
   }
 
-  async safeRecalculateAllForTrainer(trainerId: string) {
-    try {
-      await this.recalculateForTrainer(trainerId);
-      await this.recalculateFeedbackForTrainer(trainerId);
-    } catch (err: any) {
-      this.logger.warn(`Failed to recalculate trainer competency for ${trainerId}: ${err?.message}`);
+  async ensureFreshForTrainer(trainerId: string): Promise<void> {
+    const [latestInfo, latestFeedbackAnalysis, user, profile, latestCourse, latestFeedback] =
+      await Promise.all([
+        this.prisma.trainerCompetencyAnalysis.findFirst({
+          where: { trainerId },
+          orderBy: { calculatedAt: 'desc' },
+          select: { calculatedAt: true },
+        }),
+        this.prisma.trainerFeedbackAnalysis.findFirst({
+          where: { trainerId },
+          orderBy: { calculatedAt: 'desc' },
+          select: { calculatedAt: true },
+        }),
+        this.prisma.user.findUnique({
+          where: { id: trainerId },
+          select: { updatedAt: true },
+        }),
+        this.prisma.trainerProfile.findUnique({
+          where: { userId: trainerId },
+          select: { updatedAt: true },
+        }),
+        this.prisma.course.findFirst({
+          where: {
+            OR: [{ authorId: trainerId }, { trainers: { some: { userId: trainerId } } }],
+          },
+          orderBy: { updatedAt: 'desc' },
+          select: { updatedAt: true },
+        }),
+        this.prisma.courseFeedback.findFirst({
+          where: {
+            OR: [
+              { trainerId },
+              { course: { authorId: trainerId } },
+              { course: { trainers: { some: { userId: trainerId } } } },
+            ],
+          },
+          orderBy: { createdAt: 'desc' },
+          select: { createdAt: true },
+        }),
+      ]);
+
+    const infoSourceDates: Date[] = [
+      user?.updatedAt,
+      profile?.updatedAt,
+      latestCourse?.updatedAt,
+    ].filter((d): d is Date => d instanceof Date && !Number.isNaN(d.getTime()));
+
+    const latestInfoSourceAt =
+      infoSourceDates.length > 0
+        ? new Date(Math.max(...infoSourceDates.map((d) => d.getTime())))
+        : null;
+
+    const infoStale =
+      !latestInfo?.calculatedAt ||
+      (latestInfoSourceAt !== null && latestInfo.calculatedAt.getTime() < latestInfoSourceAt.getTime());
+
+    const feedbackStale =
+      !latestFeedbackAnalysis?.calculatedAt ||
+      (latestFeedback?.createdAt != null &&
+        latestFeedbackAnalysis.calculatedAt.getTime() < latestFeedback.createdAt.getTime());
+
+    if (!infoStale && !feedbackStale) {
+      return;
     }
+
+    const existing = this.inFlightRecalc.get(trainerId);
+    if (existing) {
+      return existing;
+    }
+
+    const task = (async () => {
+      try {
+        if (infoStale) {
+          await this.recalculateForTrainer(trainerId);
+        }
+        if (feedbackStale) {
+          await this.recalculateFeedbackForTrainer(trainerId);
+        }
+      } catch (err: any) {
+        this.logger.warn(`Failed incremental refresh for trainer ${trainerId}: ${err?.message}`);
+      } finally {
+        this.inFlightRecalc.delete(trainerId);
+      }
+    })();
+
+    this.inFlightRecalc.set(trainerId, task);
+    return task;
+  }
+
+  async safeRecalculateAllForTrainer(trainerId: string) {
+    const existing = this.inFlightRecalc.get(trainerId);
+    if (existing) {
+      return existing;
+    }
+    const task = (async () => {
+      try {
+        await this.recalculateForTrainer(trainerId);
+        await this.recalculateFeedbackForTrainer(trainerId);
+      } catch (err: any) {
+        this.logger.warn(`Failed to recalculate trainer competency for ${trainerId}: ${err?.message}`);
+      } finally {
+        this.inFlightRecalc.delete(trainerId);
+      }
+    })();
+    this.inFlightRecalc.set(trainerId, task);
+    return task;
   }
 }

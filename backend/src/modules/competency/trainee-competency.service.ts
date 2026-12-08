@@ -8,6 +8,7 @@ const ONBOARDING_ASSESSMENT_CODE = 'IMD_TRAINEE_ONBOARDING_DIAGNOSTIC_V1';
 @Injectable()
 export class TraineeCompetencyService {
   private readonly logger = new Logger(TraineeCompetencyService.name);
+  private readonly inFlightRecalc = new Map<string, Promise<void>>();
 
   constructor(
     private readonly prisma: PrismaService,
@@ -226,11 +227,89 @@ export class TraineeCompetencyService {
     return saved;
   }
 
-  async safeRecalculateForTrainee(traineeId: string) {
-    try {
-      await this.recalculateForTrainee(traineeId);
-    } catch (err: any) {
-      this.logger.warn(`Failed to recalculate trainee competency for ${traineeId}: ${err?.message}`);
+  async ensureFreshForTrainee(traineeId: string): Promise<void> {
+    const [latestAnalysis, user, profile, latestAttempt, latestEnrollment, latestLesson, latestStudy, latestActivity] =
+      await Promise.all([
+        this.prisma.traineeCompetencyAnalysis.findFirst({
+          where: { traineeId },
+          orderBy: { calculatedAt: 'desc' },
+          select: { calculatedAt: true },
+        }),
+        this.prisma.user.findUnique({
+          where: { id: traineeId },
+          select: { updatedAt: true },
+        }),
+        this.prisma.traineeProfile.findUnique({
+          where: { userId: traineeId },
+          select: { updatedAt: true },
+        }),
+        this.prisma.assessmentAttempt.findFirst({
+          where: { userId: traineeId, gradingStatus: 'GRADED' },
+          orderBy: { submittedAt: 'desc' },
+          select: { submittedAt: true },
+        }),
+        this.prisma.courseEnrollment.findFirst({
+          where: { userId: traineeId },
+          orderBy: { enrolledAt: 'desc' },
+          select: { enrolledAt: true, completedAt: true },
+        }),
+        this.prisma.lessonProgress.findFirst({
+          where: { userId: traineeId },
+          orderBy: { updatedAt: 'desc' },
+          select: { updatedAt: true },
+        }),
+        this.prisma.studyActivity.findFirst({
+          where: { userId: traineeId },
+          orderBy: { createdAt: 'desc' },
+          select: { createdAt: true },
+        }),
+        this.prisma.learningActivityAssignment.findFirst({
+          where: { traineeId },
+          orderBy: { updatedAt: 'desc' },
+          select: { updatedAt: true },
+        }),
+      ]);
+
+    const sourceTimestamps: Date[] = [
+      user?.updatedAt,
+      profile?.updatedAt,
+      latestAttempt?.submittedAt,
+      latestEnrollment?.enrolledAt,
+      latestEnrollment?.completedAt ?? undefined,
+      latestLesson?.updatedAt,
+      latestStudy?.createdAt,
+      latestActivity?.updatedAt,
+    ].filter((d): d is Date => d instanceof Date && !Number.isNaN(d.getTime()));
+
+    const latestSourceAt =
+      sourceTimestamps.length > 0
+        ? new Date(Math.max(...sourceTimestamps.map((d) => d.getTime())))
+        : null;
+
+    const isStale =
+      !latestAnalysis?.calculatedAt ||
+      (latestSourceAt !== null && latestAnalysis.calculatedAt.getTime() < latestSourceAt.getTime());
+
+    if (isStale) {
+      await this.safeRecalculateForTrainee(traineeId);
     }
+  }
+
+  async safeRecalculateForTrainee(traineeId: string) {
+    const existing = this.inFlightRecalc.get(traineeId);
+    if (existing) {
+      return existing;
+    }
+    const task = (async () => {
+      try {
+        await this.recalculateForTrainee(traineeId);
+      } catch (err: any) {
+        this.logger.warn(`Failed to recalculate trainee competency for ${traineeId}: ${err?.message}`);
+      } finally {
+        this.inFlightRecalc.delete(traineeId);
+      }
+    })();
+    this.inFlightRecalc.set(traineeId, task);
+    return task;
   }
 }

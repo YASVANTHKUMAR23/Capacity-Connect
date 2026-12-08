@@ -15,6 +15,7 @@ import { EventsService } from '../events/events.service';
 import { EmailService } from '../email/email.service';
 import { RedisService } from '../redis/redis.service';
 import { TrainerCompetencyService } from '../competency/trainer-competency.service';
+import { TraineeCompetencyService } from '../competency/trainee-competency.service';
 import { AnalyticsEngineService } from '../analytics-engine/analytics-engine.service';
 import {
   AssessmentStatus,
@@ -43,6 +44,7 @@ export class TrainerService {
     @Optional() private readonly emailService?: EmailService,
     @Optional() private readonly trainerCompetency?: TrainerCompetencyService,
     @Optional() private readonly analyticsEngine?: AnalyticsEngineService,
+    @Optional() private readonly traineeCompetency?: TraineeCompetencyService,
   ) {}
 
   // Resolve trainer's courses or all courses if trainer has no specific courses yet
@@ -511,14 +513,14 @@ export class TrainerService {
 
     await this.redis.cleanupByPrefix('cc:v1:gen:trainee:').catch(() => {});
     if (course.status === CourseStatus.ACTIVE) {
-      this.events.emit({
+      this.events?.emit?.({
         type: 'course.published',
         entityId: course.id,
         courseId: course.id,
         targetRoles: ['ADMIN', 'TRAINER', 'TRAINEE'],
       });
     } else {
-      this.events.emit({
+      this.events?.emit?.({
         type: 'course.updated',
         entityId: course.id,
         courseId: course.id,
@@ -779,7 +781,7 @@ export class TrainerService {
     });
 
     await this.redis.cleanupByPrefix('cc:v1:gen:trainee:').catch(() => {});
-    this.events.emit({
+    this.events?.emit?.({
       type: 'course.updated',
       entityId: updated.id,
       courseId: updated.id,
@@ -2057,6 +2059,13 @@ export class TrainerService {
       { maxWait: 10000, timeout: 30000 },
     );
 
+    await this.traineeCompetency?.safeRecalculateForTrainee(updatedAttempt.userId);
+    this.events?.emit?.({
+      type: 'assessment.graded',
+      entityId: updatedAttempt.id,
+      targetUserIds: [updatedAttempt.userId, trainerId],
+      targetRoles: ['ADMIN', 'TRAINER', 'TRAINEE'],
+    });
     return updatedAttempt;
   }
 
@@ -3656,6 +3665,12 @@ export class TrainerService {
     if (competencyRelevantKeys.some((k) => updates[k] !== undefined)) {
       await this.trainerCompetency?.safeRecalculateAllForTrainer(trainerId);
     }
+    this.events?.emit?.({
+      type: 'profile.updated',
+      entityId: trainerId,
+      targetUserIds: [trainerId],
+      targetRoles: ['ADMIN', 'TRAINER'],
+    });
     return this.getProfile(trainerId);
   }
 
@@ -3668,6 +3683,12 @@ export class TrainerService {
       },
     });
     await this.trainerCompetency?.safeRecalculateAllForTrainer(trainerId);
+    this.events?.emit?.({
+      type: 'profile.updated',
+      entityId: trainerId,
+      targetUserIds: [trainerId],
+      targetRoles: ['ADMIN', 'TRAINER'],
+    });
     return this.getProfile(trainerId);
   }
 }

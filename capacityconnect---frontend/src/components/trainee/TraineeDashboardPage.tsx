@@ -38,58 +38,61 @@ export const TraineeDashboardPage: React.FC<TraineeDashboardPageProps> = ({
   const { courses, assessments, earnedCertificates, monthlyProgress, weeklyEngagement, mentors, competencies, setSelectedCourseId, profile, isLoading } = useTraineeData();
   const { announcements } = useAdminData();
   const [traineeAnalytics, setTraineeAnalytics] = useState<TraineeDashboardAnalytics | null>(null);
+  const [analyticsLoading, setAnalyticsLoading] = useState<boolean>(true);
+  const [analyticsError, setAnalyticsError] = useState<string | null>(null);
+  const analyticsSeqRef = React.useRef(0);
   const [announcementModalOpen, setAnnouncementModalOpen] = useState(false);
 
+  const loadAnalytics = React.useCallback(() => {
+    const seq = ++analyticsSeqRef.current;
+    setAnalyticsLoading(true);
+    setAnalyticsError(null);
+    analyticsApi
+      .getTraineeDashboard()
+      .then((res) => {
+        if (seq === analyticsSeqRef.current) {
+          setTraineeAnalytics(res);
+        }
+      })
+      .catch((err: any) => {
+        if (seq === analyticsSeqRef.current) {
+          setAnalyticsError(err?.message || 'Unable to load your dashboard analytics.');
+        }
+      })
+      .finally(() => {
+        if (seq === analyticsSeqRef.current) {
+          setAnalyticsLoading(false);
+        }
+      });
+  }, []);
+
   useEffect(() => {
-    let active = true;
-    const loadAnalytics = () => {
-      analyticsApi
-        .getTraineeDashboard()
-        .then((res) => {
-          if (active) setTraineeAnalytics(res);
-        })
-        .catch(() => {});
-    };
     loadAnalytics();
     const onRealtime = () => {
-      if (active) loadAnalytics();
+      loadAnalytics();
     };
     window.addEventListener('cc_analytics_updated', onRealtime);
     window.addEventListener('cc_competency_updated', onRealtime);
     window.addEventListener('cc_trainer_assigned', onRealtime);
     return () => {
-      active = false;
+      analyticsSeqRef.current += 1;
       window.removeEventListener('cc_analytics_updated', onRealtime);
       window.removeEventListener('cc_competency_updated', onRealtime);
       window.removeEventListener('cc_trainer_assigned', onRealtime);
     };
-  }, []);
+  }, [loadAnalytics]);
   const [hoveredProgressMonth, setHoveredProgressMonth] = useState<number | null>(null);
   const [hoveredStudyDay, setHoveredStudyDay] = useState<number | null>(null);
   const currentYear = new Date().getFullYear();
   const [announcementIndex, setAnnouncementIndex] = useState(0);
 
-  // Dynamic calculations strictly from analytics-engine & live stores
-  const inProgressCourses = courses.filter((c) => c.status === 'Enrolled' || c.status === 'Completed');
-  const overallCompletion =
-    traineeAnalytics?.overallCompletion ??
-    (inProgressCourses.length > 0
-      ? Math.round(inProgressCourses.reduce((sum, c) => sum + (c.progress || 0), 0) / inProgressCourses.length)
-      : null);
-
-  const completedAssessments = assessments.filter((a) => a.score !== undefined);
-  const overallAvgScore =
-    traineeAnalytics?.overallAvgScore ??
-    (completedAssessments.length > 0
-      ? Math.round(completedAssessments.reduce((sum, a) => sum + (a.score || 0), 0) / completedAssessments.length)
-      : null);
-
-  const activeCourseCount = traineeAnalytics?.activeCourseCount ?? courses.filter((c) => c.status === 'Enrolled').length;
-  const dueAssessmentsCount = traineeAnalytics?.dueAssessmentsCount ?? assessments.filter((a) => a.status === 'Live' || a.status === 'Upcoming').length;
-  const certificatesCount = traineeAnalytics?.certificatesCount ?? earnedCertificates.length;
-  const competencyAverage =
-    traineeAnalytics?.competencyAverage ??
-    (competencies.length ? Math.round(competencies.reduce((sum, item) => sum + item.currentScore, 0) / competencies.length) : null);
+  // Strictly use authoritative analytics-engine metrics (never substitute local estimates)
+  const overallCompletion = traineeAnalytics ? traineeAnalytics.overallCompletion : null;
+  const overallAvgScore = traineeAnalytics ? traineeAnalytics.overallAvgScore : null;
+  const activeCourseCount = traineeAnalytics ? traineeAnalytics.activeCourseCount : null;
+  const dueAssessmentsCount = traineeAnalytics ? traineeAnalytics.dueAssessmentsCount : null;
+  const certificatesCount = traineeAnalytics ? traineeAnalytics.certificatesCount : null;
+  const competencyAverage = traineeAnalytics ? traineeAnalytics.competencyAverage : null;
 
   // Shared announcement loop
   const activeAnnouncements = announcements.length > 0 ? announcements : [];
@@ -113,12 +116,24 @@ export const TraineeDashboardPage: React.FC<TraineeDashboardPageProps> = ({
     return () => clearInterval(timer);
   }, [activeAnnouncements.length]);
 
-  if (isLoading) {
+  if (isLoading || (analyticsLoading && !traineeAnalytics && !analyticsError)) {
     return <DashboardSkeleton />;
   }
 
   return (
     <div className="space-y-6 max-w-7xl mx-auto">
+      {analyticsError && (
+        <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-800 flex items-center justify-between gap-3">
+          <span>{analyticsError}</span>
+          <button
+            type="button"
+            onClick={loadAnalytics}
+            className="px-3 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-semibold cursor-pointer shrink-0"
+          >
+            Retry
+          </button>
+        </div>
+      )}
       {/* Page Title */}
       <div>
         <h1 className="text-2xl sm:text-3xl font-bold text-[#1c2333] tracking-tight">
@@ -235,7 +250,7 @@ export const TraineeDashboardPage: React.FC<TraineeDashboardPageProps> = ({
           <div>
             <span className="text-xs font-medium text-[#5b6478] block">{t('trainee.myCourses')}</span>
             <span className="text-2xl sm:text-3xl font-bold text-[#1c2333] mt-1 block">
-              {activeCourseCount}
+              {activeCourseCount !== null ? activeCourseCount : '—'}
             </span>
             <span className="text-xs text-[#5b6478] mt-0.5 block">{t('trainee.inProgress')}</span>
           </div>
@@ -252,14 +267,16 @@ export const TraineeDashboardPage: React.FC<TraineeDashboardPageProps> = ({
           <div>
             <span className="text-xs font-medium text-[#5b6478] block">{t('trainee.assessmentsDue')}</span>
             <span className="text-2xl sm:text-3xl font-bold text-[#1c2333] mt-1 block">
-              {dueAssessmentsCount}
+              {dueAssessmentsCount !== null ? dueAssessmentsCount : '—'}
             </span>
             <span className="text-xs text-[#5b6478] mt-0.5 block">
               {traineeAnalytics?.nextAssessmentDeadline
                 ? `next: ${new Date(traineeAnalytics.nextAssessmentDeadline).toLocaleDateString('en-GB', { day: '2-digit', month: 'short' })}`
-                : dueAssessmentsCount > 0
+                : dueAssessmentsCount !== null && dueAssessmentsCount > 0
                   ? 'Ready to attempt'
-                  : 'None scheduled'}
+                  : traineeAnalytics
+                    ? 'None scheduled'
+                    : 'Unavailable'}
             </span>
           </div>
           <div className="w-12 h-12 rounded-xl bg-[#fff1e0] flex items-center justify-center text-[#b45309] group-hover:scale-105 transition-transform">
@@ -275,7 +292,7 @@ export const TraineeDashboardPage: React.FC<TraineeDashboardPageProps> = ({
           <div>
             <span className="text-xs font-medium text-[#5b6478] block">{t('trainee.certificates')}</span>
             <span className="text-2xl sm:text-3xl font-bold text-[#1c2333] mt-1 block">
-              {certificatesCount}
+              {certificatesCount !== null ? certificatesCount : '—'}
             </span>
             <span className="text-xs text-[#5b6478] mt-0.5 block">{t('trainee.earned')}</span>
           </div>

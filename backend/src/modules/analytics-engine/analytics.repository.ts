@@ -13,7 +13,7 @@ export class AnalyticsRepository {
       enrollments,
       attempts,
       feedbacks,
-      certificatesCount,
+      certificates,
       competenciesCount,
       competencyScores,
       lessonProgress,
@@ -81,7 +81,19 @@ export class AnalyticsRepository {
           createdAt: true,
         },
       }),
-      this.prisma.certificate.count(),
+      this.prisma.certificate.findMany({
+        select: {
+          id: true,
+          userId: true,
+          issueDate: true,
+          createdAt: true,
+          user: {
+            select: {
+              profile: { select: { divisionId: true, division: { select: { name: true } } } },
+            },
+          },
+        },
+      }),
       this.prisma.competency.count(),
       this.prisma.userCompetencyScore.findMany({
         select: { score: true, userId: true },
@@ -121,7 +133,7 @@ export class AnalyticsRepository {
       enrollments,
       attempts,
       feedbacks,
-      certificatesCount,
+      certificates,
       competenciesCount,
       competencyScores,
       lessonProgress,

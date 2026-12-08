@@ -9,6 +9,8 @@ import {
   computeConsecutiveStudyStreak,
 } from './calculations/math.utils';
 import { buildAdminAnalysisAnalytics } from './dashboards/admin-analysis.builder';
+import { buildAdminDashboardAnalytics } from './dashboards/admin-dashboard.builder';
+import { buildAssessmentOutcomeBreakdown } from './calculations/metrics.calculator';
 import { buildTraineeDashboardAnalytics } from './dashboards/trainee-dashboard.builder';
 import { buildTrainerDashboardAnalytics } from './dashboards/trainer-dashboard.builder';
 
@@ -139,7 +141,22 @@ describe('AnalyticsEngine Module & Real Calculations', () => {
           createdAt: new Date('2026-12-06T12:00:00Z'),
         },
       ],
-      certificatesCount: 1,
+      certificates: [
+        {
+          id: 'cert-1',
+          userId: 'te-1',
+          issueDate: '2026-12-06',
+          createdAt: new Date('2026-12-06T12:00:00Z'),
+          user: { profile: { divisionId: 'div-delhi', division: { name: 'Delhi HQ' } } },
+        },
+        {
+          id: 'cert-2',
+          userId: 'te-2',
+          issueDate: '2026-10-10',
+          createdAt: new Date('2026-10-10T12:00:00Z'),
+          user: { profile: { divisionId: 'div-pune', division: { name: 'Pune' } } },
+        },
+      ],
       competenciesCount: 2,
       competencyScores: [{ score: 85, userId: 'te-1' }],
       lessonProgress: [
@@ -165,6 +182,8 @@ describe('AnalyticsEngine Module & Real Calculations', () => {
       expect(all.kpis.completedEnrollments).toBe(1);
       expect(all.kpis.completionRate).toBe(50);
       expect(all.kpis.avgAssessmentScore).toBe(88);
+      expect(all.kpis.certificatesIssued).toBe(2);
+      expect(all.participationHeatmap.weeks).toHaveLength(22);
       expect(all.assessmentOutcomes.passedCount).toBe(1);
       expect(all.assessmentOutcomes.notAttemptedCount).toBe(1);
 
@@ -175,8 +194,24 @@ describe('AnalyticsEngine Module & Real Calculations', () => {
       );
       expect(delhiOnly.kpis.totalEnrollments).toBe(1);
       expect(delhiOnly.kpis.completionRate).toBe(100);
+      expect(delhiOnly.kpis.certificatesIssued).toBe(1);
       expect(delhiOnly.divisionAnalysis).toHaveLength(1);
       expect(delhiOnly.divisionAnalysis[0].name).toBe('Delhi HQ');
+
+      // AdminDashboard and AdminAnalysis agree on filtered certificate counts
+      const delhiDash = buildAdminDashboardAnalytics(
+        snapshot,
+        { timeframe: '30d', divisionId: 'div-delhi' },
+        now,
+      );
+      expect(delhiDash.totals.certificatesIssued).toBe(1);
+
+      const pune30d = buildAdminAnalysisAnalytics(
+        snapshot,
+        { timeframe: '30d', divisionId: 'div-pune' },
+        now,
+      );
+      expect(pune30d.kpis.certificatesIssued).toBe(0);
 
       // Course with zero attempts returns null avgScore rather than fake 50/65/70
       const nwpCourse = buildAdminAnalysisAnalytics(
@@ -189,6 +224,34 @@ describe('AnalyticsEngine Module & Real Calculations', () => {
       expect(nwpCourse.kpis.avgAssessmentScore).toBeNull();
     });
 
+    it('counts each eligible trainee once in assessment outcomes and excludes IN_PROGRESS attempts', () => {
+      const enrollments: any[] = [
+        { id: 'eA', courseId: 'c1', userId: 'uA', status: 'ENROLLED', completionPercentage: 50, enrolledAt: now, completedAt: null, divisionId: null, divisionName: null },
+        { id: 'eB', courseId: 'c1', userId: 'uB', status: 'ENROLLED', completionPercentage: 50, enrolledAt: now, completedAt: null, divisionId: null, divisionName: null },
+        { id: 'eC', courseId: 'c1', userId: 'uC', status: 'ENROLLED', completionPercentage: 20, enrolledAt: now, completedAt: null, divisionId: null, divisionName: null },
+        { id: 'eD', courseId: 'c1', userId: 'uD', status: 'ENROLLED', completionPercentage: 30, enrolledAt: now, completedAt: null, divisionId: null, divisionName: null },
+      ];
+      const attempts: any[] = [
+        // Trainee A: failed then passed
+        { id: 'a1', assessmentId: 'ass1', courseId: 'c1', userId: 'uA', percentage: 40, passed: false, gradingStatus: 'GRADED', submittedAt: new Date('2026-12-01T10:00:00Z'), divisionId: null },
+        { id: 'a2', assessmentId: 'ass1', courseId: 'c1', userId: 'uA', percentage: 85, passed: true, gradingStatus: 'GRADED', submittedAt: new Date('2026-12-02T10:00:00Z'), divisionId: null },
+        // Trainee B: failed once
+        { id: 'b1', assessmentId: 'ass1', courseId: 'c1', userId: 'uB', percentage: 35, passed: false, gradingStatus: 'GRADED', submittedAt: new Date('2026-12-02T10:00:00Z'), divisionId: null },
+        // Trainee D: in-progress only -> must count as Not attempted
+        { id: 'd1', assessmentId: 'ass1', courseId: 'c1', userId: 'uD', percentage: 0, passed: false, gradingStatus: 'IN_PROGRESS', submittedAt: new Date('2026-12-03T10:00:00Z'), divisionId: null },
+      ];
+
+      const outcome = buildAssessmentOutcomeBreakdown(attempts, enrollments);
+      expect(outcome.totalEligibleParticipants).toBe(4);
+      expect(outcome.passedCount).toBe(1);
+      expect(outcome.retakeNeededCount).toBe(1);
+      expect(outcome.notAttemptedCount).toBe(2);
+      expect(outcome.passedCount + outcome.retakeNeededCount + outcome.notAttemptedCount).toBe(4);
+      expect(outcome.passedPercent).toBe(25);
+      expect(outcome.retakeNeededPercent).toBe(25);
+      expect(outcome.notAttemptedPercent).toBe(50);
+    });
+
     it('returns null percentages cleanly when an organization has zero data', () => {
       const emptySnapshot: any = {
         divisions: [{ id: 'div-1', name: 'Empty Div', zone: 'North', color: '#1f5eff' }],
@@ -197,7 +260,7 @@ describe('AnalyticsEngine Module & Real Calculations', () => {
         enrollments: [],
         attempts: [],
         feedbacks: [],
-        certificatesCount: 0,
+        certificates: [],
         competenciesCount: 0,
         competencyScores: [],
         lessonProgress: [],

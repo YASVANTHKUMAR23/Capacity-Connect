@@ -126,6 +126,12 @@ export function buildAdminDashboardAnalytics(
     mappedAttempts,
   );
 
+  const filteredCertificates = (snapshot.certificates || []).filter(
+    (cert) =>
+      matchesDivision(cert.user?.profile?.divisionId, cert.user?.profile?.division?.name) &&
+      isWithinRange(cert.createdAt, start, end),
+  );
+
   return {
     generatedAt: now.toISOString(),
     appliedFilters,
@@ -141,7 +147,7 @@ export function buildAdminDashboardAnalytics(
       activeCourses,
       enrollments: mappedEnrollments.length,
       completedEnrollments,
-      certificatesIssued: snapshot.certificatesCount,
+      certificatesIssued: filteredCertificates.length,
       verifiedOfficers: snapshot.approvedDigilockerUsersCount,
       divisionsCount: filteredDivisions.length,
     },

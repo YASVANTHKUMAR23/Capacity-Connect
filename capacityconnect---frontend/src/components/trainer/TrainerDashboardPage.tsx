@@ -101,40 +101,61 @@ export const TrainerDashboardPage: React.FC<TrainerDashboardPageProps> = ({
   onSelectTab,
   showToast,
 }) => {
-  const { trainees, courses, assessments, setSelectedTraineeId, sendReminder, setIsChatbotOpen, notifications, monthlyTrends, dashboardMetrics, isLoading } = useTrainerData();
+  const { trainees, courses, assessments, setSelectedTraineeId, sendReminder, setIsChatbotOpen, notifications, monthlyTrends, isLoading } = useTrainerData();
   const [mentorshipOverview, setMentorshipOverview] = useState<TrainerCompetencyOverview | null>(null);
   const [trainerAnalytics, setTrainerAnalytics] = useState<TrainerDashboardAnalytics | null>(null);
+  const [analyticsLoading, setAnalyticsLoading] = useState<boolean>(true);
+  const [analyticsError, setAnalyticsError] = useState<string | null>(null);
+  const analyticsSeqRef = React.useRef(0);
+
+  const loadWidgets = React.useCallback(() => {
+    const seq = ++analyticsSeqRef.current;
+    setAnalyticsLoading(true);
+    setAnalyticsError(null);
+
+    competencyApi
+      .getTrainerOverview()
+      .then((data) => {
+        if (seq === analyticsSeqRef.current) setMentorshipOverview(data);
+      })
+      .catch(() => {
+        // Overview card is optional if trainer profile is incomplete
+      });
+
+    analyticsApi
+      .getTrainerDashboard()
+      .then((data) => {
+        if (seq === analyticsSeqRef.current) {
+          setTrainerAnalytics(data);
+        }
+      })
+      .catch((err: any) => {
+        if (seq === analyticsSeqRef.current) {
+          setAnalyticsError(err?.message || 'Unable to load trainer analytics from server.');
+        }
+      })
+      .finally(() => {
+        if (seq === analyticsSeqRef.current) {
+          setAnalyticsLoading(false);
+        }
+      });
+  }, []);
 
   useEffect(() => {
-    let active = true;
-    const loadWidgets = () => {
-      competencyApi
-        .getTrainerOverview()
-        .then((data) => {
-          if (active) setMentorshipOverview(data);
-        })
-        .catch(() => {});
-      analyticsApi
-        .getTrainerDashboard()
-        .then((data) => {
-          if (active) setTrainerAnalytics(data);
-        })
-        .catch(() => {});
-    };
     loadWidgets();
     const onRealtimeRefresh = () => {
-      if (active) loadWidgets();
+      loadWidgets();
     };
     window.addEventListener('cc_analytics_updated', onRealtimeRefresh);
     window.addEventListener('cc_competency_updated', onRealtimeRefresh);
     window.addEventListener('cc_trainer_assigned', onRealtimeRefresh);
     return () => {
-      active = false;
+      analyticsSeqRef.current += 1;
       window.removeEventListener('cc_analytics_updated', onRealtimeRefresh);
       window.removeEventListener('cc_competency_updated', onRealtimeRefresh);
       window.removeEventListener('cc_trainer_assigned', onRealtimeRefresh);
     };
-  }, []);
+  }, [loadWidgets]);
   const adminAnnouncements: any[] = [];
   const [showNotice, setShowNotice] = useState(true);
   const [announcementIndex, setAnnouncementIndex] = useState(0);
@@ -154,43 +175,20 @@ export const TrainerDashboardPage: React.FC<TrainerDashboardPageProps> = ({
     return () => clearInterval(timer);
   }, [announcementsCount]);
 
-  if (isLoading) {
+  if (isLoading || (analyticsLoading && !trainerAnalytics && !analyticsError)) {
     return <DashboardSkeleton />;
   }
 
-  // Dynamic calculations strictly from analytics-engine (no hardcoded 70 / 5.0 fallbacks)
-  const totalEnrollments =
-    trainerAnalytics?.totalEnrolled ??
-    dashboardMetrics?.totalEnrolled ??
-    courses.reduce((sum, c) => sum + (c.enrolled || 0), 0);
-  const activeCoursesCount =
-    trainerAnalytics?.activeCoursesCount ??
-    dashboardMetrics?.totalCourses ??
-    courses.filter((c) => c.status === 'Active').length;
-  const avgCompletionRate =
-    trainerAnalytics?.avgCompletion ??
-    dashboardMetrics?.avgCompletion ??
-    (courses.length > 0
-      ? Math.round(courses.reduce((sum, c) => sum + (c.completionRate || 0), 0) / courses.length)
-      : null);
-
-  const measuredAssessments = assessments.filter((a) => typeof a.avgScore === 'number' && Number.isFinite(a.avgScore));
-  const avgAssessmentScore =
-    trainerAnalytics?.avgAssessmentScore ??
-    (measuredAssessments.length > 0
-      ? Math.round(measuredAssessments.reduce((sum, a) => sum + (a.avgScore as number), 0) / measuredAssessments.length)
-      : null);
-
-  const ratedCourses = courses.filter((c) => typeof c.rating === 'number' && c.rating > 0);
-  const avgCourseRatingNum =
-    trainerAnalytics?.avgCourseRating ??
-    (ratedCourses.length > 0
-      ? Number((ratedCourses.reduce((sum, c) => sum + (c.rating as number), 0) / ratedCourses.length).toFixed(1))
-      : null);
-  const avgCourseRating = avgCourseRatingNum !== null ? avgCourseRatingNum.toFixed(1) : null;
-  const totalTraineeReviews =
-    trainerAnalytics?.feedbackCount ??
-    courses.reduce((sum, c) => sum + (c.enrolled || 0), 0);
+  // Strictly use authoritative backend analytics (no silent local/enrollment fallbacks)
+  const totalEnrollments = trainerAnalytics ? trainerAnalytics.totalEnrolled : null;
+  const activeCoursesCount = trainerAnalytics ? trainerAnalytics.activeCoursesCount : null;
+  const avgCompletionRate = trainerAnalytics ? trainerAnalytics.avgCompletion : null;
+  const avgAssessmentScore = trainerAnalytics ? trainerAnalytics.avgAssessmentScore : null;
+  const avgCourseRating =
+    trainerAnalytics && trainerAnalytics.avgCourseRating !== null
+      ? trainerAnalytics.avgCourseRating.toFixed(1)
+      : null;
+  const totalTraineeReviews = trainerAnalytics ? trainerAnalytics.feedbackCount : null;
 
   // Map shared admin announcements from DB
   const activeAnnouncementsList = adminAnnouncements.length > 0
@@ -204,8 +202,8 @@ export const TrainerDashboardPage: React.FC<TrainerDashboardPageProps> = ({
         dispatchedBy: 'Training Directorate (IMD New Delhi)',
         highlights: [
           { num: `${courses.length}`, label: 'Active Courses', sub: 'Trainer Assigned' },
-          { num: `${totalEnrollments}`, label: 'Total Trainees', sub: 'Enrolled across batches' },
-          { num: `${avgCompletionRate}%`, label: 'Avg Completion', sub: 'Live Database Metric' },
+          { num: `${totalEnrollments ?? '—'}`, label: 'Total Trainees', sub: 'Enrolled across batches' },
+          { num: `${avgCompletionRate !== null ? `${avgCompletionRate}%` : '—'}`, label: 'Avg Completion', sub: 'Live Database Metric' },
         ],
         actionLabel: idx % 2 === 0 ? 'Review question bank' : 'View trainee roster',
         actionTab: (idx % 2 === 0 ? 'assessments' : 'trainees') as TrainerTab,
@@ -258,6 +256,18 @@ export const TrainerDashboardPage: React.FC<TrainerDashboardPageProps> = ({
 
   return (
     <div className="w-full max-w-full min-w-0 space-y-4 sm:space-y-6">
+      {analyticsError && (
+        <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-800 flex items-center justify-between gap-3">
+          <span>{analyticsError}</span>
+          <button
+            type="button"
+            onClick={loadWidgets}
+            className="px-3 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-semibold cursor-pointer shrink-0"
+          >
+            Retry
+          </button>
+        </div>
+      )}
       {/* Top Section matching layout in image_f1e6357e.png: Announcement Card (Left) + 4 Stat Cards (2x2 Grid Right) */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-5 items-stretch">
         {/* Left: Large Announcement Card (7 cols) identical across Admin, Trainer, Trainee */}
@@ -281,13 +291,15 @@ export const TrainerDashboardPage: React.FC<TrainerDashboardPageProps> = ({
             </div>
             <div className="mt-3 flex items-baseline gap-2">
               <span className="text-2xl sm:text-3xl font-bold text-slate-900 tabular-nums">
-                {totalEnrollments.toLocaleString()}
+                {totalEnrollments !== null ? totalEnrollments.toLocaleString() : '—'}
               </span>
               <span className="text-xs font-semibold text-emerald-600 flex items-center gap-0.5">
-                {trainerAnalytics?.enrollmentTrend.label || 'Active enrollments'}
+                {trainerAnalytics?.enrollmentTrend.label || (analyticsError ? 'Unavailable' : 'Active enrollments')}
               </span>
             </div>
-            <p className="text-[11px] text-slate-400 mt-1">Across {activeCoursesCount} active training curriculums</p>
+            <p className="text-[11px] text-slate-400 mt-1">
+              Across {activeCoursesCount !== null ? activeCoursesCount : '—'} active training curriculums
+            </p>
           </div>
 
           {/* Card 2: Completion rate */}
@@ -348,7 +360,9 @@ export const TrainerDashboardPage: React.FC<TrainerDashboardPageProps> = ({
               </span>
             </div>
             <p className="text-[11px] text-slate-400 mt-1">
-              Based on {totalTraineeReviews} trainee feedback {totalTraineeReviews === 1 ? 'response' : 'responses'}
+              {totalTraineeReviews !== null
+                ? `Based on ${totalTraineeReviews} trainee feedback ${totalTraineeReviews === 1 ? 'response' : 'responses'}`
+                : 'Feedback count unavailable'}
             </p>
           </div>
         </div>

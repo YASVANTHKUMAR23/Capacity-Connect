@@ -92,37 +92,73 @@ export function buildAssessmentOutcomeBreakdown(
   attempts: RawAttemptRecord[],
   activeEnrollments: RawEnrollmentRecord[],
 ): AssessmentOutcomeBreakdown {
+  // Exclude IN_PROGRESS attempts from outcome classification
   const completedAttempts = attempts.filter((a) => a.gradingStatus !== 'IN_PROGRESS');
-  const totalAttempts = completedAttempts.length;
-  const passedCount = completedAttempts.filter((a) => a.passed).length;
-  const retakeNeededCount = totalAttempts - passedCount;
 
-  const participantUserIds = new Set(activeEnrollments.filter((e) => e.status !== 'DROPPED').map((e) => e.userId));
-  const attemptedUserIds = new Set(completedAttempts.map((a) => a.userId));
-
-  let notAttemptedCount = 0;
-  for (const uid of participantUserIds) {
-    if (!attemptedUserIds.has(uid)) {
-      notAttemptedCount += 1;
+  // Deduplicate to latest completed attempt per (userId, assessmentId)
+  const latestByUserAssessment = new Map<string, RawAttemptRecord>();
+  for (const attempt of completedAttempts) {
+    const key = `${attempt.userId}::${attempt.assessmentId || 'default'}`;
+    const prev = latestByUserAssessment.get(key);
+    if (!prev || attempt.submittedAt.getTime() >= prev.submittedAt.getTime()) {
+      latestByUserAssessment.set(key, attempt);
     }
   }
 
-  const totalDenominator = totalAttempts + notAttemptedCount;
+  // Group latest attempts per trainee so each trainee is classified at most once
+  const attemptsByUser = new Map<string, RawAttemptRecord[]>();
+  for (const attempt of latestByUserAssessment.values()) {
+    const list = attemptsByUser.get(attempt.userId) ?? [];
+    list.push(attempt);
+    attemptsByUser.set(attempt.userId, list);
+  }
+
+  const eligibleUserIds = new Set<string>(
+    activeEnrollments.filter((e) => e.status !== 'DROPPED').map((e) => e.userId),
+  );
+  for (const attempt of attempts) {
+    eligibleUserIds.add(attempt.userId);
+  }
+
+  let passedCount = 0;
+  let retakeNeededCount = 0;
+  let notAttemptedCount = 0;
+  const classifiedScores: number[] = [];
+
+  for (const uid of eligibleUserIds) {
+    const userLatestAttempts = attemptsByUser.get(uid);
+    if (!userLatestAttempts || userLatestAttempts.length === 0) {
+      notAttemptedCount += 1;
+      continue;
+    }
+
+    // Use the latest completed attempt for classification
+    const sorted = [...userLatestAttempts].sort(
+      (a, b) => b.submittedAt.getTime() - a.submittedAt.getTime(),
+    );
+    const latest = sorted[0];
+    classifiedScores.push(latest.percentage);
+    if (latest.passed) {
+      passedCount += 1;
+    } else {
+      retakeNeededCount += 1;
+    }
+  }
+
+  const totalEligibleParticipants = eligibleUserIds.size;
+  const attemptedParticipantsCount = passedCount + retakeNeededCount;
 
   return {
-    totalAttempts,
+    totalAttempts: completedAttempts.length,
     passedCount,
     retakeNeededCount,
     notAttemptedCount,
-    totalEligibleParticipants: participantUserIds.size,
-    passedPercent: calculateRoundedPercentage(passedCount, totalDenominator),
-    retakeNeededPercent: calculateRoundedPercentage(retakeNeededCount, totalDenominator),
-    notAttemptedPercent: calculateRoundedPercentage(notAttemptedCount, totalDenominator),
-    avgScore: calculateAverage(
-      completedAttempts.map((a) => a.percentage),
-      1,
-    ),
-    passRate: calculatePercentage(passedCount, totalAttempts, 1),
+    totalEligibleParticipants,
+    passedPercent: calculateRoundedPercentage(passedCount, totalEligibleParticipants),
+    retakeNeededPercent: calculateRoundedPercentage(retakeNeededCount, totalEligibleParticipants),
+    notAttemptedPercent: calculateRoundedPercentage(notAttemptedCount, totalEligibleParticipants),
+    avgScore: calculateAverage(classifiedScores, 1),
+    passRate: calculatePercentage(passedCount, attemptedParticipantsCount, 1),
   };
 }
 

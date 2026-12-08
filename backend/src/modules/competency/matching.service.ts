@@ -127,6 +127,9 @@ export class MatchingService {
   }
 
   async getRecommendationsForTrainee(traineeId: string) {
+    if (typeof this.traineeCompetency?.ensureFreshForTrainee === 'function') {
+      await this.traineeCompetency.ensureFreshForTrainee(traineeId);
+    }
     let traineeAnalyses = await this.prisma.traineeCompetencyAnalysis.findMany({
       where: { traineeId },
     });
@@ -147,10 +150,14 @@ export class MatchingService {
       },
     });
 
-    // Ensure trainer analyses exist for active trainers
-    for (const tr of trainers) {
-      if (tr.trainerCompetencyAnalyses.length === 0) {
-        await this.trainerCompetency.safeRecalculateAllForTrainer(tr.id);
+    // Ensure trainer analyses are fresh & populated for active trainers (deduplicated per trainer)
+    if (typeof this.trainerCompetency?.ensureFreshForTrainer === 'function') {
+      await Promise.all(trainers.map((tr) => this.trainerCompetency.ensureFreshForTrainer(tr.id)));
+    } else {
+      for (const tr of trainers) {
+        if (tr.trainerCompetencyAnalyses.length === 0) {
+          await this.trainerCompetency.safeRecalculateAllForTrainer(tr.id);
+        }
       }
     }
 

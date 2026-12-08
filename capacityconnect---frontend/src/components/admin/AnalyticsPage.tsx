@@ -246,8 +246,15 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({ showToast }) => {
       </div>
 
       {fetchError && (
-        <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-700">
-          {fetchError}
+        <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-700 flex items-center justify-between gap-3">
+          <span>{fetchError}</span>
+          <button
+            type="button"
+            onClick={() => void loadAnalysis()}
+            className="px-3 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-semibold cursor-pointer shrink-0"
+          >
+            Retry
+          </button>
         </div>
       )}
 
@@ -568,7 +575,10 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({ showToast }) => {
               {heatmap.days.map((day, dayIdx) => (
                 <div key={day} className="flex items-center gap-2">
                   <span className="w-7 font-medium">{day}</span>
-                  <div className="flex-1 grid grid-cols-5 gap-1.5">
+                  <div
+                    className="flex-1 grid gap-1"
+                    style={{ gridTemplateColumns: `repeat(${heatmap.weeks.length}, minmax(0, 1fr))` }}
+                  >
                     {heatmap.weeks.map((weekLabel, weekIdx) => {
                       const cell = heatmap.cells.find(
                         (c) => c.dayIndex === dayIdx && c.weekIndex === weekIdx,
@@ -598,9 +608,12 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({ showToast }) => {
               ))}
               <div className="flex items-center gap-2 pt-1 text-[10px] text-slate-400">
                 <span className="w-7" />
-                <div className="flex-1 grid grid-cols-5 gap-1.5 text-center font-medium">
-                  {heatmap.weeks.map((w) => (
-                    <span key={w}>{w}</span>
+                <div
+                  className="flex-1 grid gap-1 text-center font-medium"
+                  style={{ gridTemplateColumns: `repeat(${heatmap.weeks.length}, minmax(0, 1fr))` }}
+                >
+                  {heatmap.weeks.map((w, idx) => (
+                    <span key={w} className="truncate">{idx % 2 === 0 ? w : ''}</span>
                   ))}
                 </div>
               </div>

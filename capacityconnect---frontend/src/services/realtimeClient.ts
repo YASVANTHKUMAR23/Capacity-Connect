@@ -18,6 +18,8 @@ function dispatchBrowserEvents(event: RealtimeDomainEvent) {
 
   if (
     event.type.startsWith('course.') ||
+    event.type.startsWith('enrollment.') ||
+    event.type.startsWith('progress.') ||
     event.type.startsWith('assessment.') ||
     event.type.startsWith('feedback.') ||
     event.type.startsWith('certificate.') ||

@@ -765,5 +765,35 @@ describe('Dual Competency Engine & Matching Module', () => {
       expect(booked.status).toBe('Pending');
       expect(prisma.mentorProfile.upsert).toHaveBeenCalled();
     });
+
+    it('recalculates stale trainee competency when source data is newer and skips when fresh', async () => {
+      const calcAtOld = new Date('2026-12-01T00:00:00Z');
+      const calcAtFresh = new Date('2026-12-09T00:00:00Z');
+      const sourceUpdated = new Date('2026-12-08T00:00:00Z');
+
+      const prisma: any = {
+        traineeCompetencyAnalysis: {
+          findFirst: jest.fn().mockResolvedValue({ calculatedAt: calcAtOld }),
+        },
+        user: { findUnique: jest.fn().mockResolvedValue({ updatedAt: calcAtOld }) },
+        traineeProfile: { findUnique: jest.fn().mockResolvedValue({ updatedAt: sourceUpdated }) },
+        assessmentAttempt: { findFirst: jest.fn().mockResolvedValue(null) },
+        courseEnrollment: { findFirst: jest.fn().mockResolvedValue(null) },
+        lessonProgress: { findFirst: jest.fn().mockResolvedValue(null) },
+        studyActivity: { findFirst: jest.fn().mockResolvedValue(null) },
+        learningActivityAssignment: { findFirst: jest.fn().mockResolvedValue(null) },
+      };
+
+      const svc = new TraineeCompetencyService(prisma, bridge);
+      const spy = jest.spyOn(svc, 'safeRecalculateForTrainee').mockResolvedValue();
+
+      await svc.ensureFreshForTrainee('te-stale');
+      expect(spy).toHaveBeenCalledTimes(1);
+
+      spy.mockClear();
+      prisma.traineeCompetencyAnalysis.findFirst.mockResolvedValue({ calculatedAt: calcAtFresh });
+      await svc.ensureFreshForTrainee('te-stale');
+      expect(spy).not.toHaveBeenCalled();
+    });
   });
 });

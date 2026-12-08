@@ -370,6 +370,8 @@ export const TraineeDataProvider: React.FC<{ children: React.ReactNode }> = ({ c
     const unsub = subscribeToRealtimeEvents((ev) => {
       if (
         ev.type?.startsWith('course.') ||
+        ev.type?.startsWith('enrollment.') ||
+        ev.type?.startsWith('progress.') ||
         ev.type?.startsWith('announcement.') ||
         ev.type?.startsWith('material.') ||
         ev.type?.startsWith('notification.') ||

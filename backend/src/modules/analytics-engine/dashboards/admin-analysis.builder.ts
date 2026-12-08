@@ -159,7 +159,15 @@ export function buildAdminAnalysisAnalytics(
     });
   }
 
+  const participationUserDays = new Set<string>();
   const participationDates: Date[] = [];
+  const recordParticipation = (userId: string, dt: Date) => {
+    const dayKey = `${userId}::${dt.getFullYear()}-${dt.getMonth()}-${dt.getDate()}`;
+    if (!participationUserDays.has(dayKey)) {
+      participationUserDays.add(dayKey);
+      participationDates.push(dt);
+    }
+  };
   const activeLessonLearnersByCourse = new Map<string, Set<string>>();
 
   for (const lp of snapshot.lessonProgress) {
@@ -169,7 +177,7 @@ export function buildAdminAnalysisAnalytics(
     if (!matchesDivision(div?.id, div?.name)) continue;
     const dt = lp.completedAt || lp.updatedAt;
     if (isWithinRange(dt, start, end)) {
-      participationDates.push(dt);
+      recordParticipation(lp.userId, dt);
       if (courseId) {
         if (!activeLessonLearnersByCourse.has(courseId)) {
           activeLessonLearnersByCourse.set(courseId, new Set<string>());
@@ -184,21 +192,21 @@ export function buildAdminAnalysisAnalytics(
       const div = userDivisionMap.get(sa.userId);
       if (!matchesDivision(div?.id, div?.name)) continue;
       if (isWithinRange(sa.createdAt, start, end)) {
-        participationDates.push(sa.createdAt);
+        recordParticipation(sa.userId, sa.createdAt);
       }
     }
   }
 
   for (const e of filteredEnrollments) {
-    participationDates.push(e.enrolledAt);
-    if (e.completedAt) participationDates.push(e.completedAt);
+    recordParticipation(e.userId, e.enrolledAt);
+    if (e.completedAt) recordParticipation(e.userId, e.completedAt);
   }
   for (const a of filteredAttempts) {
-    participationDates.push(a.submittedAt);
+    recordParticipation(a.userId, a.submittedAt);
   }
 
   const heatmapRefEnd = end && end < now ? end : now;
-  const participationHeatmap = buildParticipationHeatmap(participationDates, heatmapRefEnd, 5);
+  const participationHeatmap = buildParticipationHeatmap(participationDates, heatmapRefEnd, 22);
 
   const rawCourses: RawCourseRecord[] = filteredCourses.map((c) => ({
     id: c.id,
@@ -260,6 +268,12 @@ export function buildAdminAnalysisAnalytics(
     completions: m.completed,
   }));
 
+  const filteredCertificates = (snapshot.certificates || []).filter(
+    (cert) =>
+      matchesDivision(cert.user?.profile?.divisionId, cert.user?.profile?.division?.name) &&
+      isWithinRange(cert.createdAt, start, end),
+  );
+
   return {
     generatedAt: now.toISOString(),
     appliedFilters,
@@ -271,7 +285,7 @@ export function buildAdminAnalysisAnalytics(
       completionRate: calculatePercentage(completedEnrollmentsCount, filteredEnrollments.length, 1),
       avgAssessmentScore: assessmentOutcomes.avgScore,
       assessmentPassRate: assessmentOutcomes.passRate,
-      certificatesIssued: snapshot.certificatesCount,
+      certificatesIssued: filteredCertificates.length,
       activeTrainers,
       totalFeedbackCount: filteredFeedbacks.length,
       avgFeedbackRating: calculateAverage(

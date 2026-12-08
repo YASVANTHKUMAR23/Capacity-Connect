@@ -187,6 +187,12 @@ export class TraineeService {
     });
     await this.saveOnboardingStep(userId, 2);
     await this.traineeCompetency?.safeRecalculateForTrainee(userId);
+    this.events?.emit({
+      type: 'profile.updated',
+      entityId: userId,
+      targetUserIds: [userId],
+      targetRoles: ['ADMIN', 'TRAINEE'],
+    });
     return saved;
   }
 
@@ -785,6 +791,15 @@ export class TraineeService {
         }
       }
     }, { maxWait: 10000, timeout: 30000 });
+    await this.prisma.user.findUnique({ where: { id: userId }, select: { id: true } });
+    // Trigger trainee competency recalculation if profile fields changed
+    await this.traineeCompetency?.safeRecalculateForTrainee(userId);
+    this.events?.emit({
+      type: 'profile.updated',
+      entityId: userId,
+      targetUserIds: [userId],
+      targetRoles: ['ADMIN', 'TRAINEE'],
+    });
     return this.getProfile(userId);
   }
 
@@ -1496,6 +1511,13 @@ export class TraineeService {
 
     await this.redis.incrGeneration(`cc:v1:gen:trainee:${userId}`).catch(() => {});
     await this.traineeCompetency?.safeRecalculateForTrainee(userId);
+    this.events?.emit({
+      type: 'enrollment.created',
+      entityId: enrollment.id,
+      courseId,
+      targetUserIds: [userId],
+      targetRoles: ['ADMIN', 'TRAINER', 'TRAINEE'],
+    });
     return enrollment;
   }
 
@@ -1596,6 +1618,13 @@ export class TraineeService {
         console.warn(`Failed to recalculate trainer feedback for ${resolvedTrainerId}: ${err?.message}`);
       }
     }
+    this.events?.emit({
+      type: 'feedback.created',
+      entityId: saved.id,
+      courseId,
+      targetUserIds: resolvedTrainerId ? [userId, resolvedTrainerId] : [userId],
+      targetRoles: ['ADMIN', 'TRAINER'],
+    });
     return saved;
   }
 
@@ -1671,6 +1700,13 @@ export class TraineeService {
     if (input.isCompleted !== undefined) {
       await this.traineeCompetency?.safeRecalculateForTrainee(userId);
     }
+    this.events?.emit({
+      type: 'progress.updated',
+      entityId: lessonId,
+      courseId: course.id,
+      targetUserIds: [userId],
+      targetRoles: ['ADMIN', 'TRAINER', 'TRAINEE'],
+    });
     return { ...progress, completionPercentage };
   }
 
@@ -2740,6 +2776,12 @@ export class TraineeService {
     }
     this.attemptAutosaveSeq.delete(txResult.submitted.id);
     await this.traineeCompetency?.safeRecalculateForTrainee(userId);
+    this.events?.emit({
+      type: 'assessment.submitted',
+      entityId: txResult.submitted.id,
+      targetUserIds: [userId],
+      targetRoles: ['ADMIN', 'TRAINER', 'TRAINEE'],
+    });
     return formatAttemptSummary(txResult.submitted);
   }
 
