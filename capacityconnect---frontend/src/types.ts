@@ -497,6 +497,7 @@ export interface TraineeSubjectCompetency {
 
 export interface TraineeMentorItem {
   id: string;
+  trainerId?: string;
   name: string;
   specialization: string;
   gapMatched: string;

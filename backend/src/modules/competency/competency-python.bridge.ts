@@ -7,7 +7,8 @@ export type AnalysisTask =
   | 'trainer_information'
   | 'trainer_feedback'
   | 'trainee_competency'
-  | 'match_trainee';
+  | 'match_trainee'
+  | 'score_compatibility';
 
 @Injectable()
 export class CompetencyPythonBridge {

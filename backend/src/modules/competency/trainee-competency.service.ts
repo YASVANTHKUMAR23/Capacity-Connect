@@ -1,5 +1,6 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
 import { PrismaService } from '../../database/prisma.service';
+import { EventsService } from '../events/events.service';
 import { CompetencyPythonBridge } from './competency-python.bridge';
 
 const ONBOARDING_ASSESSMENT_CODE = 'IMD_TRAINEE_ONBOARDING_DIAGNOSTIC_V1';
@@ -11,6 +12,7 @@ export class TraineeCompetencyService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly pythonBridge: CompetencyPythonBridge,
+    @Optional() private readonly events?: EventsService,
   ) {}
 
   async recalculateForTrainee(traineeId: string) {
@@ -213,6 +215,13 @@ export class TraineeCompetencyService {
         });
       }
     }
+
+    this.events?.emit({
+      type: 'competency.updated',
+      entityId: traineeId,
+      targetUserIds: [traineeId],
+      targetRoles: ['ADMIN', 'TRAINER', 'TRAINEE'],
+    });
 
     return saved;
   }

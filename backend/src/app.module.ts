@@ -21,6 +21,7 @@ import { TrainerModule } from './modules/trainer/trainer.module';
 import { TraineeModule } from './modules/trainee/trainee.module';
 import { DigiLockerModule } from './modules/digilocker/digilocker.module';
 import { CompetencyModule } from './modules/competency/competency.module';
+import { AnalyticsEngineModule } from './modules/analytics-engine/analytics-engine.module';
 import { GlobalExceptionFilter } from './common/filters/global-exception.filter';
 import { HttpLoggerMiddleware } from './common/middleware/http-logger.middleware';
 
@@ -53,6 +54,7 @@ import { HttpLoggerMiddleware } from './common/middleware/http-logger.middleware
     TraineeModule,
     DigiLockerModule,
     CompetencyModule,
+    AnalyticsEngineModule,
   ],
   providers: [
     {

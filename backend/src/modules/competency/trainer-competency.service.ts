@@ -1,5 +1,6 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
 import { PrismaService } from '../../database/prisma.service';
+import { EventsService } from '../events/events.service';
 import { CompetencyPythonBridge } from './competency-python.bridge';
 
 const LEGACY_DEFAULT_ROLE_TITLES = new Set([
@@ -19,6 +20,7 @@ export class TrainerCompetencyService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly pythonBridge: CompetencyPythonBridge,
+    @Optional() private readonly events?: EventsService,
   ) {}
 
   async recalculateForTrainer(trainerId: string) {
@@ -173,6 +175,13 @@ export class TrainerCompetencyService {
       saved.push(row);
     }
 
+    this.events?.emit({
+      type: 'competency.updated',
+      entityId: trainerId,
+      targetUserIds: [trainerId],
+      targetRoles: ['ADMIN', 'TRAINER', 'TRAINEE'],
+    });
+
     return saved;
   }
 
@@ -265,6 +274,13 @@ export class TrainerCompetencyService {
       });
       saved.push(row);
     }
+
+    this.events?.emit({
+      type: 'competency.updated',
+      entityId: trainerId,
+      targetUserIds: [trainerId],
+      targetRoles: ['ADMIN', 'TRAINER', 'TRAINEE'],
+    });
 
     return saved;
   }

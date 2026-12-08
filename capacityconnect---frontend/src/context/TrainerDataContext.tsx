@@ -583,12 +583,30 @@ export const TrainerDataProvider: React.FC<{ children: React.ReactNode }> = ({ c
   };
 
   useEffect(() => {
+    let debounceTimer: ReturnType<typeof setTimeout> | null = null;
     const unsub = subscribeToRealtimeEvents((ev) => {
-      if (ev.type?.startsWith('course.') || ev.type?.startsWith('announcement.') || ev.type?.startsWith('material.')) {
-        void refreshAllData();
+      if (
+        ev.type?.startsWith('course.') ||
+        ev.type?.startsWith('announcement.') ||
+        ev.type?.startsWith('material.') ||
+        ev.type?.startsWith('assessment.') ||
+        ev.type?.startsWith('feedback.') ||
+        ev.type?.startsWith('competency.') ||
+        ev.type?.startsWith('trainer.') ||
+        ev.type?.startsWith('learning-activity.') ||
+        ev.type?.startsWith('mentorRequest.') ||
+        ev.type?.startsWith('profile.')
+      ) {
+        if (debounceTimer) clearTimeout(debounceTimer);
+        debounceTimer = setTimeout(() => {
+          void refreshAllData();
+        }, 200);
       }
     });
-    return () => unsub();
+    return () => {
+      if (debounceTimer) clearTimeout(debounceTimer);
+      unsub();
+    };
   }, [refreshAllData]);
 
   return (

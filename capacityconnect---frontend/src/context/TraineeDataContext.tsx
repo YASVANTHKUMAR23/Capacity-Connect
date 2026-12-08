@@ -366,6 +366,7 @@ export const TraineeDataProvider: React.FC<{ children: React.ReactNode }> = ({ c
   };
 
   useEffect(() => {
+    let debounceTimer: ReturnType<typeof setTimeout> | null = null;
     const unsub = subscribeToRealtimeEvents((ev) => {
       if (
         ev.type?.startsWith('course.') ||
@@ -375,15 +376,23 @@ export const TraineeDataProvider: React.FC<{ children: React.ReactNode }> = ({ c
         ev.type?.startsWith('assessment.') ||
         ev.type?.startsWith('certificate.') ||
         ev.type?.startsWith('evidence.') ||
+        ev.type?.startsWith('competency.') ||
+        ev.type?.startsWith('trainer.') ||
+        ev.type?.startsWith('learning-activity.') ||
+        ev.type?.startsWith('mentorRequest.') ||
+        ev.type?.startsWith('profile.') ||
         ev.type?.startsWith('digilocker.')
       ) {
-        if (ev.type?.startsWith('digilocker.') && typeof window !== 'undefined') {
-          window.dispatchEvent(new CustomEvent('cc_digilocker_updated', { detail: ev }));
-        }
-        void refreshTraineeData();
+        if (debounceTimer) clearTimeout(debounceTimer);
+        debounceTimer = setTimeout(() => {
+          void refreshTraineeData();
+        }, 200);
       }
     });
-    return () => unsub();
+    return () => {
+      if (debounceTimer) clearTimeout(debounceTimer);
+      unsub();
+    };
   }, [refreshTraineeData]);
 
   return (

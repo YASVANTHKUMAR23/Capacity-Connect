@@ -52,6 +52,17 @@ export const TraineeMentorsPage: React.FC<TraineeMentorsPageProps> = ({
   const [awaitingAllocation, setAwaitingAllocation] = useState(false);
   const [selectedRecommendation, setSelectedRecommendation] = useState<TrainerRecommendationItem | null>(null);
 
+  const reloadRecommendations = () => {
+    competencyApi
+      .getTraineeRecommendations()
+      .then((res) => {
+        setRecommendedTrainers(res.recommendations || []);
+        setActiveAssignments(res.assignments || []);
+        setAwaitingAllocation(Boolean(res.awaitingAllocation));
+      })
+      .catch(() => {});
+  };
+
   useEffect(() => {
     let active = true;
     competencyApi
@@ -63,22 +74,50 @@ export const TraineeMentorsPage: React.FC<TraineeMentorsPageProps> = ({
         setAwaitingAllocation(Boolean(res.awaitingAllocation));
       })
       .catch(() => {});
+
+    const onRealtimeSync = () => {
+      if (active) reloadRecommendations();
+    };
+    window.addEventListener('cc_competency_updated', onRealtimeSync);
+    window.addEventListener('cc_trainer_assigned', onRealtimeSync);
     return () => {
       active = false;
+      window.removeEventListener('cc_competency_updated', onRealtimeSync);
+      window.removeEventListener('cc_trainer_assigned', onRealtimeSync);
     };
   }, []);
 
   const domains = [
     'All',
-    'Tropical Meteorology',
-    'Numerical Modeling',
-    'Radar Meteorology',
-    'Climatology & Extremes',
-    'Oceanography',
-    'Satellite Meteorology',
+    ...Array.from(
+      new Set([
+        ...mentors.map((m) => m.domain).filter((d): d is string => Boolean(d && d.trim())),
+        ...recommendedTrainers.map((r) => r.category).filter((c): c is string => Boolean(c && c.trim())),
+      ]),
+    ),
   ];
 
-  const filteredMentors = mentors.filter((m) => {
+  // Enrich mentor cards with canonical compatibility match scores from recommendations when matching trainerId
+  const recByTrainerId = new Map<string, TrainerRecommendationItem>();
+  for (const rec of recommendedTrainers) {
+    const existing = recByTrainerId.get(rec.trainerId);
+    if (!existing || rec.compatibilityScore > existing.compatibilityScore) {
+      recByTrainerId.set(rec.trainerId, rec);
+    }
+  }
+
+  const enrichedMentors = mentors.map((m) => {
+    const matchedRec = m.trainerId ? recByTrainerId.get(m.trainerId) : undefined;
+    if (!matchedRec) return m;
+    return {
+      ...m,
+      matchScore: m.matchScore ?? Math.round(matchedRec.compatibilityScore),
+      matchRationale: m.matchRationale || matchedRec.matchingExplanation,
+      gapMatched: m.gapMatched || matchedRec.subject,
+    };
+  });
+
+  const filteredMentors = enrichedMentors.filter((m) => {
     const matchesDomain = selectedDomain === 'All' || m.domain === selectedDomain;
     const matchesSearch =
       m.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
@@ -90,8 +129,35 @@ export const TraineeMentorsPage: React.FC<TraineeMentorsPageProps> = ({
 
   const handleOpenRequest = (mentor: TraineeMentorItem) => {
     setSelectedMentor(mentor);
-    setTopic(`${mentor.gapMatched || 'Competency'} Guidance & Doubt Clearing`);
+    setTopic(mentor.gapMatched ? `${mentor.gapMatched} Guidance & Doubt Clearing` : 'Competency Guidance & Doubt Clearing');
     setSessionTimeSlot(mentor.availableSlot || '');
+    setRequestModalOpen(true);
+  };
+
+  const handleOpenRecommendationBooking = (rec: TrainerRecommendationItem) => {
+    const existingMentor = mentors.find((m) => m.trainerId === rec.trainerId);
+    const virtualMentor: TraineeMentorItem = existingMentor || {
+      id: rec.trainerId,
+      trainerId: rec.trainerId,
+      name: rec.trainerName,
+      specialization: rec.subject,
+      gapMatched: rec.subject,
+      coursesCount: 0,
+      traineesCount: rec.capacity?.activeTraineeCount || 0,
+      initials: rec.trainerName
+        .split(/\s+/)
+        .map((p) => p[0])
+        .join('')
+        .slice(0, 2)
+        .toUpperCase(),
+      available: rec.capacity?.canAcceptTrainee ?? true,
+      matchScore: Math.round(rec.compatibilityScore),
+      matchRationale: rec.matchingExplanation,
+      domain: rec.category,
+    };
+    setSelectedMentor(virtualMentor);
+    setTopic(`${rec.subject} — Guided Mentorship Session`);
+    setSessionTimeSlot('');
     setRequestModalOpen(true);
   };
 
@@ -99,8 +165,10 @@ export const TraineeMentorsPage: React.FC<TraineeMentorsPageProps> = ({
     e.preventDefault();
     if (!selectedMentor || !topic.trim()) return;
     try {
-      await requestMentorSession(selectedMentor.id, topic.trim(), [doubtNotes, sessionTimeSlot, sessionType].filter(Boolean).join(' · '));
+      const targetId = selectedMentor.trainerId || selectedMentor.id;
+      await requestMentorSession(targetId, topic.trim(), [doubtNotes, sessionTimeSlot, sessionType].filter(Boolean).join(' · '));
       setRequestModalOpen(false);
+      setDoubtNotes('');
       showToast(`Mentor session request sent to ${selectedMentor.name}.`);
     } catch (error: any) {
       showToast(error?.message || 'Unable to send mentor session request.');
@@ -149,7 +217,13 @@ export const TraineeMentorsPage: React.FC<TraineeMentorsPageProps> = ({
               <span className="text-[11px] text-slate-300 font-medium">Mapped Mentors</span>
             </div>
             <div className="p-3.5 rounded-xl bg-white/10 backdrop-blur-xs border border-white/10">
-              <span className="text-2xl font-bold text-emerald-400 block">{mentors.some((mentor) => mentor.matchScore != null) ? `${Math.max(...mentors.map((mentor) => mentor.matchScore || 0))}%` : '—'}</span>
+              <span className="text-2xl font-bold text-emerald-400 block">
+                {recommendedTrainers.length > 0
+                  ? `${Math.round(Math.max(...recommendedTrainers.map((r) => r.compatibilityScore)))}%`
+                  : enrichedMentors.some((mentor) => mentor.matchScore != null)
+                    ? `${Math.max(...enrichedMentors.map((mentor) => mentor.matchScore || 0))}%`
+                    : '—'}
+              </span>
               <span className="text-[11px] text-slate-300 font-medium">Match score</span>
             </div>
             <div className="p-3.5 rounded-xl bg-white/10 backdrop-blur-xs border border-white/10 col-span-2 sm:col-span-1">
@@ -262,13 +336,23 @@ export const TraineeMentorsPage: React.FC<TraineeMentorsPageProps> = ({
                     </p>
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={() => setSelectedRecommendation(rec)}
-                    className="w-full py-2 px-3 rounded-lg border border-blue-200 bg-white hover:bg-blue-50 text-blue-700 text-xs font-semibold transition-colors cursor-pointer"
-                  >
-                    Why recommended
-                  </button>
+                  <div className="flex items-center gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => setSelectedRecommendation(rec)}
+                      className="flex-1 py-2 px-3 rounded-lg border border-blue-200 bg-white hover:bg-blue-50 text-blue-700 text-xs font-semibold transition-colors cursor-pointer"
+                    >
+                      Why recommended
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!rec.capacity?.canAcceptTrainee}
+                      onClick={() => handleOpenRecommendationBooking(rec)}
+                      className="flex-1 py-2 px-3 rounded-lg bg-[#1f5eff] hover:bg-blue-600 disabled:bg-slate-300 text-white text-xs font-semibold transition-colors cursor-pointer"
+                    >
+                      {rec.alreadyAssigned ? 'Book Follow-up' : 'Book Session'}
+                    </button>
+                  </div>
                 </div>
               ))}
             </div>
@@ -434,8 +518,8 @@ export const TraineeMentorsPage: React.FC<TraineeMentorsPageProps> = ({
               <tr className="text-[#5b6478] border-b border-slate-100 font-medium text-xs">
                 <th className="pb-3.5 font-medium">Mentor</th>
                 <th className="pb-3.5 font-medium">Topic / Competency</th>
-                <th className="pb-3.5 font-medium">Scheduled Time</th>
-                <th className="pb-3.5 font-medium">Meeting Link</th>
+                <th className="pb-3.5 font-medium">Requested At</th>
+                <th className="pb-3.5 font-medium">Coordination</th>
                 <th className="pb-3.5 font-medium text-right">Status</th>
               </tr>
             </thead>
@@ -458,19 +542,11 @@ export const TraineeMentorsPage: React.FC<TraineeMentorsPageProps> = ({
                   </td>
                   <td className="py-4 px-4 text-xs">
                     {sr.status === 'Completed' ? (
-                      <span className="text-slate-400">Archived</span>
+                      <span className="text-slate-400">Session completed</span>
+                    ) : sr.status === 'Approved' ? (
+                      <span className="text-emerald-700 font-semibold">Confirmed with {sr.mentorName}</span>
                     ) : (
-                      <a
-                        href="#join-room"
-                        onClick={(e) => {
-                          e.preventDefault();
-                          showToast(`Launching secure IMD video room with ${sr.mentorName}...`);
-                        }}
-                        className="text-[#1f5eff] hover:underline font-semibold flex items-center gap-1"
-                      >
-                        <Video className="w-3.5 h-3.5" />
-                        <span>Join Video Room</span>
-                      </a>
+                      <span className="text-slate-500">Pending mentor confirmation</span>
                     )}
                   </td>
                   <td className="py-4 pl-4 text-right">
@@ -561,8 +637,8 @@ export const TraineeMentorsPage: React.FC<TraineeMentorsPageProps> = ({
                     onChange={(e) => setSessionType(e.target.value as 'video' | 'chat')}
                     className="w-full p-2.5 rounded-xl border border-slate-200 text-xs text-[#1c2333] focus:outline-hidden"
                   >
-                    <option value="video">Secure Video Call (IMD Room)</option>
-                    <option value="chat">Real-Time Chat & Code Review</option>
+                    <option value="video">Live Video Consultation</option>
+                    <option value="chat">Guided Review & Discussion</option>
                   </select>
                 </div>
               </div>
@@ -699,9 +775,10 @@ export const TraineeMentorsPage: React.FC<TraineeMentorsPageProps> = ({
 
             <div className="mt-4 space-y-4 text-xs">
               <div>
-                <h4 className="font-bold text-[#1c2333] mb-1">Academic & Operational Background</h4>
+                <h4 className="font-bold text-[#1c2333] mb-1">Specialization & Division</h4>
                 <p className="text-[#5b6478] leading-relaxed">
-                  Lead investigator and operational trainer for IMD's severe weather advisory operations. Specializes in {mentorDetailModal.specialization} with numerous operational forecasting handbooks published for Indian coastlines.
+                  Active trainer & mentor specializing in {mentorDetailModal.specialization}
+                  {mentorDetailModal.division ? ` (${mentorDetailModal.division})` : ''}.
                 </p>
               </div>
 

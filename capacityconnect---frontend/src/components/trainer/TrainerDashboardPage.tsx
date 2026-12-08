@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import { useTrainerData } from '../../context/TrainerDataContext';
 import { competencyApi, TrainerCompetencyOverview } from '../../services/competencyApi';
+import { analyticsApi, TrainerDashboardAnalytics } from '../../services/analyticsApi';
 import { TrainerTab } from '../../types';
 import { DashboardAnnouncementCard } from '../common/DashboardAnnouncementCard';
 import { DashboardSkeleton } from '../common/Skeleton';
@@ -102,17 +103,36 @@ export const TrainerDashboardPage: React.FC<TrainerDashboardPageProps> = ({
 }) => {
   const { trainees, courses, assessments, setSelectedTraineeId, sendReminder, setIsChatbotOpen, notifications, monthlyTrends, dashboardMetrics, isLoading } = useTrainerData();
   const [mentorshipOverview, setMentorshipOverview] = useState<TrainerCompetencyOverview | null>(null);
+  const [trainerAnalytics, setTrainerAnalytics] = useState<TrainerDashboardAnalytics | null>(null);
 
   useEffect(() => {
     let active = true;
-    competencyApi
-      .getTrainerOverview()
-      .then((data) => {
-        if (active) setMentorshipOverview(data);
-      })
-      .catch(() => {});
+    const loadWidgets = () => {
+      competencyApi
+        .getTrainerOverview()
+        .then((data) => {
+          if (active) setMentorshipOverview(data);
+        })
+        .catch(() => {});
+      analyticsApi
+        .getTrainerDashboard()
+        .then((data) => {
+          if (active) setTrainerAnalytics(data);
+        })
+        .catch(() => {});
+    };
+    loadWidgets();
+    const onRealtimeRefresh = () => {
+      if (active) loadWidgets();
+    };
+    window.addEventListener('cc_analytics_updated', onRealtimeRefresh);
+    window.addEventListener('cc_competency_updated', onRealtimeRefresh);
+    window.addEventListener('cc_trainer_assigned', onRealtimeRefresh);
     return () => {
       active = false;
+      window.removeEventListener('cc_analytics_updated', onRealtimeRefresh);
+      window.removeEventListener('cc_competency_updated', onRealtimeRefresh);
+      window.removeEventListener('cc_trainer_assigned', onRealtimeRefresh);
     };
   }, []);
   const adminAnnouncements: any[] = [];
@@ -138,21 +158,39 @@ export const TrainerDashboardPage: React.FC<TrainerDashboardPageProps> = ({
     return <DashboardSkeleton />;
   }
 
-  // Dynamic calculations from live database application store
-  const totalEnrollments = dashboardMetrics?.totalEnrolled ?? courses.reduce((sum, c) => sum + (c.enrolled || 0), 0);
-  const activeCoursesCount = dashboardMetrics?.totalCourses ?? courses.filter((c) => c.status === 'Active').length;
-  const avgCompletionRate = dashboardMetrics?.avgCompletion ?? (courses.length > 0
-    ? Math.round(courses.reduce((sum, c) => sum + (c.completionRate || 0), 0) / courses.length)
-    : 0);
+  // Dynamic calculations strictly from analytics-engine (no hardcoded 70 / 5.0 fallbacks)
+  const totalEnrollments =
+    trainerAnalytics?.totalEnrolled ??
+    dashboardMetrics?.totalEnrolled ??
+    courses.reduce((sum, c) => sum + (c.enrolled || 0), 0);
+  const activeCoursesCount =
+    trainerAnalytics?.activeCoursesCount ??
+    dashboardMetrics?.totalCourses ??
+    courses.filter((c) => c.status === 'Active').length;
+  const avgCompletionRate =
+    trainerAnalytics?.avgCompletion ??
+    dashboardMetrics?.avgCompletion ??
+    (courses.length > 0
+      ? Math.round(courses.reduce((sum, c) => sum + (c.completionRate || 0), 0) / courses.length)
+      : null);
 
-  // Live score and rating from actual assessments & course reviews
-  const avgAssessmentScore = assessments.length > 0
-    ? Math.round(assessments.reduce((sum, a) => sum + (a.avgScore || 70), 0) / assessments.length)
-    : 0;
-  const avgCourseRating = courses.length > 0
-    ? (courses.reduce((sum, c) => sum + (c.rating || 5.0), 0) / courses.length).toFixed(1)
-    : '0.0';
-  const totalTraineeReviews = courses.reduce((sum, c) => sum + (c.enrolled || 0), 0);
+  const measuredAssessments = assessments.filter((a) => typeof a.avgScore === 'number' && Number.isFinite(a.avgScore));
+  const avgAssessmentScore =
+    trainerAnalytics?.avgAssessmentScore ??
+    (measuredAssessments.length > 0
+      ? Math.round(measuredAssessments.reduce((sum, a) => sum + (a.avgScore as number), 0) / measuredAssessments.length)
+      : null);
+
+  const ratedCourses = courses.filter((c) => typeof c.rating === 'number' && c.rating > 0);
+  const avgCourseRatingNum =
+    trainerAnalytics?.avgCourseRating ??
+    (ratedCourses.length > 0
+      ? Number((ratedCourses.reduce((sum, c) => sum + (c.rating as number), 0) / ratedCourses.length).toFixed(1))
+      : null);
+  const avgCourseRating = avgCourseRatingNum !== null ? avgCourseRatingNum.toFixed(1) : null;
+  const totalTraineeReviews =
+    trainerAnalytics?.feedbackCount ??
+    courses.reduce((sum, c) => sum + (c.enrolled || 0), 0);
 
   // Map shared admin announcements from DB
   const activeAnnouncementsList = adminAnnouncements.length > 0
@@ -246,7 +284,7 @@ export const TrainerDashboardPage: React.FC<TrainerDashboardPageProps> = ({
                 {totalEnrollments.toLocaleString()}
               </span>
               <span className="text-xs font-semibold text-emerald-600 flex items-center gap-0.5">
-                +12% <span className="font-normal text-slate-400">mo/mo</span>
+                {trainerAnalytics?.enrollmentTrend.label || 'Active enrollments'}
               </span>
             </div>
             <p className="text-[11px] text-slate-400 mt-1">Across {activeCoursesCount} active training curriculums</p>
@@ -261,13 +299,15 @@ export const TrainerDashboardPage: React.FC<TrainerDashboardPageProps> = ({
               </div>
             </div>
             <div className="mt-3 flex items-baseline gap-2">
-              <span className="text-2xl sm:text-3xl font-bold text-slate-900 tabular-nums">{avgCompletionRate}%</span>
+              <span className="text-2xl sm:text-3xl font-bold text-slate-900 tabular-nums">
+                {avgCompletionRate !== null ? `${avgCompletionRate}%` : '—'}
+              </span>
               <span className="text-xs font-semibold text-emerald-600 flex items-center gap-0.5">
-                +4.1% <span className="font-normal text-slate-400">vs target</span>
+                {trainerAnalytics?.completionTrend.label || (avgCompletionRate === null ? 'No enrollments yet' : 'Across courses')}
               </span>
             </div>
             <div className="w-full bg-slate-100 h-1.5 rounded-full mt-2 overflow-hidden">
-              <div className="bg-emerald-500 h-full rounded-full" style={{ width: `${avgCompletionRate}%` }} />
+              <div className="bg-emerald-500 h-full rounded-full" style={{ width: `${avgCompletionRate ?? 0}%` }} />
             </div>
           </div>
 
@@ -281,10 +321,10 @@ export const TrainerDashboardPage: React.FC<TrainerDashboardPageProps> = ({
             </div>
             <div className="mt-3 flex items-baseline gap-2">
               <span className="text-2xl sm:text-3xl font-bold text-slate-900 tabular-nums">
-                {avgAssessmentScore}%
+                {avgAssessmentScore !== null ? `${avgAssessmentScore}%` : '—'}
               </span>
               <span className="text-xs font-semibold text-emerald-600 flex items-center gap-0.5">
-                {avgAssessmentScore >= 60 ? 'Passing' : 'Needs attention'}
+                {avgAssessmentScore === null ? 'No attempts yet' : avgAssessmentScore >= 60 ? 'Passing' : 'Needs attention'}
               </span>
             </div>
             <p className="text-[11px] text-slate-400 mt-1">Passing standard benchmark: 60%</p>
@@ -300,15 +340,15 @@ export const TrainerDashboardPage: React.FC<TrainerDashboardPageProps> = ({
             </div>
             <div className="mt-3 flex items-baseline gap-2">
               <span className="text-2xl sm:text-3xl font-bold text-slate-900 tabular-nums">
-                {avgCourseRating}
+                {avgCourseRating ?? '—'}
               </span>
-              <span className="text-xs text-slate-500">/ 5.0</span>
+              {avgCourseRating !== null && <span className="text-xs text-slate-500">/ 5.0</span>}
               <span className="text-[11px] font-semibold text-emerald-600 ml-auto">
-                {Number(avgCourseRating) >= 4 ? 'Positive' : 'Pending evaluations'}
+                {avgCourseRating === null ? 'No ratings yet' : Number(avgCourseRating) >= 4 ? 'Positive' : 'Mixed feedback'}
               </span>
             </div>
             <p className="text-[11px] text-slate-400 mt-1">
-              Based on {totalTraineeReviews} active trainee evaluations
+              Based on {totalTraineeReviews} trainee feedback {totalTraineeReviews === 1 ? 'response' : 'responses'}
             </p>
           </div>
         </div>

@@ -15,6 +15,7 @@ import { EventsService } from '../events/events.service';
 import { EmailService } from '../email/email.service';
 import { RedisService } from '../redis/redis.service';
 import { TrainerCompetencyService } from '../competency/trainer-competency.service';
+import { AnalyticsEngineService } from '../analytics-engine/analytics-engine.service';
 import {
   AssessmentStatus,
   AssessmentType,
@@ -41,6 +42,7 @@ export class TrainerService {
     private readonly events: EventsService,
     @Optional() private readonly emailService?: EmailService,
     @Optional() private readonly trainerCompetency?: TrainerCompetencyService,
+    @Optional() private readonly analyticsEngine?: AnalyticsEngineService,
   ) {}
 
   // Resolve trainer's courses or all courses if trainer has no specific courses yet
@@ -61,6 +63,9 @@ export class TrainerService {
 
   // 1. Dashboard Metrics & Monthly Trends
   async getDashboardMetrics(trainerId: string) {
+    if (this.analyticsEngine) {
+      return this.analyticsEngine.getTrainerDashboard(trainerId);
+    }
     const courseIds = await this.getTrainerCourseIds(trainerId);
 
     const [totalCourses, enrollments, assessments, traineesGroup] = await Promise.all([
@@ -120,8 +125,8 @@ export class TrainerService {
 
       monthlyTrends.push({
         month: mLabel,
-        enrolled: mEnrolled > 0 ? mEnrolled : Math.max(12, Math.floor((totalEnrolled * (6 - i)) / 10)),
-        completed: mCompleted > 0 ? mCompleted : Math.max(4, Math.floor((completedCount * (6 - i)) / 10)),
+        enrolled: mEnrolled,
+        completed: mCompleted,
       });
     }
 

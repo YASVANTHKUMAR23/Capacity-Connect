@@ -10,7 +10,10 @@ if ANALYSIS_DIR not in sys.path:
 from trainer.information_analyzer import analyze_trainer_information
 from feedback.feedback_analyzer import analyze_trainer_feedback
 from trainee.competency_analyzer import analyze_trainee_competency
-from matching.trainee_trainer_matching import recommend_trainers_for_trainee
+from matching.trainee_trainer_matching import (
+    recommend_trainers_for_trainee,
+    score_compatibility_pair,
+)
 
 
 TASKS = {
@@ -18,6 +21,7 @@ TASKS = {
     "trainer_feedback": analyze_trainer_feedback,
     "trainee_competency": analyze_trainee_competency,
     "match_trainee": recommend_trainers_for_trainee,
+    "score_compatibility": score_compatibility_pair,
 }
 
 

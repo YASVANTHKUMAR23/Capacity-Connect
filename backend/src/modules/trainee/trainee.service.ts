@@ -18,6 +18,7 @@ import { join } from 'path';
 import { PrismaService } from '../../database/prisma.service';
 import { R2StorageService } from '../../storage/r2-storage.service';
 import { RedisService } from '../redis/redis.service';
+import { EventsService } from '../events/events.service';
 import { TraineeCompetencyService } from '../competency/trainee-competency.service';
 import { TrainerCompetencyService } from '../competency/trainer-competency.service';
 import { SubmitAssessmentDto } from './dto/trainee-assessment.dto';
@@ -46,6 +47,7 @@ export class TraineeService {
     private readonly redis: RedisService,
     @Optional() private readonly traineeCompetency?: TraineeCompetencyService,
     @Optional() private readonly trainerCompetency?: TrainerCompetencyService,
+    @Optional() private readonly events?: EventsService,
   ) {}
 
   private isPrismaUniqueViolation(error: unknown): boolean {
@@ -847,8 +849,13 @@ export class TraineeService {
       const monthAttempts = attempts.filter((row) => row.submittedAt >= month && row.submittedAt < nextMonth);
       const scoreNum = monthAttempts.length
         ? Math.round(monthAttempts.reduce((sum, row) => sum + row.percentage, 0) / monthAttempts.length)
-        : 0;
-      return { m: month.toLocaleString('en', { month: 'short' }), mod: lessonCount, score: `${scoreNum}%`, scoreNum };
+        : null;
+      return {
+        m: month.toLocaleString('en', { month: 'short' }),
+        mod: lessonCount,
+        score: scoreNum !== null ? `${scoreNum}%` : null,
+        scoreNum,
+      };
     });
     const weekdays = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
     const weeklyEngagement = Array.from({ length: 7 }, (_, index) => {
@@ -873,6 +880,12 @@ export class TraineeService {
     await this.prisma.studyActivity.create({
       data: { userId, day: input.day?.trim() || '', hours: input.hours, topic: input.topic.trim() },
     });
+    this.events?.emit({
+      type: 'learning-activity.updated',
+      entityId: userId,
+      targetUserIds: [userId],
+      targetRoles: ['ADMIN', 'TRAINER', 'TRAINEE'],
+    });
     return this.getStudyActivity(userId);
   }
 
@@ -894,6 +907,7 @@ export class TraineeService {
     });
     return mentors.map((mentor) => ({
       id: mentor.id,
+      trainerId: mentor.user.id,
       name: mentor.user.fullName,
       specialization: mentor.specialty,
       domain: mentor.organization,
@@ -923,13 +937,70 @@ export class TraineeService {
   }
 
   async requestMentorSession(userId: string, input: { mentorId: string; topic: string; notes?: string }) {
-    if (!input.mentorId || !input.topic?.trim()) throw new BadRequestException('Select a mentor and enter a session topic.');
-    const mentor = await this.prisma.mentorProfile.findFirst({ where: { id: input.mentorId, isAvailable: true } });
-    if (!mentor) throw new NotFoundException('Mentor is unavailable.');
+    if (!input.mentorId || !input.topic?.trim()) {
+      throw new BadRequestException('Select a mentor and enter a session topic.');
+    }
+
+    let mentor = await this.prisma.mentorProfile.findFirst({
+      where: {
+        OR: [{ id: input.mentorId }, { userId: input.mentorId }],
+        user: { accountStatus: 'ACTIVE' },
+      },
+      include: { user: { select: { id: true, fullName: true, role: true, accountStatus: true } } },
+    });
+
+    if (mentor && !mentor.isAvailable) {
+      throw new NotFoundException('Mentor is currently unavailable.');
+    }
+
+    if (!mentor) {
+      // Allow booking directly with an eligible active trainer ID from competency recommendations
+      const trainerUser = await this.prisma.user.findUnique({
+        where: { id: input.mentorId },
+        include: { trainerProfile: true },
+      });
+      if (!trainerUser || trainerUser.role !== 'TRAINER' || trainerUser.accountStatus !== 'ACTIVE') {
+        throw new NotFoundException('Mentor is unavailable.');
+      }
+
+      const upserted = await this.prisma.mentorProfile.upsert({
+        where: { userId: trainerUser.id },
+        update: {},
+        create: {
+          userId: trainerUser.id,
+          title: trainerUser.trainerProfile?.roleTitle || 'Meteorologist & Mentor',
+          specialty:
+            trainerUser.trainerProfile?.specialization ||
+            (Array.isArray(trainerUser.trainerProfile?.subjectExpertise) &&
+            trainerUser.trainerProfile.subjectExpertise.length > 0
+              ? trainerUser.trainerProfile.subjectExpertise[0]
+              : 'Operational Meteorology'),
+          organization:
+            trainerUser.trainerProfile?.organization ||
+            trainerUser.organization ||
+            'India Meteorological Department',
+          isAvailable: true,
+        },
+        include: { user: { select: { id: true, fullName: true, role: true, accountStatus: true } } },
+      });
+      if (!upserted.isAvailable) {
+        throw new NotFoundException('Mentor is currently unavailable.');
+      }
+      mentor = upserted;
+    }
+
     const request = await this.prisma.mentorRequest.create({
       data: { traineeId: userId, mentorId: mentor.id, topic: input.topic.trim(), notes: input.notes?.trim() || null },
-      include: { mentor: { include: { user: { select: { fullName: true } } } } },
+      include: { mentor: { include: { user: { select: { fullName: true, id: true } } } } },
     });
+
+    this.events?.emit({
+      type: 'mentorRequest.updated',
+      entityId: request.id,
+      targetUserIds: [userId, request.mentor.user.id],
+      targetRoles: ['ADMIN', 'TRAINER', 'TRAINEE'],
+    });
+
     return {
       id: request.id,
       mentorName: request.mentor.user.fullName,

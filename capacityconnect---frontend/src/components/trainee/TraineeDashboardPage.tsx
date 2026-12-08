@@ -3,6 +3,7 @@ import React, { useState, useEffect } from 'react';
 import { TraineeTab } from '../../types';
 import { useTraineeData } from '../../context/TraineeDataContext';
 import { useAdminData } from '../../context/AdminDataContext';
+import { analyticsApi, TraineeDashboardAnalytics } from '../../services/analyticsApi';
 import {
   BookOpen,
   FileCheck,
@@ -36,27 +37,59 @@ export const TraineeDashboardPage: React.FC<TraineeDashboardPageProps> = ({
   const { t } = useTranslation();
   const { courses, assessments, earnedCertificates, monthlyProgress, weeklyEngagement, mentors, competencies, setSelectedCourseId, profile, isLoading } = useTraineeData();
   const { announcements } = useAdminData();
+  const [traineeAnalytics, setTraineeAnalytics] = useState<TraineeDashboardAnalytics | null>(null);
   const [announcementModalOpen, setAnnouncementModalOpen] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    const loadAnalytics = () => {
+      analyticsApi
+        .getTraineeDashboard()
+        .then((res) => {
+          if (active) setTraineeAnalytics(res);
+        })
+        .catch(() => {});
+    };
+    loadAnalytics();
+    const onRealtime = () => {
+      if (active) loadAnalytics();
+    };
+    window.addEventListener('cc_analytics_updated', onRealtime);
+    window.addEventListener('cc_competency_updated', onRealtime);
+    window.addEventListener('cc_trainer_assigned', onRealtime);
+    return () => {
+      active = false;
+      window.removeEventListener('cc_analytics_updated', onRealtime);
+      window.removeEventListener('cc_competency_updated', onRealtime);
+      window.removeEventListener('cc_trainer_assigned', onRealtime);
+    };
+  }, []);
   const [hoveredProgressMonth, setHoveredProgressMonth] = useState<number | null>(null);
   const [hoveredStudyDay, setHoveredStudyDay] = useState<number | null>(null);
   const currentYear = new Date().getFullYear();
   const [announcementIndex, setAnnouncementIndex] = useState(0);
 
-  // Dynamic calculations from live application store
+  // Dynamic calculations strictly from analytics-engine & live stores
   const inProgressCourses = courses.filter((c) => c.status === 'Enrolled' || c.status === 'Completed');
-  const overallCompletion = inProgressCourses.length > 0
-    ? Math.round(inProgressCourses.reduce((sum, c) => sum + (c.progress || 0), 0) / inProgressCourses.length)
-    : 0;
+  const overallCompletion =
+    traineeAnalytics?.overallCompletion ??
+    (inProgressCourses.length > 0
+      ? Math.round(inProgressCourses.reduce((sum, c) => sum + (c.progress || 0), 0) / inProgressCourses.length)
+      : null);
 
   const completedAssessments = assessments.filter((a) => a.score !== undefined);
-  const overallAvgScore = completedAssessments.length > 0
-    ? Math.round(completedAssessments.reduce((sum, a) => sum + (a.score || 0), 0) / completedAssessments.length)
-    : 0;
+  const overallAvgScore =
+    traineeAnalytics?.overallAvgScore ??
+    (completedAssessments.length > 0
+      ? Math.round(completedAssessments.reduce((sum, a) => sum + (a.score || 0), 0) / completedAssessments.length)
+      : null);
 
-  const activeCourseCount = courses.filter((c) => c.status === 'Enrolled').length;
-  const dueAssessmentsCount = assessments.filter((a) => a.status === 'Live' || a.status === 'Upcoming').length;
-  const certificatesCount = earnedCertificates.length;
-  const competencyAverage = competencies.length ? Math.round(competencies.reduce((sum, item) => sum + item.currentScore, 0) / competencies.length) : null;
+  const activeCourseCount = traineeAnalytics?.activeCourseCount ?? courses.filter((c) => c.status === 'Enrolled').length;
+  const dueAssessmentsCount = traineeAnalytics?.dueAssessmentsCount ?? assessments.filter((a) => a.status === 'Live' || a.status === 'Upcoming').length;
+  const certificatesCount = traineeAnalytics?.certificatesCount ?? earnedCertificates.length;
+  const competencyAverage =
+    traineeAnalytics?.competencyAverage ??
+    (competencies.length ? Math.round(competencies.reduce((sum, item) => sum + item.currentScore, 0) / competencies.length) : null);
 
   // Shared announcement loop
   const activeAnnouncements = announcements.length > 0 ? announcements : [];
@@ -119,14 +152,14 @@ export const TraineeDashboardPage: React.FC<TraineeDashboardPageProps> = ({
             </div>
             <div>
               <span className="text-xl sm:text-2xl font-bold text-[#1c2333] block">
-                {overallCompletion}%
+                {overallCompletion !== null ? `${overallCompletion}%` : '—'}
               </span>
               <span className="text-[11px] font-semibold text-[#15803d] mt-1 flex items-center gap-1">
-                <span>↗ 4.1% vs last 30 days</span>
+                <span>{traineeAnalytics?.completionTrend.label || (overallCompletion === null ? 'No enrollments yet' : 'In progress')}</span>
               </span>
             </div>
             <div className="w-full bg-slate-100 h-1.5 rounded-full mt-2 overflow-hidden">
-              <div className="bg-blue-600 h-full rounded-full" style={{ width: `${overallCompletion}%` }} />
+              <div className="bg-blue-600 h-full rounded-full" style={{ width: `${overallCompletion ?? 0}%` }} />
             </div>
           </div>
 
@@ -140,10 +173,10 @@ export const TraineeDashboardPage: React.FC<TraineeDashboardPageProps> = ({
             </div>
             <div>
               <span className="text-xl sm:text-2xl font-bold text-[#1c2333] block">
-                {overallAvgScore}%
+                {overallAvgScore !== null ? `${overallAvgScore}%` : '—'}
               </span>
               <span className="text-[11px] font-semibold text-[#15803d] mt-1 flex items-center gap-1">
-                <span>↗ 2.8% vs last 30 days</span>
+                <span>{traineeAnalytics?.scoreTrend.label || (overallAvgScore === null ? 'No attempts recorded' : 'Assessment average')}</span>
               </span>
             </div>
             <p className="text-[11px] text-slate-400 mt-1">{t('trainee.passingBenchmark')}</p>
@@ -181,10 +214,10 @@ export const TraineeDashboardPage: React.FC<TraineeDashboardPageProps> = ({
             </div>
             <div>
               <span className="text-xl sm:text-2xl font-bold text-[#1c2333] block">
-                9 days
+                {traineeAnalytics ? `${traineeAnalytics.studyStreakDays} days` : '—'}
               </span>
               <span className="text-[11px] font-semibold text-[#15803d] mt-1 flex items-center gap-1">
-                <span>↗ 3 days</span>
+                <span>{traineeAnalytics ? `${traineeAnalytics.studyHoursThisWeek} hrs this week` : 'No study logs yet'}</span>
               </span>
             </div>
             <p className="text-[11px] text-slate-400 mt-1">{t('trainee.activeWeeklyStreak')}</p>
@@ -221,7 +254,13 @@ export const TraineeDashboardPage: React.FC<TraineeDashboardPageProps> = ({
             <span className="text-2xl sm:text-3xl font-bold text-[#1c2333] mt-1 block">
               {dueAssessmentsCount}
             </span>
-            <span className="text-xs text-[#5b6478] mt-0.5 block">next: 24 Oct</span>
+            <span className="text-xs text-[#5b6478] mt-0.5 block">
+              {traineeAnalytics?.nextAssessmentDeadline
+                ? `next: ${new Date(traineeAnalytics.nextAssessmentDeadline).toLocaleDateString('en-GB', { day: '2-digit', month: 'short' })}`
+                : dueAssessmentsCount > 0
+                  ? 'Ready to attempt'
+                  : 'None scheduled'}
+            </span>
           </div>
           <div className="w-12 h-12 rounded-xl bg-[#fff1e0] flex items-center justify-center text-[#b45309] group-hover:scale-105 transition-transform">
             <FileCheck className="w-6 h-6" />
@@ -285,7 +324,7 @@ export const TraineeDashboardPage: React.FC<TraineeDashboardPageProps> = ({
                     </p>
                   </div>
                   <span className="text-[11px] font-semibold text-[#15803d] bg-[#e7f7ee] px-2.5 py-1 rounded-full border border-[#15803d]/20">
-                    ↗ +38% velocity
+                    {traineeAnalytics?.learningVelocityTrend.label || 'Module mastery'}
                   </span>
                 </div>
 
@@ -299,7 +338,7 @@ export const TraineeDashboardPage: React.FC<TraineeDashboardPageProps> = ({
                       {monthlyProgress[hoveredProgressMonth].mod} Modules Cleared
                     </span>
                     <span className="text-emerald-700 font-semibold bg-emerald-100/80 px-2 py-0.5 rounded text-[10.5px]">
-                      Avg Score: {monthlyProgress[hoveredProgressMonth].score}
+                      Avg Score: {monthlyProgress[hoveredProgressMonth].score ?? 'No attempts'}
                     </span>
                   </div>
                 )}

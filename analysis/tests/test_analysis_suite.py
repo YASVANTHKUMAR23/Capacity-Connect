@@ -13,7 +13,10 @@ from feedback.feedback_analyzer import analyze_trainer_feedback
 from trainee.competency_analyzer import analyze_trainee_competency
 from matching.trainer_suitability import calculate_trainer_suitability
 from matching.capacity_manager import evaluate_trainer_capacity
-from matching.trainee_trainer_matching import recommend_trainers_for_trainee
+from matching.trainee_trainer_matching import (
+    recommend_trainers_for_trainee,
+    score_compatibility_pair,
+)
 
 
 class TestDualCompetencyEngine(unittest.TestCase):
@@ -277,6 +280,55 @@ class TestDualCompetencyEngine(unittest.TestCase):
         out = json.loads(proc.stdout)
         self.assertEqual(out["trainerId"], "tr-cli")
         self.assertTrue(out["subjects"][0]["suitableToTeach"])
+
+    def test_canonical_compatibility_parity_with_pair_scorer(self):
+        rec_payload = {
+            "traineeId": "te-canonical",
+            "traineeCompetencies": [
+                {
+                    "subject": "Radar Meteorology",
+                    "category": "Radar",
+                    "competencyScore": 55.0,
+                    "proficiencyStatus": "MINOR_GAP",
+                }
+            ],
+            "trainers": [
+                {
+                    "trainerId": "tr-1",
+                    "name": "Dr. Rao",
+                    "designation": "Scientist",
+                    "organization": "IMD",
+                    "subjectExpertise": ["Radar Meteorology"],
+                    "subjectAnalyses": [
+                        {"subject": "Radar Meteorology", "category": "Radar", "informationScore": 90, "suitableToTeach": True},
+                    ],
+                    "subjectFeedbackAnalyses": [
+                        {"subject": "Radar Meteorology", "feedbackScore": 80, "dataSufficiency": "SUFFICIENT"},
+                    ],
+                    "activeTraineeCount": 19,
+                }
+            ],
+        }
+        rec_res = recommend_trainers_for_trainee(rec_payload)
+        self.assertEqual(len(rec_res["recommendations"]), 1)
+        expected_compat = rec_res["recommendations"][0]["compatibilityScore"]
+
+        pair_res = score_compatibility_pair({
+            "subject": "Radar Meteorology",
+            "category": "Radar",
+            "subjectExpertise": ["Radar Meteorology"],
+            "trainerInformationScore": 90,
+            "trainerFeedbackScore": 80,
+            "activeTraineeCount": 19,
+            "traineeCompetency": {
+                "competencyScore": 55.0,
+                "proficiencyStatus": "MINOR_GAP",
+            },
+        })
+        self.assertEqual(pair_res["compatibilityScore"], expected_compat)
+        self.assertGreaterEqual(pair_res["compatibilityScore"], 0)
+        self.assertLessEqual(pair_res["compatibilityScore"], 100)
+        self.assertIn("0 of 20 seats remaining", pair_res["matchingExplanation"])
 
 
 if __name__ == "__main__":

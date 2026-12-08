@@ -30,7 +30,12 @@ export type DomainEventType =
   | 'digilocker.connected'
   | 'digilocker.disconnected'
   | 'digilocker.verified'
-  | 'digilocker.revoked';
+  | 'digilocker.revoked'
+  | 'profile.updated'
+  | 'competency.updated'
+  | 'trainer.assigned'
+  | 'trainer.reassigned'
+  | 'learning-activity.updated';
 
 export interface DomainEventPayload {
   type: DomainEventType;
@@ -38,6 +43,7 @@ export interface DomainEventPayload {
   courseId?: string;
   targetRoles?: string[];
   targetUserIds?: string[];
+  meta?: Record<string, any>;
   timestamp: string;
 }
 

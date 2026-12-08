@@ -68,6 +68,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
     divisions,
     addDivision,
     competencyGauge,
+    dashboardMetrics,
     isLoading,
   } = useAdminData();
   const [enrollmentTimeframe, setEnrollmentTimeframe] = useState('This year');
@@ -125,9 +126,13 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
     max: 100,
     color: c.ring.color,
   }));
-  const avgCapacity = Math.round(
-    (competencyGauge.slice(0, 5).reduce((acc, c) => acc + c.level, 0) / (Math.min(competencyGauge.length, 5) || 1))
-  );
+  const avgCapacity: number | null =
+    competencyGauge.length > 0
+      ? Math.round(
+          competencyGauge.slice(0, 5).reduce((acc, c) => acc + c.level, 0) /
+            Math.min(competencyGauge.length, 5),
+        )
+      : null;
 
   // Dynamic Placement Function for Bubble Circles
   // Strictly respects CSS rules from metadata for the initial 4 bubbles:
@@ -373,8 +378,8 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
             {/* 1. Course Management */}
             {(() => {
               const activeCount = courses.filter((c) => c.status === 'Active').length;
-              const totalCount = courses.length || 1;
-              const pct = Math.round((activeCount / totalCount) * 100);
+              const totalCount = courses.length;
+              const pct = totalCount > 0 ? Math.round((activeCount / totalCount) * 100) : 0;
               return (
                 <div className="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200/90 shadow-2xs flex flex-col justify-between">
                   <div className="flex items-center justify-between mb-2">
@@ -489,7 +494,10 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
         const activeTraineesCount = trainees.filter((t) => t.status === 'Active').length;
         const totalEnrollments = monthlyEnrollments.reduce((sum, m) => sum + m.enrolled, 0);
         const totalCompleted = monthlyEnrollments.reduce((sum, m) => sum + m.completed, 0);
-        const certifiedRate = totalEnrollments > 0 ? ((totalCompleted / totalEnrollments) * 100).toFixed(1) : '84.6';
+        const verifiedCount = (dashboardMetrics as any)?.verifiedOfficers ?? 0;
+        const verifiedRate = (dashboardMetrics as any)?.verifiedOfficersRate;
+        const activeCourseCount = courses.filter((c) => c.status === 'Active').length;
+        const activeCoursePct = courses.length > 0 ? Math.round((activeCourseCount / courses.length) * 100) : null;
         const divisionsCount = divisions.length;
 
         return (
@@ -508,7 +516,9 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                 </div>
               </div>
               <div className="flex items-center gap-1.5 text-xs">
-                <span className="text-emerald-600 font-medium">↗ 100% verified</span>
+                <span className="text-emerald-600 font-medium">
+                  {verifiedRate != null ? `${verifiedRate}% DigiLocker` : `${verifiedCount} verified`}
+                </span>
                 <span className="text-slate-400 font-normal">across {divisionsCount} IMD Divisions</span>
               </div>
             </div>
@@ -523,12 +533,14 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
               </div>
               <div className="my-1.5 sm:my-2">
                 <div className="text-2xl sm:text-[32px] lg:text-[36px] font-semibold text-slate-900 tracking-tight leading-none">
-                  {avgCapacity}%
+                  {avgCapacity !== null ? `${avgCapacity}%` : '—'}
                 </div>
               </div>
               <div className="flex items-center gap-1.5 text-xs">
-                <span className="text-emerald-600 font-medium">↗ Live DB</span>
-                <span className="text-slate-400 font-normal">evaluated across {competencyGauge.length} core domains</span>
+                <span className="text-emerald-600 font-medium">{avgCapacity !== null ? 'Live DB' : 'Pending'}</span>
+                <span className="text-slate-400 font-normal">
+                  {competencyGauge.length > 0 ? `evaluated across ${competencyGauge.length} core domains` : 'No competency data recorded'}
+                </span>
               </div>
             </div>
 
@@ -565,8 +577,10 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                 </div>
               </div>
               <div className="flex items-center gap-1.5 text-xs">
-                <span className="text-emerald-600 font-medium">↗ 100% online</span>
-                <span className="text-slate-400 font-normal">guided by {trainers.length} senior trainers</span>
+                <span className="text-emerald-600 font-medium">
+                  {activeCoursePct !== null ? `${activeCoursePct}% active` : 'No courses'}
+                </span>
+                <span className="text-slate-400 font-normal">guided by {trainers.length} trainers</span>
               </div>
             </div>
           </div>

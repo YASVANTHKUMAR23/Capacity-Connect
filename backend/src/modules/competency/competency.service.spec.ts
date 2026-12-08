@@ -606,4 +606,164 @@ describe('Dual Competency Engine & Matching Module', () => {
       expect(Reflect.getMetadata(ROLES_KEY, CompetencyController.prototype.getTrainerAssignedTrainees)).toEqual([Role.TRAINER, Role.ADMIN]);
     });
   });
+
+  describe('Canonical compatibility parity & unified mentor booking', () => {
+    it('uses identical canonical compatibility score across recommendations and allocation (0-100)', async () => {
+      const prisma: any = {
+        user: {
+          findUnique: jest.fn().mockImplementation(async ({ where }: any) => {
+            if (where.id === 'te-canon') {
+              return { id: 'te-canon', role: Role.TRAINEE, accountStatus: 'ACTIVE', fullName: 'Trainee One' };
+            }
+            if (where.id === 'tr-canon') {
+              return {
+                id: 'tr-canon',
+                role: Role.TRAINER,
+                accountStatus: 'ACTIVE',
+                fullName: 'Dr. Canon',
+                trainerProfile: {
+                  userId: 'tr-canon',
+                  roleTitle: 'Senior Scientist',
+                  organization: 'IMD',
+                  subjectExpertise: ['Radar Meteorology'],
+                },
+              };
+            }
+            return null;
+          }),
+          findMany: jest.fn().mockResolvedValue([
+            {
+              id: 'tr-canon',
+              fullName: 'Dr. Canon',
+              skills: [],
+              trainerProfile: {
+                roleTitle: 'Senior Scientist',
+                organization: 'IMD',
+                subjectExpertise: ['Radar Meteorology'],
+                operationalTarget: null,
+              },
+              trainerCompetencyAnalyses: [
+                { subject: 'Radar Meteorology', category: 'Radar', informationScore: 90, suitableToTeach: true },
+              ],
+              trainerFeedbackAnalyses: [
+                { subject: 'Radar Meteorology', feedbackScore: 80, dataSufficiency: 'SUFFICIENT' },
+              ],
+            },
+          ]),
+        },
+        trainerProfile: { upsert: jest.fn().mockResolvedValue({ userId: 'tr-canon' }) },
+        $queryRaw: jest.fn().mockResolvedValue([{ id: 'tp-canon' }]),
+        traineeCompetencyAnalysis: {
+          findMany: jest.fn().mockResolvedValue([
+            {
+              traineeId: 'te-canon',
+              subject: 'Radar Meteorology',
+              category: 'Radar',
+              competencyScore: 55,
+              proficiencyStatus: 'MINOR_GAP',
+            },
+          ]),
+          findUnique: jest.fn().mockResolvedValue({
+            traineeId: 'te-canon',
+            subject: 'Radar Meteorology',
+            category: 'Radar',
+            competencyScore: 55,
+            proficiencyStatus: 'MINOR_GAP',
+          }),
+        },
+        trainerCompetencyAnalysis: {
+          findUnique: jest.fn().mockResolvedValue({
+            trainerId: 'tr-canon',
+            subject: 'Radar Meteorology',
+            category: 'Radar',
+            informationScore: 90,
+            suitableToTeach: true,
+          }),
+        },
+        trainerFeedbackAnalysis: {
+          findUnique: jest.fn().mockResolvedValue({
+            trainerId: 'tr-canon',
+            subject: 'Radar Meteorology',
+            feedbackScore: 80,
+            dataSufficiency: 'SUFFICIENT',
+          }),
+        },
+        trainerTraineeAssignment: {
+          findMany: jest.fn().mockResolvedValue([]),
+          groupBy: jest.fn().mockResolvedValue([]),
+          findFirst: jest.fn().mockResolvedValue(null),
+          updateMany: jest.fn().mockResolvedValue({ count: 0 }),
+          create: jest.fn().mockImplementation(async ({ data }) => ({ id: 'assign-canon', ...data })),
+        },
+        $transaction: jest.fn(async (cb: any) => cb(prisma)),
+      };
+
+      const matching = new MatchingService(
+        prisma,
+        bridge,
+        { safeRecalculateAllForTrainer: jest.fn() } as any,
+        { safeRecalculateForTrainee: jest.fn() } as any,
+      );
+
+      const recResult = await matching.getRecommendationsForTrainee('te-canon');
+      expect(recResult.recommendations).toHaveLength(1);
+      const recommendedScore = recResult.recommendations[0].compatibilityScore;
+      expect(recommendedScore).toBeGreaterThanOrEqual(0);
+      expect(recommendedScore).toBeLessThanOrEqual(100);
+
+      const allocated = await matching.allocateTrainer({
+        traineeId: 'te-canon',
+        trainerId: 'tr-canon',
+        subject: 'Radar Meteorology',
+      });
+      expect(allocated.compatibilityScore).toBe(recommendedScore);
+    });
+
+    it('books mentor session using an active Trainer User.id directly by auto-creating MentorProfile', async () => {
+      const prisma: any = {
+        mentorProfile: {
+          findFirst: jest.fn().mockResolvedValue(null),
+          upsert: jest.fn().mockResolvedValue({
+            id: 'mp-auto-1',
+            userId: 'tr-user-99',
+            isAvailable: true,
+            user: { id: 'tr-user-99', fullName: 'Dr. Auto Mentor', role: Role.TRAINER, accountStatus: 'ACTIVE' },
+          }),
+        },
+        user: {
+          findUnique: jest.fn().mockResolvedValue({
+            id: 'tr-user-99',
+            fullName: 'Dr. Auto Mentor',
+            role: Role.TRAINER,
+            accountStatus: 'ACTIVE',
+            organization: 'IMD Pune',
+            trainerProfile: {
+              roleTitle: 'Lead Meteorologist',
+              specialization: 'Doppler Radar',
+              organization: 'IMD Pune',
+              subjectExpertise: ['Doppler Radar'],
+            },
+          }),
+        },
+        mentorRequest: {
+          create: jest.fn().mockImplementation(async ({ data }) => ({
+            id: 'mr-1',
+            ...data,
+            createdAt: new Date('2026-12-08T10:00:00Z'),
+            mentor: { user: { id: 'tr-user-99', fullName: 'Dr. Auto Mentor' } },
+          })),
+        },
+      };
+
+      const traineeSvc = new TraineeService(prisma, {} as any, {} as any);
+      const booked = await traineeSvc.requestMentorSession('te-1', {
+        mentorId: 'tr-user-99',
+        topic: 'Doppler Radar Doubt Clearing',
+      });
+
+      expect(booked.mentorName).toBe('Dr. Auto Mentor');
+      expect(booked.status).toBe('Pending');
+      expect(prisma.mentorProfile.upsert).toHaveBeenCalled();
+    });
+  });
 });

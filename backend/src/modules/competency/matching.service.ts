@@ -4,9 +4,11 @@ import {
   ForbiddenException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { AssignmentStatus, LearningActivityStatus, Prisma } from '@prisma/client';
 import { PrismaService } from '../../database/prisma.service';
+import { EventsService } from '../events/events.service';
 import { CompetencyPythonBridge } from './competency-python.bridge';
 import { TrainerCompetencyService } from './trainer-competency.service';
 import { TraineeCompetencyService } from './trainee-competency.service';
@@ -20,7 +22,74 @@ export class MatchingService {
     private readonly pythonBridge: CompetencyPythonBridge,
     private readonly trainerCompetency: TrainerCompetencyService,
     private readonly traineeCompetency: TraineeCompetencyService,
+    @Optional() private readonly events?: EventsService,
   ) {}
+
+  private async resolveCanonicalPairScore(params: {
+    subject: string;
+    category: string;
+    subjectExpertise: string[];
+    trainerInfo: any;
+    trainerFeedback: any;
+    traineeComp: any;
+    activeTraineeCount: number;
+    operationalTarget?: number | null;
+    alreadyAssignedTrainee: boolean;
+    overrideReason?: string;
+    isReassignment?: boolean;
+  }) {
+    const infoScore = params.trainerInfo?.informationScore ?? null;
+    const fbScore =
+      params.trainerFeedback && params.trainerFeedback.dataSufficiency === 'SUFFICIENT'
+        ? params.trainerFeedback.feedbackScore
+        : null;
+    const traineeScore = params.traineeComp?.competencyScore ?? null;
+
+    const scored = await this.pythonBridge.runTask<{
+      eligible: boolean;
+      trainerInformationScore: number | null;
+      trainerFeedbackScore: number | null;
+      trainerSuitabilityScore: number | null;
+      traineeCompetencyScore: number | null;
+      compatibilityScore: number | null;
+      matchingExplanation: string;
+    }>('score_compatibility', {
+      subject: params.subject,
+      category: params.category,
+      subjectExpertise:
+        params.subjectExpertise.length > 0
+          ? params.subjectExpertise
+          : params.trainerInfo?.suitableToTeach
+            ? [params.subject]
+            : [],
+      trainerInformationScore: infoScore,
+      trainerFeedbackScore: fbScore,
+      activeTraineeCount: params.activeTraineeCount,
+      operationalTarget: params.operationalTarget ?? null,
+      alreadyAssignedTrainee: params.alreadyAssignedTrainee,
+      overrideReason: params.overrideReason || '',
+      isReassignment: Boolean(params.isReassignment),
+      traineeCompetency: {
+        competencyScore: traineeScore,
+        proficiencyStatus: params.traineeComp?.proficiencyStatus || 'INSUFFICIENT_DATA',
+      },
+    });
+
+    const rawCompat = scored?.compatibilityScore ?? null;
+    const compatibilityScore =
+      rawCompat !== null && Number.isFinite(rawCompat)
+        ? Math.min(100, Math.max(0, Math.round(rawCompat * 100) / 100))
+        : null;
+
+    return {
+      infoScore: scored?.trainerInformationScore ?? infoScore,
+      fbScore: scored?.trainerFeedbackScore ?? fbScore,
+      suitabilityScore: scored?.trainerSuitabilityScore ?? null,
+      traineeScore: scored?.traineeCompetencyScore ?? traineeScore,
+      compatibilityScore,
+      explanation: scored?.matchingExplanation || `Allocated for ${params.subject}.`,
+    };
+  }
 
   async recalculateAll() {
     const [trainers, trainees] = await Promise.all([
@@ -40,6 +109,16 @@ export class MatchingService {
     for (const te of trainees) {
       await this.traineeCompetency.safeRecalculateForTrainee(te.id);
     }
+
+    this.events?.emit({
+      type: 'competency.updated',
+      entityId: 'recalculate-all',
+      targetRoles: ['ADMIN', 'TRAINER', 'TRAINEE'],
+      meta: {
+        trainersEvaluated: trainers.length,
+        traineesEvaluated: trainees.length,
+      },
+    });
 
     return {
       trainersEvaluated: trainers.length,
@@ -124,7 +203,7 @@ export class MatchingService {
           new Set([
             ...(tp?.subjectExpertise || []),
             ...(tp?.specialization ? [tp.specialization] : []),
-            ...tr.skills.filter((s) => s.isSpecial).map((s) => s.name),
+            ...(tr.skills || []).filter((s) => s.isSpecial).map((s) => s.name),
           ]),
         );
         return {
@@ -307,40 +386,21 @@ export class MatchingService {
           );
         }
 
-        // Never fabricate missing scores
-        const infoScore = trainerInfo?.informationScore ?? null;
-        const fbScore =
-          trainerFeedback && trainerFeedback.dataSufficiency === 'SUFFICIENT'
-            ? trainerFeedback.feedbackScore
-            : null;
-        const suitabilityScore =
-          infoScore !== null
-            ? fbScore !== null
-              ? Math.round((infoScore * 0.7 + fbScore * 0.3) * 100) / 100
-              : Math.round(infoScore * 0.7 * 100) / 100
-            : null;
-
-        const traineeScore = traineeComp?.competencyScore ?? null;
-        const compatibilityScore =
-          suitabilityScore !== null && traineeScore !== null
-            ? Math.min(
-                100,
-                Math.round((suitabilityScore * 0.65 + (100 - traineeScore) * 0.25 + 15) * 100) / 100,
-              )
-            : suitabilityScore;
-
-        const seatsLeft = MAX_ACTIVE_TRAINEES - (distinctActiveTrainees.has(input.traineeId) ? distinctActiveTrainees.size : distinctActiveTrainees.size + 1);
-        const fbPart =
-          fbScore !== null
-            ? `, Feedback ${Math.round(fbScore)}%`
-            : ', Subject feedback insufficient';
-        const baseExplanation =
-          suitabilityScore !== null && infoScore !== null
-            ? `Allocated for ${subject}: trainer suitability ${Math.round(suitabilityScore)}% (Info ${Math.round(infoScore)}%${fbPart}); ${seatsLeft} of ${MAX_ACTIVE_TRAINEES} seats remaining.`
-            : `Allocated for ${subject} with insufficient competency evidence; ${seatsLeft} of ${MAX_ACTIVE_TRAINEES} seats remaining.`;
-        const explanation = overrideReason
-          ? `${baseExplanation} [Admin Override: ${overrideReason}]`
-          : baseExplanation;
+        const canonical = await this.resolveCanonicalPairScore({
+          subject,
+          category: input.category || traineeComp?.category || trainerInfo?.category || 'General',
+          subjectExpertise: Array.isArray(trainer.trainerProfile?.subjectExpertise)
+            ? trainer.trainerProfile.subjectExpertise
+            : [],
+          trainerInfo,
+          trainerFeedback,
+          traineeComp,
+          activeTraineeCount: distinctActiveTrainees.size,
+          operationalTarget: null,
+          alreadyAssignedTrainee: distinctActiveTrainees.has(input.traineeId),
+          overrideReason,
+          isReassignment: false,
+        });
 
         // Close any prior AWAITING_ALLOCATION row for this trainee & subject
         await tx.trainerTraineeAssignment.updateMany({
@@ -358,18 +418,27 @@ export class MatchingService {
             traineeId: input.traineeId,
             subject,
             category: input.category || traineeComp?.category || trainerInfo?.category || 'General',
-            trainerInformationScore: infoScore,
-            trainerFeedbackScore: fbScore,
-            trainerSuitabilityScore: suitabilityScore,
-            traineeCompetencyScore: traineeScore,
-            compatibilityScore,
-            matchingExplanation: explanation,
+            trainerInformationScore: canonical.infoScore,
+            trainerFeedbackScore: canonical.fbScore,
+            trainerSuitabilityScore: canonical.suitabilityScore,
+            traineeCompetencyScore: canonical.traineeScore,
+            compatibilityScore: canonical.compatibilityScore,
+            matchingExplanation: canonical.explanation,
             status: AssignmentStatus.ACTIVE,
           },
         });
       },
       { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted },
-    );
+    ).then((created) => {
+      this.events?.emit({
+        type: 'trainer.assigned',
+        entityId: created.id,
+        targetUserIds: [trainerId, input.traineeId],
+        targetRoles: ['ADMIN', 'TRAINER', 'TRAINEE'],
+        meta: { assignmentId: created.id, trainerId, traineeId: input.traineeId, subject },
+      });
+      return created;
+    });
   }
 
   async reassignTrainee(assignmentId: string, newTrainerId: string, overrideReason?: string) {
@@ -451,35 +520,21 @@ export class MatchingService {
           );
         }
 
-        const infoScore = trainerInfo?.informationScore ?? null;
-        const fbScore =
-          trainerFeedback && trainerFeedback.dataSufficiency === 'SUFFICIENT'
-            ? trainerFeedback.feedbackScore
-            : null;
-        const suitabilityScore =
-          infoScore !== null
-            ? fbScore !== null
-              ? Math.round((infoScore * 0.7 + fbScore * 0.3) * 100) / 100
-              : Math.round(infoScore * 0.7 * 100) / 100
-            : null;
-        const traineeScore = traineeComp?.competencyScore ?? null;
-        const compatibilityScore =
-          suitabilityScore !== null && traineeScore !== null
-            ? Math.min(
-                100,
-                Math.round((suitabilityScore * 0.65 + (100 - traineeScore) * 0.25 + 15) * 100) / 100,
-              )
-            : suitabilityScore;
-
-        const seatsLeft = MAX_ACTIVE_TRAINEES - (distinctActiveTrainees.has(existing.traineeId) ? distinctActiveTrainees.size : distinctActiveTrainees.size + 1);
-        const fbPart = fbScore !== null ? `, Feedback ${Math.round(fbScore)}%` : ', Subject feedback insufficient';
-        const baseExplanation =
-          suitabilityScore !== null && infoScore !== null
-            ? `Reassigned for ${existing.subject}: trainer suitability ${Math.round(suitabilityScore)}% (Info ${Math.round(infoScore)}%${fbPart}); ${seatsLeft} of ${MAX_ACTIVE_TRAINEES} seats remaining.`
-            : `Reassigned for ${existing.subject} with insufficient competency evidence; ${seatsLeft} of ${MAX_ACTIVE_TRAINEES} seats remaining.`;
-        const explanation = cleanOverride
-          ? `${baseExplanation} [Admin Override: ${cleanOverride}]`
-          : baseExplanation;
+        const canonical = await this.resolveCanonicalPairScore({
+          subject: existing.subject,
+          category: existing.category,
+          subjectExpertise: Array.isArray(newTrainer.trainerProfile?.subjectExpertise)
+            ? newTrainer.trainerProfile.subjectExpertise
+            : [],
+          trainerInfo,
+          trainerFeedback,
+          traineeComp,
+          activeTraineeCount: distinctActiveTrainees.size,
+          operationalTarget: null,
+          alreadyAssignedTrainee: distinctActiveTrainees.has(existing.traineeId),
+          overrideReason: cleanOverride,
+          isReassignment: true,
+        });
 
         // Only mark old assignment REASSIGNED inside the same transaction AFTER all checks pass
         await tx.trainerTraineeAssignment.update({
@@ -496,18 +551,33 @@ export class MatchingService {
             traineeId: existing.traineeId,
             subject: existing.subject,
             category: existing.category,
-            trainerInformationScore: infoScore,
-            trainerFeedbackScore: fbScore,
-            trainerSuitabilityScore: suitabilityScore,
-            traineeCompetencyScore: traineeScore,
-            compatibilityScore,
-            matchingExplanation: explanation,
+            trainerInformationScore: canonical.infoScore,
+            trainerFeedbackScore: canonical.fbScore,
+            trainerSuitabilityScore: canonical.suitabilityScore,
+            traineeCompetencyScore: canonical.traineeScore,
+            compatibilityScore: canonical.compatibilityScore,
+            matchingExplanation: canonical.explanation,
             status: AssignmentStatus.ACTIVE,
           },
         });
       },
       { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted },
-    );
+    ).then((reassigned) => {
+      this.events?.emit({
+        type: 'trainer.reassigned',
+        entityId: reassigned.id,
+        targetUserIds: [newTrainerId, preExisting.traineeId, ...(preExisting.trainerId ? [preExisting.trainerId] : [])],
+        targetRoles: ['ADMIN', 'TRAINER', 'TRAINEE'],
+        meta: {
+          assignmentId: reassigned.id,
+          previousAssignmentId: assignmentId,
+          trainerId: newTrainerId,
+          traineeId: preExisting.traineeId,
+          subject: preExisting.subject,
+        },
+      });
+      return reassigned;
+    });
   }
 
   async getTrainerOverview(trainerId: string) {
@@ -690,6 +760,13 @@ export class MatchingService {
     });
 
     await this.traineeCompetency.safeRecalculateForTrainee(input.traineeId);
+    this.events?.emit({
+      type: 'learning-activity.updated',
+      entityId: created.id,
+      targetUserIds: [trainerId, input.traineeId],
+      targetRoles: ['ADMIN', 'TRAINER', 'TRAINEE'],
+      meta: { activityId: created.id, traineeId: input.traineeId, trainerId },
+    });
     return created;
   }
 
@@ -745,6 +822,13 @@ export class MatchingService {
     });
 
     await this.traineeCompetency.safeRecalculateForTrainee(existing.traineeId);
+    this.events?.emit({
+      type: 'learning-activity.updated',
+      entityId: updated.id,
+      targetUserIds: [existing.trainerId, existing.traineeId],
+      targetRoles: ['ADMIN', 'TRAINER', 'TRAINEE'],
+      meta: { activityId: updated.id, status: updated.status, traineeId: existing.traineeId },
+    });
     return updated;
   }
 

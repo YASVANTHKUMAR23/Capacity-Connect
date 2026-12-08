@@ -1,5 +1,7 @@
-import { Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
+import { Injectable, NotFoundException, BadRequestException, Optional } from '@nestjs/common';
 import { PrismaService } from '../../database/prisma.service';
+import { AnalyticsEngineService } from '../analytics-engine/analytics-engine.service';
+import { AnalyticsFilterParams } from '../analytics-engine/analytics.types';
 import { RedisService } from '../redis/redis.service';
 import { EventsService } from '../events/events.service';
 import { AuditService } from '../audit/audit.service';
@@ -13,6 +15,7 @@ export class AdminService {
     private readonly prisma: PrismaService,
     private readonly auditService: AuditService,
     private readonly emailService: EmailService,
+    @Optional() private readonly analyticsEngine?: AnalyticsEngineService,
   ) {}
 
   // ---------------------------------------------------------------------------
@@ -1613,7 +1616,31 @@ export class AdminService {
   // ---------------------------------------------------------------------------
   // 7. DASHBOARD & ANALYTICS DATA
   // ---------------------------------------------------------------------------
-  async getDashboardData() {
+  async getDashboardData(filters?: AnalyticsFilterParams) {
+    if (this.analyticsEngine) {
+      const dashboard = await this.analyticsEngine.getAdminDashboard(filters);
+      return {
+        totalUsers: dashboard.totals.users,
+        totalTrainers: dashboard.totals.trainers,
+        totalTrainees: dashboard.totals.trainees,
+        pendingCount: dashboard.totals.pendingApprovals,
+        activeCoursesCount: dashboard.totals.activeCourses,
+        totalCertificates: dashboard.totals.certificatesIssued,
+        totalEnrollmentsCount: dashboard.totals.enrollments,
+        completedEnrollmentsCount: dashboard.totals.completedEnrollments,
+        courseCompletionRate: dashboard.rates.completionRate,
+        avgAssessmentScore: dashboard.rates.avgAssessmentScore,
+        assessmentPassRate: null,
+        avgCompetencyScore: dashboard.rates.avgCompetencyScore,
+        verifiedOfficers: dashboard.totals.verifiedOfficers,
+        verifiedOfficersRate: dashboard.rates.verifiedOfficersRate,
+        activeCoursesRate: dashboard.rates.activeCoursesRate,
+        divisionStats: dashboard.divisionStats,
+        monthlyEnrollments: dashboard.monthlyEnrollments,
+        analytics: dashboard,
+      };
+    }
+
     const totalUsers = await this.prisma.user.count();
     const totalTrainers = await this.prisma.user.count({ where: { role: Role.TRAINER } });
     const totalTrainees = await this.prisma.user.count({ where: { role: Role.TRAINEE } });
@@ -1710,7 +1737,26 @@ export class AdminService {
   // ---------------------------------------------------------------------------
   // 8. DEDICATED ANALYTICS ENDPOINTS
   // ---------------------------------------------------------------------------
-  async getAnalyticsOverview(filters?: { timeframe?: string; divisionId?: string; courseId?: string }) {
+  async getAnalyticsOverview(filters?: AnalyticsFilterParams) {
+    if (this.analyticsEngine) {
+      const analysis = await this.analyticsEngine.getAdminAnalysis(filters);
+      return {
+        totalUsers:
+          analysis.kpis.activeLearners + analysis.kpis.activeTrainers,
+        totalTrainers: analysis.kpis.activeTrainers,
+        totalTrainees: analysis.kpis.activeLearners,
+        totalCourses: analysis.coursePerformance.length,
+        totalEnrollments: analysis.kpis.totalEnrollments,
+        completedEnrollments: analysis.kpis.completedEnrollments,
+        completionRate: analysis.kpis.completionRate,
+        avgAssessmentScore: analysis.kpis.avgAssessmentScore,
+        assessmentPassRate: analysis.kpis.assessmentPassRate,
+        totalCertificates: analysis.kpis.certificatesIssued,
+        avgCompetencyScore: null,
+        analysis,
+      };
+    }
+
     const totalUsers = await this.prisma.user.count();
     const totalTrainers = await this.prisma.user.count({ where: { role: Role.TRAINER } });
     const totalTrainees = await this.prisma.user.count({ where: { role: Role.TRAINEE } });
@@ -1766,7 +1812,16 @@ export class AdminService {
     };
   }
 
-  async getAnalyticsEnrollments() {
+  async getAnalyticsEnrollments(filters?: AnalyticsFilterParams) {
+    if (this.analyticsEngine) {
+      const analysis = await this.analyticsEngine.getAdminAnalysis(filters);
+      return analysis.monthlyEnrollments.map((m) => ({
+        month: m.month,
+        enrolled: m.enrollments,
+        completed: m.completions,
+      }));
+    }
+
     const enrollments = await this.prisma.courseEnrollment.findMany({
       select: { enrolledAt: true, completionPercentage: true },
     });
@@ -1791,7 +1846,20 @@ export class AdminService {
     return result;
   }
 
-  async getAnalyticsAssessments() {
+  async getAnalyticsAssessments(filters?: AnalyticsFilterParams) {
+    if (this.analyticsEngine) {
+      const analysis = await this.analyticsEngine.getAdminAnalysis(filters);
+      return {
+        totalAttempts: analysis.assessmentOutcomes.totalAttempts,
+        passed: analysis.assessmentOutcomes.passedCount,
+        failed: analysis.assessmentOutcomes.retakeNeededCount,
+        notAttempted: analysis.assessmentOutcomes.notAttemptedCount,
+        passRate: analysis.assessmentOutcomes.passRate,
+        avgScore: analysis.assessmentOutcomes.avgScore,
+        breakdown: analysis.assessmentOutcomes,
+      };
+    }
+
     const attempts = await this.prisma.assessmentAttempt.findMany({
       include: {
         assessment: { select: { title: true } },
@@ -1814,7 +1882,27 @@ export class AdminService {
     };
   }
 
-  async getAnalyticsParticipation() {
+  async getAnalyticsParticipation(filters?: AnalyticsFilterParams) {
+    if (this.analyticsEngine) {
+      const analysis = await this.analyticsEngine.getAdminAnalysis(filters);
+      return analysis.divisionAnalysis.map((d) => ({
+        id: d.id,
+        name: d.name,
+        zone: d.zone,
+        count: d.count,
+        traineesCount: d.count,
+        color: d.color,
+        completionRate: d.completionRate,
+        certifiedCount: d.completions,
+        status:
+          d.completionRate === null
+            ? 'No Data'
+            : d.completionRate >= 70
+              ? 'On Track'
+              : 'Attention',
+      }));
+    }
+
     const divisions = await this.prisma.division.findMany({
       include: {
         userProfiles: {

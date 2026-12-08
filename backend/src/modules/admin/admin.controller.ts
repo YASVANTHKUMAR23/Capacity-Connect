@@ -309,28 +309,28 @@ export class AdminController {
 
   // 7. Dashboard & Analytics Aggregates
   @Get('dashboard/metrics')
-  async getDashboardData() {
-    return { success: true, data: await this.adminService.getDashboardData() };
+  async getDashboardData(@Query() query: Record<string, string>) {
+    return { success: true, data: await this.adminService.getDashboardData(query) };
   }
 
   // 8. Analytics Dedicated Endpoints
   @Get('analytics/overview')
-  async getAnalyticsOverview() {
-    return { success: true, data: await this.adminService.getAnalyticsOverview() };
+  async getAnalyticsOverview(@Query() query: Record<string, string>) {
+    return { success: true, data: await this.adminService.getAnalyticsOverview(query) };
   }
 
   @Get('analytics/enrollments')
-  async getAnalyticsEnrollments() {
-    return { success: true, data: await this.adminService.getAnalyticsEnrollments() };
+  async getAnalyticsEnrollments(@Query() query: Record<string, string>) {
+    return { success: true, data: await this.adminService.getAnalyticsEnrollments(query) };
   }
 
   @Get('analytics/assessments')
-  async getAnalyticsAssessments() {
-    return { success: true, data: await this.adminService.getAnalyticsAssessments() };
+  async getAnalyticsAssessments(@Query() query: Record<string, string>) {
+    return { success: true, data: await this.adminService.getAnalyticsAssessments(query) };
   }
 
   @Get('analytics/participation')
-  async getAnalyticsParticipation() {
-    return { success: true, data: await this.adminService.getAnalyticsParticipation() };
+  async getAnalyticsParticipation(@Query() query: Record<string, string>) {
+    return { success: true, data: await this.adminService.getAnalyticsParticipation(query) };
   }
 }
