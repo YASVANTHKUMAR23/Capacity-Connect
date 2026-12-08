@@ -214,6 +214,45 @@ class TestDualCompetencyEngine(unittest.TestCase):
         self.assertEqual(rec["feedbackStatus"], "subject_insufficient")
         self.assertEqual(rec["trainerSuitabilityScore"], 63.0)  # 90 * 0.70 only
 
+    def test_empty_feedback_and_multi_competency_and_unclassified_attribution(self):
+        empty = analyze_trainer_feedback({"trainerId": "tr-empty", "feedbackItems": []})
+        self.assertEqual(empty["overall"]["feedbackCount"], 0)
+        self.assertEqual(empty["overall"]["dataSufficiency"], "INSUFFICIENT_DATA")
+        self.assertIsNone(empty["overall"]["feedbackScore"])
+
+        multi = analyze_trainer_feedback({
+            "trainerId": "tr-multi",
+            "feedbackItems": [
+                {
+                    "id": "fb-1",
+                    "rating": 5,
+                    "metrics": {"teachingClarity": 5, "subjectExplanation": 5, "practicalExplanation": 5, "doubtClarification": 5},
+                    "comment": "Excellent and clear.",
+                    "subjects": ["Radar Meteorology", "Tropical Cyclones"],
+                    "category": "Severe Weather",
+                },
+                {
+                    "id": "fb-2",
+                    "rating": 4,
+                    "metrics": {"teachingClarity": 4, "subjectExplanation": 4, "practicalExplanation": 4, "doubtClarification": 4},
+                    "comment": "",
+                    "subjects": [],
+                    "category": "",
+                },
+            ],
+        })
+        # Overall must count 2 unique submissions (not 3)
+        self.assertEqual(multi["overall"]["feedbackCount"], 2)
+        self.assertEqual(multi["overall"]["dataSufficiency"], "SUFFICIENT")
+        subj_map = {s["subject"]: s for s in multi["bySubject"]}
+        self.assertIn("Radar Meteorology", subj_map)
+        self.assertIn("Tropical Cyclones", subj_map)
+        self.assertIn("General / Unclassified", subj_map)
+        self.assertEqual(subj_map["Radar Meteorology"]["feedbackCount"], 1)
+        self.assertEqual(subj_map["Radar Meteorology"]["dataSufficiency"], "INSUFFICIENT_DATA")
+        self.assertEqual(subj_map["Tropical Cyclones"]["feedbackCount"], 1)
+        self.assertEqual(subj_map["General / Unclassified"]["feedbackCount"], 1)
+
     def test_cli_bridge_entrypoint(self):
         payload = {
             "task": "trainer_information",

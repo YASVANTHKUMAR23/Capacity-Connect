@@ -1453,21 +1453,47 @@ export class TraineeService {
       }
       validatedMetrics[key] = val;
     }
+    if (
+      input.feedbackSource !== undefined &&
+      input.feedbackSource !== 'COURSE_ENROLLMENT' &&
+      input.feedbackSource !== 'TRAINER_LIBRARY'
+    ) {
+      throw new BadRequestException('Invalid feedbackSource. Allowed values: COURSE_ENROLLMENT, TRAINER_LIBRARY.');
+    }
     const feedbackSource =
       input.feedbackSource === 'TRAINER_LIBRARY' ? 'TRAINER_LIBRARY' : 'COURSE_ENROLLMENT';
 
-    const [enrollment, course] = await Promise.all([
-      this.prisma.courseEnrollment.findUnique({
-        where: { courseId_userId: { courseId, userId } },
-      }),
-      this.prisma.course.findUnique({
-        where: { id: courseId },
-        include: { trainers: { orderBy: { isPrimary: 'desc' }, take: 1 } },
-      }),
-    ]);
+    const course = await this.prisma.course.findUnique({
+      where: { id: courseId },
+      include: { trainers: { orderBy: { isPrimary: 'desc' }, take: 1 } },
+    });
     if (!course) throw new NotFoundException('Course not found.');
-    if (!enrollment || enrollment.status === 'DROPPED') {
-      throw new ForbiddenException('You must be enrolled in this course to submit feedback.');
+
+    let resolvedTrainerId: string | null = course.trainers?.[0]?.userId || course.authorId || null;
+
+    if (feedbackSource === 'COURSE_ENROLLMENT') {
+      const enrollment = await this.prisma.courseEnrollment.findUnique({
+        where: { courseId_userId: { courseId, userId } },
+      });
+      if (!enrollment || enrollment.status === 'DROPPED') {
+        throw new ForbiddenException('You must be enrolled in this course to submit feedback.');
+      }
+    } else {
+      // TRAINER_LIBRARY: validate 70% distinct eligible material download threshold without requiring course enrollment
+      const libraryStatus = await this.getLibraryFeedbackStatus(userId, courseId);
+      if (!libraryStatus.thresholdReached) {
+        throw new ForbiddenException(
+          'Download at least 70% of eligible Trainer Library materials for this course before submitting feedback.',
+        );
+      }
+      const downloadedUploader = await this.prisma.learningMaterialDownloadEvent.findFirst({
+        where: { userId, courseId, material: { uploaderId: { not: null } } },
+        orderBy: { lastDownloadAt: 'desc' },
+        select: { material: { select: { uploaderId: true } } },
+      });
+      if (downloadedUploader?.material?.uploaderId) {
+        resolvedTrainerId = downloadedUploader.material.uploaderId;
+      }
     }
 
     const existing = await this.prisma.courseFeedback.findFirst({
@@ -1479,12 +1505,11 @@ export class TraineeService {
       );
     }
 
-    const trainerId = course.trainers?.[0]?.userId || course.authorId;
     const saved = await this.prisma.courseFeedback.create({
       data: {
         courseId,
         userId,
-        trainerId,
+        trainerId: resolvedTrainerId,
         feedbackSource,
         rating: input.rating,
         metrics: validatedMetrics,
@@ -1492,8 +1517,13 @@ export class TraineeService {
       },
     });
 
-    if (trainerId) {
-      await this.trainerCompetency?.recalculateFeedbackForTrainer(trainerId);
+    if (resolvedTrainerId) {
+      try {
+        await this.trainerCompetency?.recalculateFeedbackForTrainer(resolvedTrainerId);
+      } catch (err: any) {
+        // Preserve saved feedback and previous valid analysis if recalculation fails
+        console.warn(`Failed to recalculate trainer feedback for ${resolvedTrainerId}: ${err?.message}`);
+      }
     }
     return saved;
   }

@@ -2,6 +2,16 @@ import { Injectable, Logger } from '@nestjs/common';
 import { PrismaService } from '../../database/prisma.service';
 import { CompetencyPythonBridge } from './competency-python.bridge';
 
+const LEGACY_DEFAULT_ROLE_TITLES = new Set([
+  'Senior Scientist / Lead Trainer',
+  'Lead Cyclonic & Satellite Meteorologist',
+]);
+const LEGACY_DEFAULT_SPECIALIZATIONS = new Set([
+  'Tropical Cyclones & Satellite Meteorology',
+  'Tropical Cyclones, Radar & Satellite Meteorology',
+]);
+const LEGACY_DEFAULT_ORGS = new Set(['India Meteorological Department']);
+
 @Injectable()
 export class TrainerCompetencyService {
   private readonly logger = new Logger(TrainerCompetencyService.name);
@@ -38,6 +48,18 @@ export class TrainerCompetencyService {
     if (!trainer || trainer.role !== 'TRAINER') return null;
 
     const tp = trainer.trainerProfile;
+    const isOnboardingCompleted = Boolean(tp?.onboardingCompleted);
+
+    const sanitizeLegacy = (
+      val: string | null | undefined,
+      legacyDefaults: Set<string>,
+    ): string => {
+      const clean = (val || '').trim();
+      if (!clean) return '';
+      if (!isOnboardingCompleted && legacyDefaults.has(clean)) return '';
+      return clean;
+    };
+
     const primaryCat = tp?.primaryCourseCategoryId
       ? categories.find((c) => c.id === tp.primaryCourseCategoryId)?.name
       : undefined;
@@ -63,11 +85,34 @@ export class TrainerCompetencyService {
       ),
     );
 
+    const cleanSpecialization = sanitizeLegacy(
+      tp?.specialization,
+      LEGACY_DEFAULT_SPECIALIZATIONS,
+    );
+    const cleanDegreeSpec = sanitizeLegacy(
+      tp?.degreeSpecialization,
+      LEGACY_DEFAULT_SPECIALIZATIONS,
+    );
+    const cleanDesignation = sanitizeLegacy(
+      tp?.roleTitle,
+      LEGACY_DEFAULT_ROLE_TITLES,
+    );
+    const cleanOrganization =
+      sanitizeLegacy(tp?.organization, LEGACY_DEFAULT_ORGS) ||
+      (isOnboardingCompleted ? (trainer.organization || '').trim() : '');
+
+    // Treat legacy default yearsExperience=12 as unprovided when onboarding has not been completed
+    const rawYears = tp?.yearsExperience;
+    const yearsExperience =
+      rawYears == null || (!isOnboardingCompleted && rawYears === 12) || rawYears <= 0
+        ? null
+        : rawYears;
+
     const subjectExpertise = Array.from(
       new Set(
         [
           ...(tp?.subjectExpertise || []),
-          ...(tp?.specialization ? [tp.specialization] : []),
+          ...(cleanSpecialization ? [cleanSpecialization] : []),
           ...trainer.skills.filter((s) => s.isSpecial).map((s) => s.name),
         ].filter((v): v is string => Boolean(v && v.trim())),
       ),
@@ -78,10 +123,10 @@ export class TrainerCompetencyService {
       qualifications: trainer.qualifications.map((q) =>
         [q.degree, q.institution].filter(Boolean).join(' - '),
       ),
-      degreeSpecialization: tp?.degreeSpecialization || tp?.specialization || '',
-      yearsExperience: tp?.yearsExperience ?? 0,
-      organization: tp?.organization || trainer.organization || '',
-      designation: tp?.roleTitle || '',
+      degreeSpecialization: cleanDegreeSpec || cleanSpecialization,
+      yearsExperience,
+      organization: cleanOrganization,
+      designation: cleanDesignation,
       subjectExpertise,
       technicalSkills: trainer.skills.map((s) => s.name),
       courseNames,
@@ -150,19 +195,24 @@ export class TrainerCompetencyService {
       },
     });
 
-    const feedbackItems = feedbacks.map((fb) => ({
-      id: fb.id,
-      rating: fb.rating,
-      metrics: fb.metrics || {},
-      comment: fb.comment || '',
-      subject:
-        fb.course?.competencies?.[0]?.competency?.name ||
-        fb.course?.category?.name ||
-        fb.course?.title ||
-        'General',
-      category: fb.course?.category?.name || 'General',
-      source: fb.feedbackSource,
-    }));
+    const feedbackItems = feedbacks.map((fb) => {
+      const courseSubjects = Array.from(
+        new Set(
+          (fb.course?.competencies || [])
+            .map((cc) => cc.competency?.name?.trim())
+            .filter((name): name is string => Boolean(name)),
+        ),
+      );
+      return {
+        id: fb.id,
+        rating: fb.rating,
+        metrics: fb.metrics || {},
+        comment: fb.comment || '',
+        subjects: courseSubjects,
+        category: fb.course?.category?.name?.trim() || '',
+        source: fb.feedbackSource,
+      };
+    });
 
     const analysis = await this.pythonBridge.runTask<{
       trainerId: string;
@@ -174,6 +224,14 @@ export class TrainerCompetencyService {
     });
 
     const buckets = [analysis.overall, ...(analysis.bySubject || [])].filter(Boolean);
+    const activeSubjectKeys = buckets.map((b) => String(b.subject));
+    await this.prisma.trainerFeedbackAnalysis.deleteMany({
+      where: {
+        trainerId,
+        subject: { notIn: activeSubjectKeys },
+      },
+    });
+
     const saved = [];
     for (const bucket of buckets) {
       const row = await this.prisma.trainerFeedbackAnalysis.upsert({

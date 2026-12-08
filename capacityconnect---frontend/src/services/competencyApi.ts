@@ -76,6 +76,33 @@ export interface AdminCompetencyOverview {
     compatibilityScore: number | null;
     assignedAt: string;
   }>;
+  trainerInformationAnalyses?: Array<{
+    id: string;
+    trainerId: string;
+    trainerName: string;
+    subject: string;
+    category: string;
+    informationScore: number;
+    suitableToTeach: boolean;
+    supportingEvidence?: { details?: string[] } | null;
+    missingInformation: string[];
+    calculatedAt: string;
+  }>;
+  trainerFeedbackAnalyses?: Array<{
+    id: string;
+    trainerId: string;
+    trainerName: string;
+    subject: string;
+    feedbackScore: number | null;
+    feedbackCount: number;
+    teachingClarityLevel: string | null;
+    subjectExplanationLevel: string | null;
+    practicalExplanationLevel: string | null;
+    doubtClarificationLevel: string | null;
+    sentimentBreakdown?: { positive?: number; neutral?: number; negative?: number } | null;
+    dataSufficiency: string;
+    calculatedAt: string;
+  }>;
 }
 
 export interface TrainerRecommendationItem {

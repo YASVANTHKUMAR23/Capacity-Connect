@@ -520,6 +520,7 @@ export class TrainerService {
         targetRoles: ['ADMIN', 'TRAINER'],
       });
     }
+    await this.trainerCompetency?.safeRecalculateAllForTrainer(trainerId);
     return {
       id: course.id,
       code: course.code,
@@ -779,6 +780,7 @@ export class TrainerService {
       courseId: updated.id,
       targetRoles: ['ADMIN', 'TRAINER', 'TRAINEE'],
     });
+    await this.trainerCompetency?.safeRecalculateAllForTrainer(trainerId);
     return {
       id: updated.id,
       code: updated.code,
@@ -3450,9 +3452,9 @@ export class TrainerService {
 
     return {
       name: user.fullName,
-      designation: user.trainerProfile?.roleTitle || 'Lead Cyclonic & Satellite Meteorologist',
+      designation: user.trainerProfile?.roleTitle || '',
       degreeSpecialization: user.trainerProfile?.degreeSpecialization || user.trainerProfile?.specialization || '',
-      organization: user.trainerProfile?.organization || user.organization || 'India Meteorological Department',
+      organization: user.trainerProfile?.organization || user.organization || '',
       subjectExpertise: user.trainerProfile?.subjectExpertise || [],
       technicalSkills: user.skills.filter((s) => !s.isSpecial).map((s) => s.name),
       relevantSkills: user.skills.filter((s) => s.isSpecial).map((s) => s.name),
@@ -3460,52 +3462,29 @@ export class TrainerService {
       primaryCourseCategoryId: user.trainerProfile?.primaryCourseCategoryId || '',
       onboardingCompleted: user.trainerProfile?.onboardingCompleted ?? false,
       onboardingCompletedAt: user.trainerProfile?.onboardingCompletedAt?.toISOString() || null,
-      roleTitle: user.trainerProfile?.roleTitle || 'Lead Cyclonic & Satellite Meteorologist',
-      specialization: user.trainerProfile?.specialization || 'Tropical Cyclones, Radar & Satellite Meteorology',
-      division: user.trainerProfile?.division || user.profile?.division?.name || 'Severe Weather Forecasting Centre',
-      employeeId: user.profile?.employeeId || 'IMD-TR-2016-041',
+      roleTitle: user.trainerProfile?.roleTitle || '',
+      specialization: user.trainerProfile?.specialization || '',
+      division: user.trainerProfile?.division || user.profile?.division?.name || '',
+      employeeId: user.profile?.employeeId || '',
       email: user.email,
-      phone: user.profile?.phone || '+91 94370 12345',
-      officeLocation: user.profile?.officeLocation || 'IMD Regional Meteorological Centre, Kolkata',
-      yearsExperience: user.trainerProfile?.yearsExperience ?? 0,
-      profileStrength: user.trainerProfile?.profileStrength || 92,
-      bio:
-        user.trainerProfile?.bio ||
-        'Senior operational meteorologist specializing in tropical cyclogenesis tracking, radar Doppler integration, and numerical forecast consensus over the Bay of Bengal and Arabian Sea.',
-      competencies:
-        user.skills.length > 0
-          ? user.skills.map((s) => ({ name: s.name, percentage: 90 }))
-          : [
-              { name: 'Tropical Cyclogenesis Tracking', percentage: 95 },
-              { name: 'Doppler Radar Interpretation', percentage: 90 },
-              { name: 'Dvorak Intensity Estimation', percentage: 94 },
-              { name: 'NWP Ensemble Diagnostics', percentage: 86 },
-              { name: 'Mesoscale Convective Analysis', percentage: 88 },
-            ],
-      qualifications:
-        user.qualifications.length > 0
-          ? user.qualifications.map((q) => ({
-              degree: q.degree,
-              institution: q.institution,
-              year: q.year,
-            }))
-          : [
-              { degree: 'Ph.D. in Atmospheric Sciences', institution: 'Indian Institute of Technology (IIT) Kharagpur', year: '2014' },
-              { degree: 'M.Tech in Meteorology', institution: 'Cochin University of Science and Technology (CUSAT)', year: '2010' },
-            ],
-      certificates:
-        user.evidences.length > 0
-          ? user.evidences.map((e) => ({
-              id: e.id,
-              title: e.fileName,
-              issuer: e.provider,
-              year: e.year,
-              verified: e.isVerified,
-            }))
-          : [
-              { id: 'cert-1', title: 'WMO Level-4 Tropical Cyclone Forecaster Certified', issuer: 'World Meteorological Organization', year: '2022', verified: true },
-              { id: 'cert-2', title: 'Advanced Radar Doppler Signal Processing Fellow', issuer: 'IMD National Training Centre, Pune', year: '2019', verified: true },
-            ],
+      phone: user.profile?.phone || '',
+      officeLocation: user.profile?.officeLocation || '',
+      yearsExperience: user.trainerProfile?.yearsExperience ?? null,
+      profileStrength: user.trainerProfile?.profileStrength ?? 0,
+      bio: user.trainerProfile?.bio || '',
+      competencies: user.skills.map((s) => ({ name: s.name, percentage: 90 })),
+      qualifications: user.qualifications.map((q) => ({
+        degree: q.degree,
+        institution: q.institution,
+        year: q.year,
+      })),
+      certificates: user.evidences.map((e) => ({
+        id: e.id,
+        title: e.fileName,
+        issuer: e.provider,
+        year: e.year,
+        verified: e.isVerified,
+      })),
     };
   }
 
@@ -3639,7 +3618,7 @@ export class TrainerService {
         create: {
           userId: trainerId,
           phone: updates.phone,
-          officeLocation: updates.officeLocation || 'New Delhi',
+          officeLocation: updates.officeLocation || '',
         },
       });
     }
@@ -3660,15 +3639,18 @@ export class TrainerService {
       },
       create: {
         userId: trainerId,
-        roleTitle: updates.roleTitle || 'Senior Scientist / Lead Trainer',
-        yearsExperience: updates.yearsExperience || 12,
-        specialization: updates.specialization || 'Meteorology',
-        division: updates.division || 'General Division',
+        roleTitle: updates.designation || updates.roleTitle || '',
+        yearsExperience: updates.yearsExperience !== undefined ? Number(updates.yearsExperience) || 0 : 0,
+        specialization: updates.specialization || '',
+        division: updates.division || '',
         bio: updates.bio,
       },
     });
 
-    await this.trainerCompetency?.safeRecalculateAllForTrainer(trainerId);
+    const competencyRelevantKeys = ['designation','roleTitle','yearsExperience','specialization','degreeSpecialization','organization','subjectExpertise','primaryCourseName','primaryCourseCategoryId','qualification','technicalSkills','relevantSkills'];
+    if (competencyRelevantKeys.some((k) => updates[k] !== undefined)) {
+      await this.trainerCompetency?.safeRecalculateAllForTrainer(trainerId);
+    }
     return this.getProfile(trainerId);
   }
 

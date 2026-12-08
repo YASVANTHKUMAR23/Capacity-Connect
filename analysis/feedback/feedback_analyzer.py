@@ -35,10 +35,28 @@ def analyze_trainer_feedback(
 
     overall = run_bucket("ALL", feedback_items)
 
+    # Attribute each unique feedback submission to all valid course competencies,
+    # or category when no competency is mapped, or General / Unclassified when ambiguous.
+    # Overall ('ALL') still counts each feedback submission strictly once.
     by_subject: Dict[str, List[Dict[str, Any]]] = {}
     for item in feedback_items:
-        subj = clean_text(item.get("subject") or item.get("category"))
-        if subj:
+        raw_subjects = item.get("subjects")
+        subjects_list: List[str] = []
+        if isinstance(raw_subjects, list) and raw_subjects:
+            seen = set()
+            for s in raw_subjects:
+                s_clean = clean_text(s)
+                if s_clean and s_clean.lower() not in seen:
+                    seen.add(s_clean.lower())
+                    subjects_list.append(s_clean)
+        elif clean_text(item.get("subject")):
+            subjects_list.append(clean_text(item.get("subject")))
+        elif clean_text(item.get("category")):
+            subjects_list.append(clean_text(item.get("category")))
+        else:
+            subjects_list.append("General / Unclassified")
+
+        for subj in subjects_list:
             by_subject.setdefault(subj, []).append(item)
 
     subject_analyses = [run_bucket(subj, items) for subj, items in by_subject.items()]

@@ -634,6 +634,157 @@ export const CompetencyPage: React.FC = () => {
         )}
       </div>
 
+      {/* Part 1: Information-Based Trainer Competency (Independent) */}
+      <div className="w-full max-w-full min-w-0 bg-white rounded-2xl p-5 sm:p-6 border border-slate-200/90 shadow-2xs overflow-hidden space-y-3">
+        <div>
+          <h3 className="font-bold text-slate-900 text-sm">Part 1 — Information-Based Trainer Competency</h3>
+          <p className="text-xs text-slate-500 mt-0.5">
+            Independent credential, experience, expertise, and course-category evaluation per trainer and subject
+          </p>
+        </div>
+        <ScrollDrivenTable minWidth="min-w-[880px]">
+          <table className="w-full text-left text-xs min-w-[880px]">
+            <thead>
+              <tr className="border-b border-slate-100 text-slate-400 font-semibold">
+                <th className="py-3 px-4 font-medium">Trainer</th>
+                <th className="py-3 px-4 font-medium">Subject</th>
+                <th className="py-3 px-4 font-medium">Info Score</th>
+                <th className="py-3 px-4 font-medium">Suitability to Teach</th>
+                <th className="py-3 px-4 font-medium">Supporting Evidence</th>
+                <th className="py-3 px-4 font-medium">Missing Information</th>
+                <th className="py-3 px-4 font-medium">Last Calculated</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {(overview.trainerInformationAnalyses || []).length === 0 ? (
+                <tr>
+                  <td colSpan={7} className="py-8 text-center text-slate-400">
+                    No trainer information competency records calculated yet.
+                  </td>
+                </tr>
+              ) : (
+                (overview.trainerInformationAnalyses || []).slice(0, 15).map((item) => {
+                  const evidenceDetails = item.supportingEvidence?.details || [];
+                  return (
+                    <tr key={item.id} className="hover:bg-slate-50/50">
+                      <td className="py-3.5 px-4 font-semibold text-slate-900 whitespace-nowrap">
+                        {item.trainerName || 'Trainer'}
+                      </td>
+                      <td className="py-3.5 px-4 text-slate-700 font-medium whitespace-nowrap">
+                        {item.subject}
+                      </td>
+                      <td className="py-3.5 px-4 font-semibold text-slate-800 whitespace-nowrap">
+                        {Math.round(item.informationScore)}%
+                      </td>
+                      <td className="py-3.5 px-4 whitespace-nowrap">
+                        <span
+                          className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold ${
+                            item.suitableToTeach
+                              ? 'bg-emerald-50 text-emerald-700'
+                              : 'bg-slate-100 text-slate-600'
+                          }`}
+                        >
+                          {item.suitableToTeach ? 'Suitable' : 'Not Suitable'}
+                        </span>
+                      </td>
+                      <td className="py-3.5 px-4 text-slate-600 max-w-[260px] truncate" title={evidenceDetails.join('; ')}>
+                        {evidenceDetails.length > 0 ? evidenceDetails.join('; ') : 'None recorded'}
+                      </td>
+                      <td className="py-3.5 px-4 text-slate-500 max-w-[240px] truncate" title={item.missingInformation.join(', ')}>
+                        {item.missingInformation.length > 0 ? item.missingInformation.join(', ') : 'None'}
+                      </td>
+                      <td className="py-3.5 px-4 text-slate-500 whitespace-nowrap">
+                        {new Date(item.calculatedAt).toLocaleDateString()}
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
+        </ScrollDrivenTable>
+      </div>
+
+      {/* Part 2: Feedback-Based Trainer Performance (Independent) */}
+      <div className="w-full max-w-full min-w-0 bg-white rounded-2xl p-5 sm:p-6 border border-slate-200/90 shadow-2xs overflow-hidden space-y-3">
+        <div>
+          <h3 className="font-bold text-slate-900 text-sm">Part 2 — Feedback-Based Trainer Performance</h3>
+          <p className="text-xs text-slate-500 mt-0.5">
+            Independent trainee feedback ratings, aspect classifications, and comment sentiment per trainer and subject
+          </p>
+        </div>
+        <ScrollDrivenTable minWidth="min-w-[1040px]">
+          <table className="w-full text-left text-xs min-w-[1040px]">
+            <thead>
+              <tr className="border-b border-slate-100 text-slate-400 font-semibold">
+                <th className="py-3 px-4 font-medium">Trainer</th>
+                <th className="py-3 px-4 font-medium">Subject</th>
+                <th className="py-3 px-4 font-medium">Feedback Score</th>
+                <th className="py-3 px-4 font-medium">Count</th>
+                <th className="py-3 px-4 font-medium">Teaching Clarity</th>
+                <th className="py-3 px-4 font-medium">Subject Expl.</th>
+                <th className="py-3 px-4 font-medium">Practical Expl.</th>
+                <th className="py-3 px-4 font-medium">Doubt Clarif.</th>
+                <th className="py-3 px-4 font-medium">Sentiment</th>
+                <th className="py-3 px-4 font-medium">Sufficiency</th>
+                <th className="py-3 px-4 font-medium">Last Calculated</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {(overview.trainerFeedbackAnalyses || []).length === 0 ? (
+                <tr>
+                  <td colSpan={11} className="py-8 text-center text-slate-400">
+                    No trainer feedback performance records calculated yet.
+                  </td>
+                </tr>
+              ) : (
+                (overview.trainerFeedbackAnalyses || []).slice(0, 15).map((fb) => {
+                  const pos = fb.sentimentBreakdown?.positive ?? 0;
+                  const neu = fb.sentimentBreakdown?.neutral ?? 0;
+                  const neg = fb.sentimentBreakdown?.negative ?? 0;
+                  const hasSentiment = fb.dataSufficiency === 'SUFFICIENT' && pos + neu + neg > 0;
+                  return (
+                    <tr key={fb.id} className="hover:bg-slate-50/50">
+                      <td className="py-3.5 px-4 font-semibold text-slate-900 whitespace-nowrap">
+                        {fb.trainerName || 'Trainer'}
+                      </td>
+                      <td className="py-3.5 px-4 text-slate-700 font-medium whitespace-nowrap">
+                        {fb.subject === 'ALL' ? 'Overall (All Unique)' : fb.subject}
+                      </td>
+                      <td className="py-3.5 px-4 font-semibold text-slate-800 whitespace-nowrap">
+                        {fb.feedbackScore !== null ? `${Math.round(fb.feedbackScore)}%` : 'Insufficient Data'}
+                      </td>
+                      <td className="py-3.5 px-4 text-slate-700 whitespace-nowrap">{fb.feedbackCount}</td>
+                      <td className="py-3.5 px-4 text-slate-600 whitespace-nowrap">{fb.teachingClarityLevel || 'Unavailable'}</td>
+                      <td className="py-3.5 px-4 text-slate-600 whitespace-nowrap">{fb.subjectExplanationLevel || 'Unavailable'}</td>
+                      <td className="py-3.5 px-4 text-slate-600 whitespace-nowrap">{fb.practicalExplanationLevel || 'Unavailable'}</td>
+                      <td className="py-3.5 px-4 text-slate-600 whitespace-nowrap">{fb.doubtClarificationLevel || 'Unavailable'}</td>
+                      <td className="py-3.5 px-4 text-slate-600 whitespace-nowrap">
+                        {hasSentiment ? `+${pos} / ~${neu} / -${neg}` : 'Unavailable'}
+                      </td>
+                      <td className="py-3.5 px-4 whitespace-nowrap">
+                        <span
+                          className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold ${
+                            fb.dataSufficiency === 'SUFFICIENT'
+                              ? 'bg-emerald-50 text-emerald-700'
+                              : 'bg-amber-50 text-amber-800'
+                          }`}
+                        >
+                          {fb.dataSufficiency === 'SUFFICIENT' ? 'Sufficient' : 'Insufficient Data'}
+                        </span>
+                      </td>
+                      <td className="py-3.5 px-4 text-slate-500 whitespace-nowrap">
+                        {new Date(fb.calculatedAt).toLocaleDateString()}
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
+        </ScrollDrivenTable>
+      </div>
+
       {/* Allocate Trainer Modal */}
       {isAllocateOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-xs">

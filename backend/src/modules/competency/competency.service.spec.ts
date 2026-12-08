@@ -6,6 +6,7 @@ import { TraineeCompetencyService } from './trainee-competency.service';
 import { MatchingService } from './matching.service';
 import { CompetencyController } from './competency.controller';
 import { TraineeService } from '../trainee/trainee.service';
+import { TrainerService } from '../trainer/trainer.service';
 import { ROLES_KEY } from '../../common/decorators/roles.decorator';
 
 describe('Dual Competency Engine & Matching Module', () => {
@@ -28,6 +29,7 @@ describe('Dual Competency Engine & Matching Module', () => {
               subjectExpertise: ['Radar Meteorology'],
               primaryCourseName: 'Doppler Radar Basics',
               primaryCourseCategoryId: 'cat-1',
+              onboardingCompleted: true,
             },
             qualifications: [{ degree: 'Ph.D. Meteorology', institution: 'IIT Delhi' }],
             skills: [{ name: 'Doppler Radar', isSpecial: false }],
@@ -65,6 +67,7 @@ describe('Dual Competency Engine & Matching Module', () => {
           ]),
         },
         trainerFeedbackAnalysis: {
+          deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
           upsert: jest.fn(async ({ create }) => create),
         },
       };
@@ -80,6 +83,90 @@ describe('Dual Competency Engine & Matching Module', () => {
       const overallFb = fbRes.find((r) => r.subject === 'ALL');
       expect(overallFb?.dataSufficiency).toBe('SUFFICIENT');
       expect(overallFb?.feedbackScore).toBeGreaterThanOrEqual(80);
+    });
+
+    it('sanitizes legacy schema default trainer values when onboarding is incomplete', async () => {
+      const prisma: any = {
+        user: {
+          findUnique: jest.fn().mockResolvedValue({
+            id: 'tr-legacy',
+            role: Role.TRAINER,
+            organization: 'India Meteorological Department',
+            trainerProfile: {
+              roleTitle: 'Senior Scientist / Lead Trainer',
+              specialization: 'Tropical Cyclones & Satellite Meteorology',
+              degreeSpecialization: null,
+              organization: 'India Meteorological Department',
+              yearsExperience: 12,
+              subjectExpertise: [],
+              primaryCourseName: null,
+              primaryCourseCategoryId: null,
+              onboardingCompleted: false,
+            },
+            qualifications: [],
+            skills: [],
+            authoredCourses: [],
+            assignedCourses: [],
+          }),
+        },
+        competency: {
+          findMany: jest.fn().mockResolvedValue([{ name: 'Radar Meteorology', category: 'Radar' }]),
+        },
+        courseCategory: { findMany: jest.fn().mockResolvedValue([]) },
+        trainerCompetencyAnalysis: { upsert: jest.fn(async ({ create }) => create) },
+      };
+
+      const trainerService = new TrainerCompetencyService(prisma, bridge);
+      const res = await trainerService.recalculateForTrainer('tr-legacy');
+      expect(res).toHaveLength(1);
+      expect(res![0].suitableToTeach).toBe(false);
+      expect(res![0].informationScore).toBe(0);
+      expect(res![0].missingInformation).toEqual(
+        expect.arrayContaining([
+          'Educational qualification and degree specialization',
+          'Professional experience (years)',
+          'Subject expertise',
+        ]),
+      );
+    });
+
+    it('attributes multi-competency course feedback to all mapped subjects without inflating overall count', async () => {
+      const prisma: any = {
+        courseFeedback: {
+          findMany: jest.fn().mockResolvedValue([
+            {
+              id: 'fb-multi',
+              rating: 5,
+              metrics: { teachingClarity: 5, subjectExplanation: 5, practicalExplanation: 5, doubtClarification: 5 },
+              comment: 'Clear and practical.',
+              feedbackSource: 'COURSE_ENROLLMENT',
+              course: {
+                title: 'Integrated Weather Course',
+                category: { name: 'Meteorology' },
+                competencies: [
+                  { competency: { name: 'Radar Meteorology' } },
+                  { competency: { name: 'NWP Modeling' } },
+                ],
+              },
+            },
+          ]),
+        },
+        trainerFeedbackAnalysis: {
+          deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
+          upsert: jest.fn(async ({ create }) => create),
+        },
+      };
+
+      const trainerService = new TrainerCompetencyService(prisma, bridge);
+      const res = await trainerService.recalculateFeedbackForTrainer('tr-1');
+      const overall = res.find((r) => r.subject === 'ALL');
+      const radar = res.find((r) => r.subject === 'Radar Meteorology');
+      const nwp = res.find((r) => r.subject === 'NWP Modeling');
+      expect(overall?.feedbackCount).toBe(1);
+      expect(overall?.dataSufficiency).toBe('INSUFFICIENT_DATA');
+      expect(overall?.feedbackScore).toBeNull();
+      expect(radar?.feedbackCount).toBe(1);
+      expect(nwp?.feedbackCount).toBe(1);
     });
 
     it('computes trainee competency from onboarding, entrance assessment, and ongoing learning', async () => {
@@ -368,6 +455,146 @@ describe('Dual Competency Engine & Matching Module', () => {
       expect(status.downloadRatio).toBe(0.8);
       expect(status.thresholdReached).toBe(true);
       expect(status.shouldPromptFeedback).toBe(true);
+    });
+
+    it('allows TRAINER_LIBRARY feedback without enrollment when 70% threshold is met and rejects below threshold', async () => {
+      const prisma: any = {
+        course: {
+          findUnique: jest.fn().mockResolvedValue({
+            id: 'c-1',
+            title: 'Doppler Radar',
+            authorId: 'tr-author',
+            author: { fullName: 'Dr. Menon' },
+            category: { name: 'Radar' },
+            trainers: [{ userId: 'tr-primary' }],
+          }),
+        },
+        learningMaterial: {
+          findMany: jest.fn().mockResolvedValue([{ id: 'm-1' }, { id: 'm-2' }, { id: 'm-3' }]),
+        },
+        learningMaterialDownloadEvent: {
+          findMany: jest.fn().mockResolvedValue([{ materialId: 'm-1' }]), // 33% < 70%
+          findFirst: jest.fn().mockResolvedValue({ material: { uploaderId: 'tr-uploader' } }),
+        },
+        courseFeedback: {
+          findFirst: jest.fn().mockResolvedValue(null),
+          create: jest.fn().mockImplementation(async ({ data }) => ({ id: 'fb-new', ...data })),
+        },
+      };
+      const trainerComp: any = { recalculateFeedbackForTrainer: jest.fn().mockResolvedValue([]) };
+      const traineeService = new TraineeService(prisma, {} as any, {} as any, undefined, trainerComp);
+
+      const validPayload = {
+        rating: 5,
+        metrics: { teachingClarity: 5, subjectExplanation: 5, practicalExplanation: 5, doubtClarification: 5 },
+        feedbackSource: 'TRAINER_LIBRARY',
+      };
+
+      // Below 70% threshold -> ForbiddenException
+      await expect(traineeService.submitCourseFeedback('te-1', 'c-1', validPayload)).rejects.toThrow(
+        ForbiddenException,
+      );
+
+      // Meets 100% threshold -> succeeds without enrollment, attributes to uploader, triggers recalculation
+      prisma.learningMaterialDownloadEvent.findMany.mockResolvedValue([
+        { materialId: 'm-1' },
+        { materialId: 'm-2' },
+        { materialId: 'm-3' },
+      ]);
+      const saved = await traineeService.submitCourseFeedback('te-1', 'c-1', validPayload);
+      expect(saved.trainerId).toBe('tr-uploader');
+      expect(saved.feedbackSource).toBe('TRAINER_LIBRARY');
+      expect(trainerComp.recalculateFeedbackForTrainer).toHaveBeenCalledWith('tr-uploader');
+
+      // Duplicate submission -> ConflictException (first call inside getLibraryFeedbackStatus, second call duplicate check)
+      prisma.courseFeedback.findFirst
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce({ id: 'fb-new' });
+      await expect(traineeService.submitCourseFeedback('te-1', 'c-1', validPayload)).rejects.toThrow(
+        ConflictException,
+      );
+    });
+
+    it('skips unnecessary trainer recalculation on phone-only update and triggers on expertise update', async () => {
+      const prisma: any = {
+        user: {
+          update: jest.fn(),
+          findUnique: jest.fn().mockResolvedValue({
+            id: 'tr-1',
+            fullName: 'Trainer One',
+            email: 'tr@imd.gov.in',
+            organization: 'IMD',
+            trainerProfile: null,
+            profile: null,
+            qualifications: [],
+            skills: [],
+            evidences: [],
+          }),
+        },
+        userProfile: { upsert: jest.fn() },
+        trainerProfile: { upsert: jest.fn() },
+      };
+      const trainerComp: any = { safeRecalculateAllForTrainer: jest.fn().mockResolvedValue(undefined) };
+      const trainerSvc = new TrainerService(prisma, {} as any, {} as any, {} as any, undefined, trainerComp);
+
+      await trainerSvc.updateProfile('tr-1', { phone: '+91 9876543210' });
+      expect(trainerComp.safeRecalculateAllForTrainer).not.toHaveBeenCalled();
+
+      await trainerSvc.updateProfile('tr-1', { subjectExpertise: ['Radar Meteorology'] });
+      expect(trainerComp.safeRecalculateAllForTrainer).toHaveBeenCalledWith('tr-1');
+    });
+
+    it('returns both independent Part 1 and Part 2 trainer analyses in Admin report', async () => {
+      const prisma: any = {
+        competency: { findMany: jest.fn().mockResolvedValue([]) },
+        trainerProfile: { findMany: jest.fn().mockResolvedValue([]) },
+        trainerCompetencyAnalysis: {
+          findMany: jest.fn().mockResolvedValue([
+            {
+              id: 'tca-1',
+              trainerId: 'tr-1',
+              trainer: { fullName: 'Dr. Ravi' },
+              subject: 'Radar Meteorology',
+              category: 'Radar',
+              informationScore: 88,
+              suitableToTeach: true,
+              supportingEvidence: { details: ['Ph.D.'] },
+              missingInformation: [],
+              calculatedAt: new Date(),
+            },
+          ]),
+        },
+        trainerFeedbackAnalysis: {
+          findMany: jest.fn().mockResolvedValue([
+            {
+              id: 'tfa-1',
+              trainerId: 'tr-1',
+              trainer: { fullName: 'Dr. Ravi' },
+              subject: 'Radar Meteorology',
+              feedbackScore: null,
+              feedbackCount: 1,
+              teachingClarityLevel: 'Strong',
+              subjectExplanationLevel: 'Strong',
+              practicalExplanationLevel: 'Satisfactory',
+              doubtClarificationLevel: 'Strong',
+              sentimentBreakdown: { positive: 1, neutral: 0, negative: 0 },
+              dataSufficiency: 'INSUFFICIENT_DATA',
+              calculatedAt: new Date(),
+            },
+          ]),
+        },
+        traineeCompetencyAnalysis: { findMany: jest.fn().mockResolvedValue([]) },
+        user: { count: jest.fn().mockResolvedValue(0), findMany: jest.fn().mockResolvedValue([]) },
+        trainerTraineeAssignment: { findMany: jest.fn().mockResolvedValue([]) },
+        learningActivityAssignment: { findMany: jest.fn().mockResolvedValue([]) },
+      };
+      const matchingSvc = new MatchingService(prisma, bridge, {} as any, {} as any);
+      const report = await matchingSvc.getAdminCompetencyOverview();
+      expect(report.trainerInformationAnalyses).toHaveLength(1);
+      expect(report.trainerInformationAnalyses[0].informationScore).toBe(88);
+      expect(report.trainerFeedbackAnalyses).toHaveLength(1);
+      expect(report.trainerFeedbackAnalyses[0].feedbackScore).toBeNull();
+      expect(report.trainerFeedbackAnalyses[0].dataSufficiency).toBe('INSUFFICIENT_DATA');
     });
   });
 

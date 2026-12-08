@@ -312,13 +312,13 @@ model UserProfile {
 model TrainerProfile {
   id                      String    @id @default(uuid()) @db.Uuid
   userId                  String    @unique @db.Uuid
-  roleTitle               String    @default("Senior Scientist / Lead Trainer")
-  specialization          String    @default("Tropical Cyclones & Satellite Meteorology")
+  roleTitle               String    @default("")
+  specialization          String    @default("")
   degreeSpecialization    String?
-  organization            String    @default("India Meteorological Department")
-  division                String    @default("Cyclone Warning Division")
-  yearsExperience         Int       @default(12)
-  profileStrength         Int       @default(94)
+  organization            String    @default("")
+  division                String    @default("")
+  yearsExperience         Int       @default(0)
+  profileStrength         Int       @default(0)
   subjectExpertise        String[]  @default([])
   primaryCourseName       String?
   primaryCourseCategoryId String?   @db.Uuid

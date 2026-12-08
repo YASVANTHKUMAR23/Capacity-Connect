@@ -780,8 +780,14 @@ export class MatchingService {
         where: { user: { role: 'TRAINER', accountStatus: 'ACTIVE' } },
         include: { user: { select: { id: true, fullName: true } } },
       }),
-      this.prisma.trainerCompetencyAnalysis.findMany(),
-      this.prisma.trainerFeedbackAnalysis.findMany({ where: { subject: 'ALL' } }),
+      this.prisma.trainerCompetencyAnalysis.findMany({
+        include: { trainer: { select: { id: true, fullName: true } } },
+        orderBy: [{ subject: 'asc' }, { informationScore: 'desc' }],
+      }),
+      this.prisma.trainerFeedbackAnalysis.findMany({
+        include: { trainer: { select: { id: true, fullName: true } } },
+        orderBy: [{ subject: 'asc' }, { calculatedAt: 'desc' }],
+      }),
       this.prisma.traineeCompetencyAnalysis.findMany(),
       this.prisma.user.count({ where: { role: 'TRAINEE', accountStatus: 'ACTIVE' } }),
       this.prisma.trainerTraineeAssignment.findMany({
@@ -814,7 +820,8 @@ export class MatchingService {
         ? Math.round(trainerInfoRows.reduce((s, r) => s + r.informationScore, 0) / trainerInfoRows.length)
         : 0;
 
-    const sufficientFeedback = trainerFeedbackRows.filter((f) => f.feedbackScore !== null);
+    const overallFeedbackRows = trainerFeedbackRows.filter((f) => f.subject === 'ALL');
+    const sufficientFeedback = overallFeedbackRows.filter((f) => f.feedbackScore !== null);
     const avgTrainerFeedbackScore =
       sufficientFeedback.length > 0
         ? Math.round(
@@ -1015,6 +1022,33 @@ export class MatchingService {
         status: a.status,
         compatibilityScore: a.compatibilityScore,
         assignedAt: a.assignedAt,
+      })),
+      trainerInformationAnalyses: trainerInfoRows.map((r) => ({
+        id: r.id,
+        trainerId: r.trainerId,
+        trainerName: (r as any).trainer?.fullName || '',
+        subject: r.subject,
+        category: r.category,
+        informationScore: r.informationScore,
+        suitableToTeach: r.suitableToTeach,
+        supportingEvidence: r.supportingEvidence,
+        missingInformation: r.missingInformation || [],
+        calculatedAt: r.calculatedAt,
+      })),
+      trainerFeedbackAnalyses: trainerFeedbackRows.map((r) => ({
+        id: r.id,
+        trainerId: r.trainerId,
+        trainerName: (r as any).trainer?.fullName || '',
+        subject: r.subject,
+        feedbackScore: r.feedbackScore,
+        feedbackCount: r.feedbackCount,
+        teachingClarityLevel: r.teachingClarityLevel,
+        subjectExplanationLevel: r.subjectExplanationLevel,
+        practicalExplanationLevel: r.practicalExplanationLevel,
+        doubtClarificationLevel: r.doubtClarificationLevel,
+        sentimentBreakdown: r.sentimentBreakdown,
+        dataSufficiency: r.dataSufficiency,
+        calculatedAt: r.calculatedAt,
       })),
     };
   }
